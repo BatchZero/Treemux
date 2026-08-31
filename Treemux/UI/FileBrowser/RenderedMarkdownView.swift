@@ -74,7 +74,7 @@ struct RenderedMarkdownView: View {
                 from: .render
             )
         }
-        .onChange(of: scrollSync?.revision) { _, _ in
+        .onChange(of: scrollSync?.sourceRevision) { _, _ in
             guard let scrollSync, scrollSync.driver == .source else { return }
             let targetY = min(max(scrollSync.fraction, 0), 1) * renderMaxY
             guard abs(liveRenderY - targetY) > 0.5 else {

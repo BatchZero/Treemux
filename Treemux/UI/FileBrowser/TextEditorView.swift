@@ -196,7 +196,7 @@ private struct CodeEditorRepresentable: View {
             coordinators: editorCoordinators,
             completionDelegate: completionCoordinator.delegate
         )
-        .onChange(of: scrollSync?.revision) { _, _ in
+        .onChange(of: scrollSync?.renderRevision) { _, _ in
             guard let scrollSync, scrollSync.driver == .render else { return }
             scrollSyncCoordinator?.applyFractionFromRender()
             scrollSync.finish(.render)

@@ -22,8 +22,8 @@ enum ScrollSyncMetrics {
     }
 }
 
-/// Shared proportional scroll event for a split document viewer. `revision`
-/// makes repeated publications observable even when their fractions match.
+/// Shared proportional scroll event for a split document viewer. Separate
+/// revisions let each pane observe only updates published by the other pane.
 @Observable final class ScrollSync {
     enum Driver: Equatable {
         case none
@@ -33,13 +33,21 @@ enum ScrollSyncMetrics {
 
     private(set) var fraction: CGFloat = 0
     private(set) var driver: Driver = .none
-    private(set) var revision = 0
+    private(set) var sourceRevision = 0
+    private(set) var renderRevision = 0
 
     func publish(fraction: CGFloat, from driver: Driver) {
         guard driver != .none else { return }
         self.fraction = min(max(fraction, 0), 1)
         self.driver = driver
-        revision &+= 1
+        switch driver {
+        case .source:
+            sourceRevision &+= 1
+        case .render:
+            renderRevision &+= 1
+        case .none:
+            break
+        }
     }
 
     func finish(_ driver: Driver) {

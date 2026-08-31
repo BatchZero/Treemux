@@ -40,18 +40,34 @@ final class ScrollSyncStateTests: XCTestCase {
 
         XCTAssertEqual(sync.fraction, 1)
         XCTAssertEqual(sync.driver, .source)
-        XCTAssertEqual(sync.revision, 1)
+        XCTAssertEqual(sync.sourceRevision, 1)
+        XCTAssertEqual(sync.renderRevision, 0)
     }
 
-    func testPublishingSameFractionStillAdvancesRevision() {
+    func testPublishingSameFractionStillAdvancesOriginRevision() {
         let sync = ScrollSync()
         sync.publish(fraction: 0.25, from: .source)
 
-        sync.publish(fraction: 0.25, from: .render)
+        sync.publish(fraction: 0.25, from: .source)
 
         XCTAssertEqual(sync.fraction, 0.25)
-        XCTAssertEqual(sync.driver, .render)
-        XCTAssertEqual(sync.revision, 2)
+        XCTAssertEqual(sync.driver, .source)
+        XCTAssertEqual(sync.sourceRevision, 2)
+        XCTAssertEqual(sync.renderRevision, 0)
+    }
+
+    func testEachPanePublishesOnlyItsOwnRevisionChannel() {
+        let sync = ScrollSync()
+
+        sync.publish(fraction: 0.25, from: .source)
+
+        XCTAssertEqual(sync.sourceRevision, 1)
+        XCTAssertEqual(sync.renderRevision, 0)
+
+        sync.publish(fraction: 0.75, from: .render)
+
+        XCTAssertEqual(sync.sourceRevision, 1)
+        XCTAssertEqual(sync.renderRevision, 1)
     }
 
     func testFinishClearsOnlyTheMatchingOrigin() {
