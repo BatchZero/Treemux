@@ -3,6 +3,7 @@
 //  TreemuxTests
 //
 
+import Observation
 import XCTest
 @testable import Treemux
 
@@ -68,6 +69,38 @@ final class ScrollSyncStateTests: XCTestCase {
 
         XCTAssertEqual(sync.sourceRevision, 1)
         XCTAssertEqual(sync.renderRevision, 1)
+    }
+
+    func testRenderPublicationDoesNotInvalidateRenderPaneObservation() {
+        let sync = ScrollSync()
+        var invalidationCount = 0
+        withObservationTracking {
+            _ = sync.sourceRevision
+        } onChange: {
+            invalidationCount += 1
+        }
+
+        sync.publish(fraction: 0.25, from: .render)
+        XCTAssertEqual(invalidationCount, 0)
+
+        sync.publish(fraction: 0.75, from: .source)
+        XCTAssertEqual(invalidationCount, 1)
+    }
+
+    func testSourcePublicationDoesNotInvalidateSourcePaneObservation() {
+        let sync = ScrollSync()
+        var invalidationCount = 0
+        withObservationTracking {
+            _ = sync.renderRevision
+        } onChange: {
+            invalidationCount += 1
+        }
+
+        sync.publish(fraction: 0.25, from: .source)
+        XCTAssertEqual(invalidationCount, 0)
+
+        sync.publish(fraction: 0.75, from: .render)
+        XCTAssertEqual(invalidationCount, 1)
     }
 
     func testFinishClearsOnlyTheMatchingOrigin() {
