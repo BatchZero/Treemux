@@ -70,8 +70,17 @@ struct SingleWorkspaceWindowView: View {
             .navigationSplitViewColumnWidth(min: 180, ideal: 276, max: 400)
         } detail: {
             if let worktree = selectedWorktree {
-                SingleWorktreeWindowView(workspace: workspace, worktree: worktree)
-                    .id(worktree.id)
+                if scopedWorktreeID == nil {
+                    // A detached workspace exclusively owns this model, so its
+                    // local worktree selection can reuse the complete tab UI.
+                    WorkspaceTabContainerView(workspace: workspace)
+                        .id(worktree.id)
+                } else {
+                    // A detached child worktree may coexist with another window
+                    // showing the same workspace, so it must stay read-only.
+                    SingleWorktreeWindowView(workspace: workspace, worktree: worktree)
+                        .id(worktree.id)
+                }
             } else {
                 WorkspaceTabContainerView(workspace: workspace)
                     .id(workspace.id)

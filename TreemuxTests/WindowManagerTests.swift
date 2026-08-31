@@ -68,6 +68,31 @@ final class WindowManagerTests: XCTestCase {
         XCTAssertEqual(workspace.tabs.count, 2)
     }
 
+    func testDetachedWorkspaceBranchSelectionOwnsVisibleWorktreeTabState() throws {
+        let store = makeStore()
+        let workspace = makeWorkspace(name: "repo", path: "/tmp/repo")
+        let worktree = WorktreeModel(
+            id: WorktreeModel.stableID(for: URL(fileURLWithPath: "/tmp/repo-feature")),
+            path: URL(fileURLWithPath: "/tmp/repo-feature"),
+            branch: "feature",
+            headCommit: nil,
+            isMainWorktree: false
+        )
+        workspace.worktrees = [worktree]
+        store.workspaces = [workspace]
+        let commands = WindowCommandContext(
+            store: store,
+            kind: .detached(.workspace(workspace.id))
+        )
+
+        commands.updateSelection(workspace: workspace, worktreePath: worktree.path.path)
+
+        XCTAssertEqual(workspace.activeWorktreePath, worktree.path.path)
+        XCTAssertTrue(commands.perform(.newTab))
+        XCTAssertEqual(workspace.tabs.count, 2)
+        XCTAssertEqual(workspace.activeTabID, workspace.tabs.last?.id)
+    }
+
     func testDetachedWindowRoutesAllTabCommandsToItsWorkspace() throws {
         let store = makeStore()
         let mainWorkspace = makeWorkspace(name: "main", path: "/tmp/main")

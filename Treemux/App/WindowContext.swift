@@ -16,6 +16,7 @@ import SwiftUI
 final class WindowCommandContext {
     private let store: WorkspaceStore
     private let followsStoreSelection: Bool
+    private let ownsWorkspaceSelection: Bool
     private let remoteGroupKey: String?
     private var workspaceID: UUID?
     private var worktreePath: String?
@@ -81,6 +82,7 @@ final class WindowCommandContext {
         switch kind {
         case .main:
             followsStoreSelection = true
+            ownsWorkspaceSelection = false
             remoteGroupKey = nil
             workspaceID = nil
             worktreePath = nil
@@ -88,10 +90,12 @@ final class WindowCommandContext {
             followsStoreSelection = false
             switch ref {
             case .workspace(let id):
+                ownsWorkspaceSelection = true
                 remoteGroupKey = nil
                 workspaceID = id
                 worktreePath = nil
             case .worktree(let workspaceID, let worktreeID):
+                ownsWorkspaceSelection = false
                 remoteGroupKey = nil
                 self.workspaceID = workspaceID
                 worktreePath = store.workspaces
@@ -99,6 +103,7 @@ final class WindowCommandContext {
                     .worktrees.first(where: { $0.id == worktreeID })?
                     .path.path
             case .remoteGroup(let key):
+                ownsWorkspaceSelection = false
                 remoteGroupKey = key
                 workspaceID = store.workspacesInRemoteGroup(key).first?.id
                 worktreePath = nil
@@ -112,6 +117,15 @@ final class WindowCommandContext {
         guard !followsStoreSelection else { return }
         workspaceID = workspace?.id
         self.worktreePath = worktreePath
+        guard ownsWorkspaceSelection, let workspace else { return }
+
+        let targetPath = worktreePath
+            ?? workspace.repositoryRoot?.path
+            ?? workspace.sshTarget?.remotePath
+            ?? workspace.activeWorktreePath
+        if targetPath != workspace.activeWorktreePath {
+            workspace.switchToWorktree(targetPath)
+        }
     }
 
     @discardableResult
