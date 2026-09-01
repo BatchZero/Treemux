@@ -58,6 +58,33 @@ final class MarkdownRenderSourceMapTests: XCTestCase {
         )
     }
 
+    func testRejectsDerivedOverflowAndNegativeRenderGeometry() {
+        let map = MarkdownRenderSourceMap(
+            positions: [
+                position(1...1, y: CGFloat.greatestFiniteMagnitude, height: 1),
+                position(2...2, y: -20, height: 10),
+            ],
+            lineCount: 4,
+            topInset: 1
+        )
+
+        XCTAssertFalse(map.isUsable)
+        XCTAssertTrue(map.anchors.allSatisfy { $0.minY.isFinite && $0.maxY.isFinite && $0.minY <= $0.maxY })
+        XCTAssertTrue(map.renderY(forSourceLine: 4).isFinite)
+        XCTAssertTrue(map.sourceLine(forRenderY: 100).isFinite)
+    }
+
+    func testPositiveLineCountWithoutValidPositionsHasBothSentinelsButIsNotUsable() {
+        let map = MarkdownRenderSourceMap(positions: [], lineCount: 1, topInset: 18)
+
+        XCTAssertEqual(map.anchors.count, 2)
+        XCTAssertEqual(map.anchors.first?.startLine, 0)
+        XCTAssertEqual(map.anchors.last?.startLine, 1)
+        XCTAssertFalse(map.isUsable)
+        XCTAssertTrue(map.renderY(forSourceLine: 1).isFinite)
+        XCTAssertTrue(map.sourceLine(forRenderY: 18).isFinite)
+    }
+
     func testPrefersNestedAnchorOverItsContainerForOverlappingGeometry() {
         let map = makeMap()
 

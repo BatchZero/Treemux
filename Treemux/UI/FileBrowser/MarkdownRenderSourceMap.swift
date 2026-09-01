@@ -24,6 +24,10 @@ struct MarkdownRenderSourceMap: Equatable {
     let anchors: [MarkdownRenderAnchor]
     let lineCount: Int
 
+    var isUsable: Bool {
+        lineCount > 0 && anchors.count >= 3 && anchors.contains { $0.visibleHeight > 0 }
+    }
+
     init(positions: [MarkdownSourcePosition], lineCount: Int, topInset: CGFloat) {
         self.lineCount = max(0, lineCount)
 
@@ -39,19 +43,20 @@ struct MarkdownRenderSourceMap: Equatable {
                 return nil
             }
 
+            let minY = bounds.minY + inset
+            let maxY = bounds.maxY + inset
+            guard minY.isFinite, maxY.isFinite, minY >= inset, minY < maxY else {
+                return nil
+            }
+
             return MarkdownRenderAnchor(
                 startLine: CGFloat(position.range.startLine),
                 endLine: CGFloat(position.range.endLine),
-                minY: bounds.minY + inset,
-                maxY: bounds.maxY + inset
+                minY: minY,
+                maxY: maxY
             )
         }
         .sorted(by: Self.isOrderedBefore)
-
-        guard !normalized.isEmpty else {
-            anchors = [Self.sentinel(line: 0, y: inset)]
-            return
-        }
 
         let start = Self.sentinel(line: 0, y: inset)
         let endY = normalized.map(\.maxY).max() ?? inset
