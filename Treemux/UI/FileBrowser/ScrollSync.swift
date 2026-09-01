@@ -7,6 +7,12 @@ import AppKit
 import CodeEditSourceEditor
 import Observation
 
+/// Returns a successor only when incrementing preserves monotonic counter values.
+internal func checkedIncrement<T: FixedWidthInteger>(_ value: T) -> T? {
+    let result = value.addingReportingOverflow(1)
+    return result.overflow ? nil : result.partialValue
+}
+
 /// Temporary migration bridge for percentage callers owned by Task 6.
 @available(*, deprecated, message: "Use semantic MarkdownScrollLocation values instead.")
 enum ScrollSyncMetrics {
@@ -58,7 +64,7 @@ struct MarkdownScrollCommand: Equatable {
     private(set) var renderRevision = 0
     private(set) var interactionDriver: Driver = .none
 
-    private var nextCommandID: UInt64 = 1
+    private var nextCommandID: UInt64? = 1
     private var sourcePendingApplicationID: UInt64?
     private var renderPendingApplicationID: UInt64?
 
@@ -109,9 +115,15 @@ struct MarkdownScrollCommand: Equatable {
 
         switch driver {
         case .source:
-            sourceRevision &+= 1
+            guard let nextSourceRevision = checkedIncrement(sourceRevision) else {
+                preconditionFailure("Markdown source observation revisions are exhausted.")
+            }
+            sourceRevision = nextSourceRevision
         case .render:
-            renderRevision &+= 1
+            guard let nextRenderRevision = checkedIncrement(renderRevision) else {
+                preconditionFailure("Markdown render observation revisions are exhausted.")
+            }
+            renderRevision = nextRenderRevision
         case .none:
             break
         }
@@ -173,7 +185,10 @@ struct MarkdownScrollCommand: Equatable {
 
     func updateDocument(lineCount: Int) {
         self.lineCount = max(0, lineCount)
-        documentRevision &+= 1
+        guard let nextDocumentRevision = checkedIncrement(documentRevision) else {
+            preconditionFailure("Markdown document revisions are exhausted.")
+        }
+        documentRevision = nextDocumentRevision
         latestCommand = nil
         interactionDriver = .none
         sourcePendingApplicationID = nil
@@ -181,8 +196,11 @@ struct MarkdownScrollCommand: Equatable {
     }
 
     private func allocateCommandID() -> UInt64 {
-        defer { nextCommandID &+= 1 }
-        return nextCommandID
+        guard let commandID = nextCommandID else {
+            preconditionFailure("Markdown scroll command IDs are exhausted.")
+        }
+        nextCommandID = checkedIncrement(commandID)
+        return commandID
     }
 
     private func setPendingApplicationID(_ commandID: UInt64?, for target: Driver) {

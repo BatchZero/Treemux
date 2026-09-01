@@ -9,6 +9,23 @@ import XCTest
 
 @MainActor
 final class ScrollSyncTransactionTests: XCTestCase {
+    func testCheckedIncrementAdvancesNormalIntegerValues() {
+        XCTAssertEqual(checkedIncrement(41 as UInt64), 42)
+        XCTAssertEqual(checkedIncrement(41 as Int), 42)
+    }
+
+    func testCheckedIncrementReachesUInt64MaximumWithoutWrapping() {
+        XCTAssertEqual(checkedIncrement(UInt64.max - 1), UInt64.max)
+    }
+
+    func testCheckedIncrementRejectsUInt64Maximum() {
+        XCTAssertNil(checkedIncrement(UInt64.max))
+    }
+
+    func testCheckedIncrementRejectsIntMaximum() {
+        XCTAssertNil(checkedIncrement(Int.max))
+    }
+
     func testRenderPublicationCarriesFractionalLineAndAdvancesRenderRevision() throws {
         let sync = ScrollSync(lineCount: 100)
 
