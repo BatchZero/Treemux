@@ -200,10 +200,9 @@ struct MarkdownRenderSyncState {
             return .wait
         }
 
-        let sourceLine = currentSemanticLine() ?? settlementState.desiredTarget?.sourceLine
+        let sourceLine = settlementState.desiredTarget?.sourceLine ?? currentSemanticLine()
         documentRevision = newRevision
         lineCount = max(0, newLineCount)
-        geometry = nil
         waitingSourceCommand = nil
         consumedSourceCommandID = nil
         isInteracting = false
@@ -215,7 +214,7 @@ struct MarkdownRenderSyncState {
         return beginLayoutApplication(
             sourceLine: sourceLine,
             awaitsMap: map?.isUsable != true,
-            targetY: nil,
+            targetY: targetY(forSourceLine: sourceLine),
             sync: sync
         )
     }
@@ -304,7 +303,13 @@ struct MarkdownRenderSyncState {
         let oldGeometry = geometry
         let semanticLineBeforeChange = settlementState.desiredTarget?.sourceLine
             ?? currentSemanticLine()
-        let dimensionsChanged = oldGeometry.map { !$0.hasSameDimensions(as: newGeometry) } ?? false
+        let contentHeightChanged = oldGeometry.map {
+            $0.contentHeight != newGeometry.contentHeight
+        } ?? false
+        let viewportHeightChanged = oldGeometry.map {
+            $0.viewportHeight != newGeometry.viewportHeight
+        } ?? false
+        let dimensionsChanged = contentHeightChanged || viewportHeightChanged
         geometry = newGeometry
 
         if isInteracting || sync.interactionDriver == .render {
@@ -323,13 +328,24 @@ struct MarkdownRenderSyncState {
             return pendingTargetEffect(sync: sync)
         }
 
-        if dimensionsChanged {
+        if contentHeightChanged {
             advanceLayoutGeneration()
             guard let semanticLineBeforeChange else { return .wait }
             return beginLayoutApplication(
                 sourceLine: semanticLineBeforeChange,
                 awaitsMap: true,
                 targetY: nil,
+                sync: sync
+            )
+        }
+
+        if viewportHeightChanged {
+            advanceLayoutGeneration()
+            guard let semanticLineBeforeChange else { return .wait }
+            return beginLayoutApplication(
+                sourceLine: semanticLineBeforeChange,
+                awaitsMap: false,
+                targetY: targetY(forSourceLine: semanticLineBeforeChange),
                 sync: sync
             )
         }
@@ -663,9 +679,5 @@ struct RenderScrollGeometry: Equatable {
     var maxY: CGFloat {
         guard isUsable else { return 0 }
         return max(0, contentHeight - viewportHeight)
-    }
-
-    func hasSameDimensions(as other: RenderScrollGeometry) -> Bool {
-        contentHeight == other.contentHeight && viewportHeight == other.viewportHeight
     }
 }

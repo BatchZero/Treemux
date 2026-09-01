@@ -76,7 +76,7 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(state.layoutGeneration, 2)
     }
 
-    func testEqualPreferencesRebuildUsableMapAcrossTrailingNewlineRevision() throws {
+    func testEqualGeometryRevisionImmediatelyAppliesAndSettlesCachedMapTarget() throws {
         let initialContent = "alpha\n"
         let replacementContent = "alpha\n\n"
         let sync = ScrollSync(
@@ -107,25 +107,19 @@ final class RenderedMarkdownViewTests: XCTestCase {
         guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = revisionEffect else {
             return XCTFail("revision should begin semantic layout preservation")
         }
-        XCTAssertNil(targetY)
         XCTAssertEqual(sourceLine, 0.5, accuracy: 0.001)
         XCTAssertEqual(sync.pendingApplicationID(for: .render), commandID)
         XCTAssertEqual(state.map?.lineCount, 3)
         XCTAssertEqual(state.map?.isUsable, true)
-        XCTAssertNil(state.geometry)
-
         XCTAssertEqual(
-            state.reduce(
-                .positionsChanged(positions, documentRevision: sync.documentRevision),
-                sync: sync
-            ),
-            .waitForPendingTarget(commandID: commandID)
+            state.geometry,
+            geometry(y: 36, contentHeight: 140, viewportHeight: 100)
         )
-        let geometryEffect = state.reduce(
-            .geometryChanged(geometry(y: 36, contentHeight: 140, viewportHeight: 100)),
-            sync: sync
-        )
-        XCTAssertEqual(geometryEffect, .acknowledgePending(commandID: commandID))
+        XCTAssertEqual(try XCTUnwrap(targetY), 36, accuracy: 0.001)
+
+        let ticket = state.armSettlement(commandID: commandID)
+        XCTAssertTrue(state.finishSettlement(ticket, sync: sync))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
     }
 
     func testWaitingSourceCommandCannotTakeControlAfterRenderInteractionBegins() throws {
@@ -239,6 +233,31 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(reappliedLine, 5, accuracy: 0.001)
         XCTAssertEqual(mappedTargetY, 116, accuracy: 0.001)
         XCTAssertNil(sync.latestCommand)
+    }
+
+    func testViewportOnlyResizeImmediatelySettlesWithExistingMapAndNewMax() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 176, contentHeight: 300, viewportHeight: 100)
+        )
+
+        let effect = state.reduce(
+            .geometryChanged(geometry(y: 150, contentHeight: 300, viewportHeight: 150)),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = effect else {
+            return XCTFail("viewport-only resize should apply without waiting for positions")
+        }
+        XCTAssertEqual(sourceLine, 8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetY), 150, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), commandID)
+        XCTAssertNil(sync.latestCommand)
+
+        let ticket = state.armSettlement(commandID: commandID)
+        XCTAssertTrue(state.finishSettlement(ticket, sync: sync))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
     }
 
     func testInvalidIntermediateMapDoesNotPublishAndLaterReappliesPendingTarget() {
@@ -370,7 +389,7 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(state.reduce(.sourceCommand(command), sync: sync), .wait)
     }
 
-    func testNewRevisionSourceCommandSupersedesWaitingLayoutWhenGeometryArrives() throws {
+    func testNewRevisionSourceCommandImmediatelySupersedesCachedLayoutTarget() throws {
         let sync = ScrollSync(lineCount: 6)
         var state = readyState(
             sync: sync,
@@ -379,35 +398,28 @@ final class RenderedMarkdownViewTests: XCTestCase {
         )
 
         sync.updateDocument(lineCount: 6)
-        guard case let .beginLayoutApplication(layoutID, _, _) = state.reduce(
+        guard case let .beginLayoutApplication(layoutID, _, layoutTargetY) = state.reduce(
             .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
             sync: sync
         ) else {
             return XCTFail("revision should retain the old semantic location")
         }
-        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
-        XCTAssertEqual(state.reduce(.sourceCommand(sourceCommand), sync: sync), .wait)
-        XCTAssertEqual(
-            state.reduce(
-                .positionsChanged(
-                    [position(0...5, y: 0, height: 120)],
-                    documentRevision: sync.documentRevision
-                ),
-                sync: sync
-            ),
-            .waitForPendingTarget(commandID: layoutID)
-        )
+        XCTAssertNotNil(layoutTargetY)
+        let oldLayoutTicket = state.armSettlement(commandID: layoutID)
 
-        let geometryEffect = state.reduce(
-            .geometryChanged(geometry(y: 46, contentHeight: 220, viewportHeight: 100)),
-            sync: sync
-        )
-        guard case let .beginSourceApplication(appliedCommand, targetY) = geometryEffect else {
-            return XCTFail("the same-revision source command should supersede layout waiting")
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
+        let sourceEffect = state.reduce(.sourceCommand(sourceCommand), sync: sync)
+        guard case let .beginSourceApplication(appliedCommand, targetY) = sourceEffect else {
+            return XCTFail("the same-revision source command should supersede cached layout")
         }
         XCTAssertEqual(appliedCommand, sourceCommand)
         XCTAssertEqual(targetY, 96, accuracy: 0.001)
         XCTAssertEqual(sync.pendingApplicationID(for: .render), sourceCommand.id)
+        XCTAssertFalse(state.finishSettlement(oldLayoutTicket, sync: sync))
+
+        let sourceTicket = state.armSettlement(commandID: sourceCommand.id)
+        XCTAssertTrue(state.finishSettlement(sourceTicket, sync: sync))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
     }
 
     func testMapBeforeSourceCommandAppliesCurrentRevisionAndRejectsStaleRevision() throws {
@@ -439,6 +451,37 @@ final class RenderedMarkdownViewTests: XCTestCase {
             sync: sync
         )
         XCTAssertEqual(state.reduce(.sourceCommand(stale), sync: sync), .wait)
+    }
+
+    func testRevisionPrefersOwnedSourceTargetOverUnsettledLiveOffset() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 0, contentHeight: 300, viewportHeight: 100)
+        )
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 8, from: .source))
+        guard case .beginSourceApplication = state.reduce(.sourceCommand(sourceCommand), sync: sync) else {
+            return XCTFail("source command should own line 8 before revision")
+        }
+        let oldTicket = state.armSettlement(commandID: sourceCommand.id)
+
+        sync.updateDocument(lineCount: 10)
+        let revisionEffect = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = revisionEffect else {
+            return XCTFail("revision should replace the old transaction with a layout target")
+        }
+        XCTAssertEqual(sourceLine, 8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetY), 176, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), commandID)
+        XCTAssertFalse(state.finishSettlement(oldTicket, sync: sync))
+
+        let newTicket = state.armSettlement(commandID: commandID)
+        XCTAssertTrue(state.finishSettlement(newTicket, sync: sync))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
     }
 
     func testOffsetOnlyGeometryDuringOwnedApplicationReappliesSemanticTarget() throws {
