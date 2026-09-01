@@ -178,9 +178,10 @@ struct MarkdownRenderSyncState {
             sync.beginInteraction(.render)
             return publishCurrentUserLine(sync: sync)
         case .interactionEnded:
+            guard isInteracting else { return .wait }
             isInteracting = false
             sync.endInteraction(.render)
-            return .wait
+            return publishCurrentUserLine(sync: sync)
         case let .sourceCommand(command):
             return sourceCommand(command, sync: sync)
         }

@@ -511,7 +511,10 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(sync.interactionDriver, .render)
         XCTAssertNil(sync.pendingApplicationID(for: .render))
 
-        XCTAssertEqual(state.reduce(.interactionEnded, sync: sync), .wait)
+        guard case let .publishUserLine(endLine) = state.reduce(.interactionEnded, sync: sync) else {
+            return XCTFail("interaction end should flush the last user-owned geometry")
+        }
+        XCTAssertEqual(endLine, 2.6, accuracy: 0.001)
         XCTAssertFalse(state.isInteracting)
         XCTAssertEqual(sync.interactionDriver, .none)
         XCTAssertNil(sync.pendingApplicationID(for: .render))
@@ -638,6 +641,71 @@ final class RenderedMarkdownViewTests: XCTestCase {
         }
         XCTAssertEqual(line, 3, accuracy: 0.001)
         XCTAssertEqual(sync.latestCommand?.origin, .render)
+    }
+
+    func testInteractionEndFlushesFinalGeometryAsANewRenderCommand() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 36, contentHeight: 300, viewportHeight: 100)
+        )
+
+        _ = state.reduce(.interactionBegan, sync: sync)
+        _ = state.reduce(
+            .geometryChanged(geometry(y: 176, contentHeight: 300, viewportHeight: 100)),
+            sync: sync
+        )
+        _ = state.reduce(
+            .geometryChanged(geometry(y: 56, contentHeight: 300, viewportHeight: 100)),
+            sync: sync
+        )
+        let lastDragCommand = try XCTUnwrap(sync.latestCommand)
+        let revisionBeforeEnd = sync.renderRevision
+
+        guard case let .publishUserLine(finalLine) = state.reduce(.interactionEnded, sync: sync) else {
+            return XCTFail("ending a render gesture should flush its final geometry")
+        }
+        XCTAssertEqual(finalLine, 2, accuracy: 0.001)
+        XCTAssertFalse(state.isInteracting)
+        XCTAssertEqual(sync.interactionDriver, .none)
+        XCTAssertEqual(sync.renderRevision, revisionBeforeEnd + 1)
+        XCTAssertEqual(sync.latestCommand?.origin, .render)
+        XCTAssertEqual(
+            try XCTUnwrap(sync.latestCommand?.location.sourceLine),
+            2,
+            accuracy: 0.001
+        )
+        XCTAssertGreaterThan(try XCTUnwrap(sync.latestCommand?.id), lastDragCommand.id)
+    }
+
+    func testInteractionEndWithoutInteractionDoesNotPublishProgrammaticGeometry() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 0, contentHeight: 300, viewportHeight: 100)
+        )
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
+        XCTAssertEqual(
+            state.reduce(.sourceCommand(sourceCommand), sync: sync),
+            .beginSourceApplication(command: sourceCommand, targetY: 136)
+        )
+        XCTAssertEqual(
+            state.reduce(
+                .geometryChanged(geometry(y: 136, contentHeight: 300, viewportHeight: 100)),
+                sync: sync
+            ),
+            .acknowledgePending(commandID: sourceCommand.id)
+        )
+        let ticket = state.armSettlement(commandID: sourceCommand.id)
+        XCTAssertTrue(state.finishSettlement(ticket, sync: sync))
+        let revisionBeforeIdle = sync.renderRevision
+
+        XCTAssertEqual(state.reduce(.interactionEnded, sync: sync), .wait)
+        XCTAssertFalse(state.isInteracting)
+        XCTAssertEqual(sync.renderRevision, revisionBeforeIdle)
+        XCTAssertEqual(sync.latestCommand, sourceCommand)
     }
 
     func testPreferenceFirstReflowReappliesAgainWhenNewPhysicalMaxArrives() throws {
