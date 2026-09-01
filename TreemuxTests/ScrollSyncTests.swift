@@ -488,6 +488,16 @@ final class ScrollSyncTransactionTests: XCTestCase {
         XCTAssertNil(sync.deliveryReservationID(for: .source))
     }
 
+    func testTeardownCanAtomicallyCancelTheCurrentReservationWithoutALocalPendingCommand() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 80, from: .render))
+
+        XCTAssertEqual(sync.cancelCurrentDeliveryReservation(in: .source), command.id)
+        XCTAssertNil(sync.deliveryReservationID(for: .source))
+        XCTAssertNil(sync.cancelCurrentDeliveryReservation(in: .source))
+        XCTAssertNil(sync.cancelCurrentDeliveryReservation(in: .none))
+    }
+
     func testSourcePublicationCarriesFractionalLineAndAdvancesSourceRevision() throws {
         let sync = ScrollSync(lineCount: 100)
 

@@ -315,6 +315,15 @@ struct MarkdownScrollCommand: Equatable {
         deliveryReservations.cancel(commandID: commandID, in: target)
     }
 
+    @discardableResult
+    func cancelCurrentDeliveryReservation(in target: Driver) -> UInt64? {
+        guard let commandID = deliveryReservations.commandID(for: target),
+              deliveryReservations.cancel(commandID: commandID, in: target) else {
+            return nil
+        }
+        return commandID
+    }
+
     func finishApplying(commandID: UInt64, in target: Driver) {
         guard pendingApplicationID(for: target) == commandID else { return }
         setPendingApplicationID(nil, for: target)
@@ -561,9 +570,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
 
     private func tearDown() {
         finishOwnedSettlement()
-        if let commandID = sync.deliveryReservationID(for: .source) {
-            _ = sync.cancelDeliveryReservation(commandID: commandID, in: .source)
-        }
+        sync.cancelCurrentDeliveryReservation(in: .source)
         pendingCommandState.clear()
         removeObservers()
         sync.endInteraction(.source)
