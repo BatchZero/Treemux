@@ -23,7 +23,8 @@ enum SourceScrollLocationMetrics {
         lineY: CGFloat,
         lineHeight: CGFloat
     ) -> CGFloat {
-        let baseLine = CGFloat(max(0, logicalLine))
+        let clampedLogicalLine = max(0, logicalLine)
+        let baseLine = CGFloat(clampedLogicalLine)
         guard viewportY.isFinite,
               lineY.isFinite,
               lineHeight.isFinite,
@@ -33,8 +34,11 @@ enum SourceScrollLocationMetrics {
 
         let progress = (viewportY - lineY) / lineHeight
         guard progress.isFinite else { return baseLine }
-        let nextLine = logicalLine < Int.max ? CGFloat(logicalLine + 1).nextDown : baseLine
-        return min(baseLine + min(max(progress, 0), CGFloat(1).nextDown), nextLine)
+        guard clampedLogicalLine < Int.max else { return baseLine }
+        let nextLine = CGFloat(clampedLogicalLine + 1)
+        guard nextLine > baseLine else { return baseLine }
+        let sourceLine = baseLine + min(max(progress, 0), CGFloat(1).nextDown)
+        return sourceLine.isFinite ? max(baseLine, min(sourceLine, nextLine.nextDown)) : baseLine
     }
 
     static func targetY(sourceLine: CGFloat, lineY: CGFloat, lineHeight: CGFloat) -> CGFloat {
@@ -50,7 +54,89 @@ enum SourceScrollLocationMetrics {
 
         let fraction = sourceLine.truncatingRemainder(dividingBy: 1)
         let targetY = lineY + fraction * lineHeight
-        return targetY.isFinite ? max(0, targetY) : lineY
+        guard targetY.isFinite else { return lineY }
+        let nextLineY = lineY + lineHeight
+        guard nextLineY.isFinite, nextLineY > lineY else { return lineY }
+        return min(max(lineY, targetY), nextLineY.nextDown)
+    }
+}
+
+/// Resolves the shared source-line coordinate to a valid CodeEdit line index.
+enum SourceLineIndexResolver {
+    static func index(sourceLine: CGFloat, lineCount: Int) -> Int? {
+        guard lineCount > 0, sourceLine.isFinite else { return nil }
+
+        let normalizedSourceLine = max(0, sourceLine)
+        let endSentinel = CGFloat(lineCount)
+        guard normalizedSourceLine < endSentinel else { return lineCount - 1 }
+
+        let lastLine = lineCount - 1
+        guard normalizedSourceLine < CGFloat(lastLine) else { return lastLine }
+
+        let flooredSourceLine = floor(normalizedSourceLine)
+        guard flooredSourceLine.isFinite, flooredSourceLine >= 0 else { return nil }
+        return Int(flooredSourceLine)
+    }
+
+    static func isEndSentinel(sourceLine: CGFloat, lineCount: Int) -> Bool {
+        lineCount > 0 && sourceLine.isFinite && sourceLine >= CGFloat(lineCount)
+    }
+}
+
+/// Keeps only the newest render command while source layout is unavailable.
+struct SourceScrollPendingCommandState {
+    private(set) var pendingCommand: MarkdownScrollCommand?
+
+    mutating func replace(with command: MarkdownScrollCommand) {
+        pendingCommand = command
+    }
+
+    mutating func consumeIfReady(_ isReady: Bool) -> MarkdownScrollCommand? {
+        guard isReady else { return nil }
+        defer { pendingCommand = nil }
+        return pendingCommand
+    }
+
+    mutating func clear() {
+        pendingCommand = nil
+    }
+}
+
+struct SourceScrollSettlementTicket: Equatable {
+    let commandID: UInt64
+    fileprivate let token: UUID
+}
+
+/// Owns one source-target settlement deadline at a time.
+struct SourceScrollSettlementState {
+    private(set) var ownedCommandID: UInt64?
+    private var currentToken: UUID?
+
+    mutating func arm(commandID: UInt64) -> SourceScrollSettlementTicket {
+        let token = UUID()
+        ownedCommandID = commandID
+        currentToken = token
+        return SourceScrollSettlementTicket(commandID: commandID, token: token)
+    }
+
+    mutating func finishIfCurrent(_ ticket: SourceScrollSettlementTicket) -> UInt64? {
+        guard ownedCommandID == ticket.commandID, currentToken == ticket.token else { return nil }
+        ownedCommandID = nil
+        currentToken = nil
+        return ticket.commandID
+    }
+
+    mutating func takeForTeardown() -> UInt64? {
+        defer {
+            ownedCommandID = nil
+            currentToken = nil
+        }
+        return ownedCommandID
+    }
+
+    mutating func clear() {
+        ownedCommandID = nil
+        currentToken = nil
     }
 }
 
@@ -285,10 +371,11 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     private weak var textView: TextView?
     private weak var scrollView: NSScrollView?
     private var observer: NSObjectProtocol?
+    private var layoutObserver: NSObjectProtocol?
     private var interactionStartObserver: NSObjectProtocol?
     private var interactionEndObserver: NSObjectProtocol?
-    private var pendingCommand: MarkdownScrollCommand?
-    private var settlingCommandID: UInt64?
+    private var pendingCommandState = SourceScrollPendingCommandState()
+    private var settlementState = SourceScrollSettlementState()
     private var settlingWorkItem: DispatchWorkItem?
 
     init(sync: ScrollSync) {
@@ -329,22 +416,29 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
             return
         }
 
-        pendingCommand = command
+        pendingCommandState.replace(with: command)
         applyPendingCommandIfPossible()
     }
 
     private func applyPendingCommandIfPossible() {
-        guard let command = pendingCommand else { return }
+        guard let command = pendingCommandState.pendingCommand else { return }
         guard command.origin == .render,
               command.location.documentRevision == sync.documentRevision,
               sync.latestCommand == command else {
-            pendingCommand = nil
+            pendingCommandState.clear()
+            return
+        }
+        guard let lineIndex = SourceLineIndexResolver.index(
+            sourceLine: command.location.sourceLine,
+            lineCount: sync.lineCount
+        ) else {
+            pendingCommandState.clear()
             return
         }
         guard let textView,
               let layoutManager = textView.layoutManager,
               let scrollView,
-              let line = layoutManager.textLineForIndex(Int(floor(command.location.sourceLine))) else {
+              let line = layoutManager.textLineForIndex(lineIndex) else {
             return
         }
 
@@ -353,23 +447,31 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         let maximumY = contentHeight.isFinite
             ? max(0, contentHeight - clipView.bounds.height)
             : 0
-        let targetY = min(
-            max(
-                SourceScrollLocationMetrics.targetY(
-                    sourceLine: command.location.sourceLine,
-                    lineY: line.yPos,
-                    lineHeight: line.height
+        let targetY: CGFloat
+        if SourceLineIndexResolver.isEndSentinel(
+            sourceLine: command.location.sourceLine,
+            lineCount: sync.lineCount
+        ) {
+            targetY = maximumY
+        } else {
+            targetY = min(
+                max(
+                    SourceScrollLocationMetrics.targetY(
+                        sourceLine: command.location.sourceLine,
+                        lineY: line.yPos,
+                        lineHeight: line.height
+                    ),
+                    0
                 ),
-                0
-            ),
-            maximumY
-        )
+                maximumY
+            )
+        }
         guard sync.beginApplying(command, to: .source) else {
-            pendingCommand = nil
+            pendingCommandState.clear()
             return
         }
 
-        pendingCommand = nil
+        _ = pendingCommandState.consumeIfReady(true)
         restartSettling(commandID: command.id)
 
         guard abs(clipView.bounds.origin.y - targetY) > 0.5 else { return }
@@ -389,6 +491,16 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         ) { [weak self] _ in
             self?.sourceDidScroll()
         }
+        if let textView {
+            textView.postsFrameChangedNotifications = true
+            layoutObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: textView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.applyPendingCommandIfPossible()
+            }
+        }
         interactionStartObserver = NotificationCenter.default.addObserver(
             forName: NSScrollView.willStartLiveScrollNotification,
             object: scrollView,
@@ -406,8 +518,8 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     }
 
     private func tearDown() {
-        cancelSettling()
-        pendingCommand = nil
+        finishOwnedSettlement()
+        pendingCommandState.clear()
         removeObservers()
         sync.endInteraction(.source)
     }
@@ -416,6 +528,9 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let layoutObserver {
+            NotificationCenter.default.removeObserver(layoutObserver)
+        }
         if let interactionStartObserver {
             NotificationCenter.default.removeObserver(interactionStartObserver)
         }
@@ -423,6 +538,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
             NotificationCenter.default.removeObserver(interactionEndObserver)
         }
         observer = nil
+        layoutObserver = nil
         interactionStartObserver = nil
         interactionEndObserver = nil
     }
@@ -453,28 +569,37 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     }
 
     private func sourceInteractionDidStart() {
-        cancelSettling()
-        pendingCommand = nil
+        invalidateSettling()
+        pendingCommandState.clear()
         sync.beginInteraction(.source)
     }
 
     private func restartSettling(commandID: UInt64) {
-        cancelSettling()
-        settlingCommandID = commandID
+        settlingWorkItem?.cancel()
+        let ticket = settlementState.arm(commandID: commandID)
 
         let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.settlingCommandID == commandID else { return }
-            self.sync.finishApplying(commandID: commandID, in: .source)
+            guard let self,
+                  let settledCommandID = self.settlementState.finishIfCurrent(ticket) else {
+                return
+            }
+            self.sync.finishApplying(commandID: settledCommandID, in: .source)
             self.settlingWorkItem = nil
-            self.settlingCommandID = nil
         }
         settlingWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.settlingDelay, execute: workItem)
     }
 
-    private func cancelSettling() {
+    private func invalidateSettling() {
         settlingWorkItem?.cancel()
         settlingWorkItem = nil
-        settlingCommandID = nil
+        settlementState.clear()
+    }
+
+    private func finishOwnedSettlement() {
+        settlingWorkItem?.cancel()
+        settlingWorkItem = nil
+        guard let commandID = settlementState.takeForTeardown() else { return }
+        sync.finishApplying(commandID: commandID, in: .source)
     }
 }

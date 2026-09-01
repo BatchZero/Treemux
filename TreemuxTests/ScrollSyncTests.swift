@@ -8,6 +8,43 @@ import XCTest
 @testable import Treemux
 
 @MainActor
+final class SourceLineIndexResolverTests: XCTestCase {
+    func testResolverRejectsEmptyDocuments() {
+        XCTAssertNil(SourceLineIndexResolver.index(sourceLine: 0, lineCount: 0))
+    }
+
+    func testResolverUsesZeroBasedLogicalLineIndex() {
+        XCTAssertEqual(SourceLineIndexResolver.index(sourceLine: 0, lineCount: 20), 0)
+        XCTAssertEqual(SourceLineIndexResolver.index(sourceLine: 12, lineCount: 20), 12)
+    }
+
+    func testResolverDropsOnlyTheFractionalComponent() {
+        XCTAssertEqual(SourceLineIndexResolver.index(sourceLine: 12.75, lineCount: 20), 12)
+    }
+
+    func testResolverMapsTheEndSentinelToTheLastActualLine() {
+        XCTAssertEqual(SourceLineIndexResolver.index(sourceLine: 20, lineCount: 20), 19)
+    }
+
+    func testResolverRejectsNonFiniteSemanticCoordinatesWithoutIntegerConversion() {
+        XCTAssertNil(SourceLineIndexResolver.index(sourceLine: .nan, lineCount: 20))
+        XCTAssertNil(SourceLineIndexResolver.index(sourceLine: .infinity, lineCount: 20))
+        XCTAssertNil(SourceLineIndexResolver.index(sourceLine: -.infinity, lineCount: 20))
+    }
+
+    func testResolverKeepsTheLargestFinitePreEndCoordinateInsideIntBounds() throws {
+        let index = try XCTUnwrap(
+            SourceLineIndexResolver.index(
+                sourceLine: CGFloat(Int.max).nextDown,
+                lineCount: .max
+            )
+        )
+
+        XCTAssertEqual(index, Int.max - 1_023)
+    }
+}
+
+@MainActor
 final class SourceScrollLocationMetricsTests: XCTestCase {
     func testSourceLineAddsProgressWithinLaidOutLogicalLine() {
         XCTAssertEqual(
@@ -57,6 +94,65 @@ final class SourceScrollLocationMetricsTests: XCTestCase {
         }
     }
 
+    func testSourceLineClampsNegativeLogicalIndexBeforeConstructingItsUpperBound() {
+        let sourceLine = SourceScrollLocationMetrics.sourceLine(
+            logicalLine: -1,
+            viewportY: 130,
+            lineY: 100,
+            lineHeight: 60
+        )
+
+        XCTAssertEqual(sourceLine, 0.5)
+        XCTAssertGreaterThanOrEqual(sourceLine, 0)
+        XCTAssertLessThan(sourceLine, 1)
+        XCTAssertTrue(sourceLine.isFinite)
+    }
+
+    func testSourceLineUsesTheRepresentablePredecessorOfTheNextLine() {
+        let sourceLine = SourceScrollLocationMetrics.sourceLine(
+            logicalLine: 1,
+            viewportY: 160,
+            lineY: 100,
+            lineHeight: 60
+        )
+
+        XCTAssertEqual(sourceLine, CGFloat(2).nextDown)
+    }
+
+    func testSourceLineKeepsIntMaximumLogicalIndexFiniteAndAtItsBase() {
+        let sourceLine = SourceScrollLocationMetrics.sourceLine(
+            logicalLine: .max,
+            viewportY: 160,
+            lineY: 100,
+            lineHeight: 60
+        )
+
+        XCTAssertEqual(sourceLine, CGFloat(Int.max))
+        XCTAssertGreaterThanOrEqual(sourceLine, CGFloat(Int.max))
+        XCTAssertTrue(sourceLine.isFinite)
+    }
+
+    func testSourceLineUsesTheBaseForNonFiniteViewportAndLineOrigins() {
+        let cases: [(CGFloat, CGFloat)] = [
+            (.nan, 100),
+            (.infinity, 100),
+            (130, .nan),
+            (130, -.infinity),
+        ]
+
+        for (viewportY, lineY) in cases {
+            XCTAssertEqual(
+                SourceScrollLocationMetrics.sourceLine(
+                    logicalLine: 7,
+                    viewportY: viewportY,
+                    lineY: lineY,
+                    lineHeight: 60
+                ),
+                7
+            )
+        }
+    }
+
     func testTargetYAddsSourceFractionToTheMatchingLine() {
         XCTAssertEqual(
             SourceScrollLocationMetrics.targetY(
@@ -67,6 +163,18 @@ final class SourceScrollLocationMetricsTests: XCTestCase {
             130,
             accuracy: 0.000_001
         )
+    }
+
+    func testTargetYKeepsTheLargestFractionBelowTheNextLine() {
+        let targetY = SourceScrollLocationMetrics.targetY(
+            sourceLine: CGFloat(1).nextDown,
+            lineY: 100,
+            lineHeight: 60
+        )
+
+        XCTAssertGreaterThan(targetY, 159)
+        XCTAssertLessThan(targetY, 160)
+        XCTAssertTrue(targetY.isFinite)
     }
 
     func testTargetYClampsFractionAndInvalidInputsToFiniteNonNegativeOffsets() {
@@ -81,6 +189,14 @@ final class SourceScrollLocationMetricsTests: XCTestCase {
         XCTAssertEqual(
             SourceScrollLocationMetrics.targetY(
                 sourceLine: .infinity,
+                lineY: 100,
+                lineHeight: 60
+            ),
+            100
+        )
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: .nan,
                 lineY: 100,
                 lineHeight: 60
             ),
@@ -110,6 +226,87 @@ final class SourceScrollLocationMetricsTests: XCTestCase {
             ),
             100
         )
+    }
+}
+
+@MainActor
+final class SourceScrollPendingCommandStateTests: XCTestCase {
+    func testPendingCommandSurvivesAnUnavailableLayoutUntilALaterLayoutRetryConsumesIt() {
+        let command = MarkdownScrollCommand(
+            id: 9,
+            origin: .render,
+            location: MarkdownScrollLocation(sourceLine: 4.5, documentRevision: 2)
+        )
+        var state = SourceScrollPendingCommandState()
+
+        state.replace(with: command)
+
+        XCTAssertNil(state.consumeIfReady(false))
+        XCTAssertEqual(state.pendingCommand, command)
+        XCTAssertEqual(state.consumeIfReady(true), command)
+        XCTAssertNil(state.pendingCommand)
+    }
+
+    func testNewestPendingCommandReplacesAnOlderUnavailableCommand() {
+        let older = MarkdownScrollCommand(
+            id: 9,
+            origin: .render,
+            location: MarkdownScrollLocation(sourceLine: 4.5, documentRevision: 2)
+        )
+        let newer = MarkdownScrollCommand(
+            id: 10,
+            origin: .render,
+            location: MarkdownScrollLocation(sourceLine: 8.25, documentRevision: 2)
+        )
+        var state = SourceScrollPendingCommandState()
+
+        state.replace(with: older)
+        state.replace(with: newer)
+
+        XCTAssertEqual(state.consumeIfReady(true), newer)
+        XCTAssertNil(state.pendingCommand)
+    }
+}
+
+@MainActor
+final class SourceScrollSettlementStateTests: XCTestCase {
+    func testOlderRearmTokenCannotFinishTheSameCommandID() {
+        var state = SourceScrollSettlementState()
+        let first = state.arm(commandID: 42)
+        let second = state.arm(commandID: 42)
+
+        XCTAssertNil(state.finishIfCurrent(first))
+        XCTAssertEqual(state.finishIfCurrent(second), 42)
+        XCTAssertNil(state.ownedCommandID)
+    }
+
+    func testTeardownCanFinishItsOwnedSharedSourcePendingApplication() throws {
+        let sync = ScrollSync(lineCount: 20)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 4.5, from: .render))
+        XCTAssertTrue(sync.beginApplying(command, to: .source))
+        var state = SourceScrollSettlementState()
+        _ = state.arm(commandID: command.id)
+
+        let ownedCommandID = try XCTUnwrap(state.takeForTeardown())
+        sync.finishApplying(commandID: ownedCommandID, in: .source)
+
+        XCTAssertNil(sync.pendingApplicationID(for: .source))
+    }
+
+    func testStaleTeardownIDCannotFinishANewerSharedSourcePendingApplication() throws {
+        let sync = ScrollSync(lineCount: 20)
+        let older = try XCTUnwrap(sync.publish(sourceLine: 4.5, from: .render))
+        XCTAssertTrue(sync.beginApplying(older, to: .source))
+        var state = SourceScrollSettlementState()
+        _ = state.arm(commandID: older.id)
+
+        let newer = try XCTUnwrap(sync.publish(sourceLine: 8.25, from: .render))
+        XCTAssertTrue(sync.beginApplying(newer, to: .source))
+
+        let staleCommandID = try XCTUnwrap(state.takeForTeardown())
+        sync.finishApplying(commandID: staleCommandID, in: .source)
+
+        XCTAssertEqual(sync.pendingApplicationID(for: .source), newer.id)
     }
 }
 
