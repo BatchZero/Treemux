@@ -75,6 +75,12 @@ struct RenderScrollSettlementState {
         currentToken = nil
     }
 
+    mutating func suspendIfCurrent(_ ticket: RenderScrollSettlementTicket) -> Bool {
+        guard ownedCommandID == ticket.commandID, currentToken == ticket.token else { return false }
+        currentToken = nil
+        return true
+    }
+
     mutating func finishIfCurrent(_ ticket: RenderScrollSettlementTicket) -> UInt64? {
         guard ownedCommandID == ticket.commandID, currentToken == ticket.token else { return nil }
         let commandID = ticket.commandID
@@ -92,6 +98,19 @@ struct RenderScrollSettlementState {
         ownedCommandID = nil
         desiredTarget = nil
         currentToken = nil
+    }
+}
+
+/// Retains the semantic location while cached pre-revision inputs are replaced
+/// by callbacks produced by the new Markdown subtree.
+private struct RenderRevisionPreservation {
+    var sourceLine: CGFloat?
+    let cachedPositions: [MarkdownSourcePosition]
+    var hasFreshMap = false
+    var hasFreshGeometry = false
+
+    var inputsAreFresh: Bool {
+        hasFreshMap && hasFreshGeometry
     }
 }
 
@@ -131,6 +150,7 @@ struct MarkdownRenderSyncState {
     private var waitingSourceCommand: MarkdownScrollCommand?
     private var consumedSourceCommandID: UInt64?
     private var settlementState = RenderScrollSettlementState()
+    private var revisionPreservation: RenderRevisionPreservation?
 
     init(documentRevision: Int, lineCount: Int) {
         self.documentRevision = documentRevision
@@ -158,6 +178,7 @@ struct MarkdownRenderSyncState {
             return geometryChanged(newGeometry, sync: sync)
         case .interactionBegan:
             settlementState.clear()
+            revisionPreservation?.sourceLine = nil
             waitingSourceCommand = nil
             isInteracting = true
             sync.beginInteraction(.render)
@@ -179,12 +200,20 @@ struct MarkdownRenderSyncState {
         _ ticket: RenderScrollSettlementTicket,
         sync: ScrollSync
     ) -> Bool {
+        guard sync.pendingApplicationID(for: .render) == ticket.commandID else {
+            _ = settlementState.suspendIfCurrent(ticket)
+            return false
+        }
         guard let commandID = settlementState.finishIfCurrent(ticket) else { return false }
         sync.finishApplying(commandID: commandID, in: .render)
+        if revisionPreservation?.inputsAreFresh == true {
+            revisionPreservation = nil
+        }
         return true
     }
 
     mutating func finishOwnedSettlement(sync: ScrollSync) {
+        revisionPreservation = nil
         guard let commandID = settlementState.takeForTeardown() else { return }
         sync.finishApplying(commandID: commandID, in: .render)
     }
@@ -200,13 +229,20 @@ struct MarkdownRenderSyncState {
             return .wait
         }
 
-        let sourceLine = settlementState.desiredTarget?.sourceLine ?? currentSemanticLine()
+        let sourceLine = settlementState.desiredTarget?.sourceLine
+            ?? revisionPreservation?.sourceLine
+            ?? currentSemanticLine()
+        let cachedPositions = latestPositions
         documentRevision = newRevision
         lineCount = max(0, newLineCount)
         waitingSourceCommand = nil
         consumedSourceCommandID = nil
         isInteracting = false
         settlementState.clear()
+        revisionPreservation = RenderRevisionPreservation(
+            sourceLine: sourceLine,
+            cachedPositions: cachedPositions
+        )
         map = makeMap(positions: latestPositions)
         advanceLayoutGeneration()
 
@@ -230,11 +266,23 @@ struct MarkdownRenderSyncState {
         }
 
         let semanticLineBeforeReplacement = settlementState.desiredTarget?.sourceLine
+            ?? revisionPreservation?.sourceLine
             ?? currentSemanticLine()
         let candidate = makeMap(positions: positions)
-        let changed = candidate != map || positions != latestPositions
+        let mapBecameRevisionFresh = revisionPreservation?.hasFreshMap == false
+        let matchesCachedRevisionPositions = revisionPreservation.map {
+            positions == $0.cachedPositions
+        } ?? false
+        let changed = candidate != map || positions != latestPositions || mapBecameRevisionFresh
         latestPositions = positions
         map = candidate
+        if var preservation = revisionPreservation {
+            preservation.hasFreshMap = true
+            if matchesCachedRevisionPositions, geometry?.isUsable == true {
+                preservation.hasFreshGeometry = true
+            }
+            revisionPreservation = preservation
+        }
         if changed {
             advanceLayoutGeneration()
         }
@@ -276,6 +324,7 @@ struct MarkdownRenderSyncState {
     ) -> MarkdownRenderSyncEffect {
         guard newGeometry.isUsable else {
             let semanticLineBeforeInvalidation = settlementState.desiredTarget?.sourceLine
+                ?? revisionPreservation?.sourceLine
                 ?? currentSemanticLine()
             geometry = nil
 
@@ -302,6 +351,7 @@ struct MarkdownRenderSyncState {
 
         let oldGeometry = geometry
         let semanticLineBeforeChange = settlementState.desiredTarget?.sourceLine
+            ?? revisionPreservation?.sourceLine
             ?? currentSemanticLine()
         let contentHeightChanged = oldGeometry.map {
             $0.contentHeight != newGeometry.contentHeight
@@ -311,6 +361,11 @@ struct MarkdownRenderSyncState {
         } ?? false
         let dimensionsChanged = contentHeightChanged || viewportHeightChanged
         geometry = newGeometry
+        if var preservation = revisionPreservation,
+           oldGeometry == nil || dimensionsChanged {
+            preservation.hasFreshGeometry = true
+            revisionPreservation = preservation
+        }
 
         if isInteracting || sync.interactionDriver == .render {
             waitingSourceCommand = nil
@@ -331,10 +386,11 @@ struct MarkdownRenderSyncState {
         if contentHeightChanged {
             advanceLayoutGeneration()
             guard let semanticLineBeforeChange else { return .wait }
+            let awaitsMap = revisionPreservation.map { !$0.hasFreshMap } ?? true
             return beginLayoutApplication(
                 sourceLine: semanticLineBeforeChange,
-                awaitsMap: true,
-                targetY: nil,
+                awaitsMap: awaitsMap,
+                targetY: awaitsMap ? nil : targetY(forSourceLine: semanticLineBeforeChange),
                 sync: sync
             )
         }
@@ -342,15 +398,17 @@ struct MarkdownRenderSyncState {
         if viewportHeightChanged {
             advanceLayoutGeneration()
             guard let semanticLineBeforeChange else { return .wait }
+            let awaitsMap = revisionPreservation.map { !$0.hasFreshMap } ?? false
             return beginLayoutApplication(
                 sourceLine: semanticLineBeforeChange,
-                awaitsMap: false,
-                targetY: targetY(forSourceLine: semanticLineBeforeChange),
+                awaitsMap: awaitsMap,
+                targetY: awaitsMap ? nil : targetY(forSourceLine: semanticLineBeforeChange),
                 sync: sync
             )
         }
 
         guard oldGeometry != nil else { return .wait }
+        guard revisionPreservation?.inputsAreFresh != false else { return .wait }
         return publishCurrentUserLine(sync: sync)
     }
 
@@ -386,6 +444,7 @@ struct MarkdownRenderSyncState {
               map.isUsable,
               let geometry,
               geometry.isUsable,
+              revisionPreservation?.inputsAreFresh != false,
               sync.beginApplying(command, to: .render) else {
             return .wait
         }
@@ -396,6 +455,7 @@ struct MarkdownRenderSyncState {
         )
         consumedSourceCommandID = command.id
         waitingSourceCommand = nil
+        revisionPreservation?.sourceLine = nil
         settlementState.begin(
             commandID: command.id,
             kind: .source,
@@ -430,7 +490,7 @@ struct MarkdownRenderSyncState {
     ) -> MarkdownRenderSyncEffect {
         guard let target = settlementState.desiredTarget,
               sync.pendingApplicationID(for: .render) == target.commandID else {
-            settlementState.clear()
+            settlementState.suspend()
             return .wait
         }
         guard !target.awaitsMap,
@@ -455,7 +515,8 @@ struct MarkdownRenderSyncState {
         guard let map,
               map.isUsable,
               let geometry,
-              geometry.isUsable else {
+              geometry.isUsable,
+              revisionPreservation?.inputsAreFresh != false else {
             return .wait
         }
         let sourceLine = map.sourceLine(forRenderY: geometry.offsetY)
@@ -470,7 +531,8 @@ struct MarkdownRenderSyncState {
         guard let map,
               map.isUsable,
               let geometry,
-              geometry.isUsable else {
+              geometry.isUsable,
+              revisionPreservation?.inputsAreFresh != false else {
             return nil
         }
         return map.sourceLine(forRenderY: geometry.offsetY)
