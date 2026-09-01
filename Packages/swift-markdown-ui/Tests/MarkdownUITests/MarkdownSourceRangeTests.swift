@@ -38,6 +38,77 @@ final class MarkdownSourceRangeTests: XCTestCase {
     XCTAssertEqual(MarkdownContent("# Heading").renderMarkdown(), "# Heading")
   }
 
+  func testSourceRangeChangesDoNotChangeBlockIdentity() {
+    let original = MarkdownContent("# First\n\nSame").blocks[1]
+    let shifted = MarkdownContent("# First\n\n\nSame").blocks[1]
+
+    XCTAssertNotEqual(original.sourceRange, shifted.sourceRange)
+    XCTAssertEqual(original, shifted)
+    XCTAssertEqual(original.hashValue, shifted.hashValue)
+  }
+
+  func testNestedSourceMappingsDoNotChangeBlockIdentity() {
+    let original = BlockNode.sourceMapped(
+      range: .init(startLine: 0, endLine: 0),
+      block: .sourceMapped(
+        range: .init(startLine: 1, endLine: 1),
+        block: .paragraph(content: [.text("Same")])
+      )
+    )
+    let shifted = BlockNode.sourceMapped(
+      range: .init(startLine: 5, endLine: 5),
+      block: .sourceMapped(
+        range: .init(startLine: 6, endLine: 6),
+        block: .paragraph(content: [.text("Same")])
+      )
+    )
+
+    XCTAssertEqual(original, shifted)
+    XCTAssertEqual(original.hashValue, shifted.hashValue)
+  }
+
+  func testBlockRewritePreservesNestedSourceMappings() {
+    let block = MarkdownContent("> Paragraph").blocks[0]
+    let rewritten: [BlockNode] = block.rewrite { (node: BlockNode) in [node] }
+
+    XCTAssertEqual(rewritten.first?.sourceRange, .init(startLine: 0, endLine: 0))
+    XCTAssertEqual(rewritten.first?.children.first?.sourceRange, .init(startLine: 0, endLine: 0))
+  }
+
+  func testInlineRewritePreservesSourceMapping() {
+    let block = MarkdownContent("# Heading").blocks[0]
+    let rewritten: [BlockNode] = block.rewrite { (inline: InlineNode) in [inline] }
+
+    XCTAssertEqual(rewritten.first?.sourceRange, .init(startLine: 0, endLine: 0))
+  }
+
+  func testImageColorSchemeFilteringPreservesSourceMapping() {
+    let block = MarkdownContent("![Dark](https://example.com/image.png#gh-dark-mode-only)").blocks[0]
+
+    let lightBlocks = [block].filterImagesMatching(colorScheme: .light)
+    let darkBlocks = [block].filterImagesMatching(colorScheme: .dark)
+
+    XCTAssertEqual(lightBlocks.first?.sourceRange, .init(startLine: 0, endLine: 0))
+    XCTAssertEqual(darkBlocks.first?.sourceRange, .init(startLine: 0, endLine: 0))
+  }
+
+  func testMappedListItemParagraphIsParagraph() {
+    let paragraph = MarkdownContent("- item").blocks[0].children[0]
+
+    XCTAssertTrue(paragraph.isParagraph)
+  }
+
+  func testNestedMappedBlocksRenderMarkdownWithoutDroppingRanges() {
+    let content = MarkdownContent("> Nested\n>\n> Paragraph")
+
+    XCTAssertEqual(content.renderMarkdown(), "> Nested\n> \n> Paragraph")
+    XCTAssertEqual(content.blocks.first?.allSourceRanges, [
+      .init(startLine: 0, endLine: 2),
+      .init(startLine: 0, endLine: 0),
+      .init(startLine: 2, endLine: 2),
+    ])
+  }
+
   func testSourcePositionStoresRangeAndBounds() {
     let position = MarkdownSourcePosition(
       range: .init(startLine: 2, endLine: 4),
@@ -47,6 +118,7 @@ final class MarkdownSourceRangeTests: XCTestCase {
     XCTAssertEqual(position.range.startLine, 2)
     XCTAssertEqual(position.bounds.maxY, 80)
   }
+
 }
 
 private extension BlockNode {
