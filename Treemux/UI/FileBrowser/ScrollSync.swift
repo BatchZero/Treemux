@@ -33,11 +33,25 @@ enum ScrollSyncMetrics {
 
     private(set) var fraction: CGFloat = 0
     private(set) var driver: Driver = .none
+    /// Keeps mirrored callbacks from taking ownership during a live gesture.
+    private(set) var interactionDriver: Driver = .none
     private(set) var sourceRevision = 0
     private(set) var renderRevision = 0
 
+    func beginInteraction(_ driver: Driver) {
+        guard driver != .none,
+              interactionDriver == .none || interactionDriver == driver else { return }
+        interactionDriver = driver
+    }
+
+    func endInteraction(_ driver: Driver) {
+        guard interactionDriver == driver else { return }
+        interactionDriver = .none
+    }
+
     func publish(fraction: CGFloat, from driver: Driver) {
-        guard driver != .none else { return }
+        guard driver != .none,
+              interactionDriver == .none || interactionDriver == driver else { return }
         self.fraction = min(max(fraction, 0), 1)
         self.driver = driver
         switch driver {
@@ -62,6 +76,8 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     private let sync: ScrollSync
     private weak var scrollView: NSScrollView?
     private var observer: NSObjectProtocol?
+    private var interactionStartObserver: NSObjectProtocol?
+    private var interactionEndObserver: NSObjectProtocol?
     private var suppressNextPublication = false
 
     init(sync: ScrollSync) {
@@ -78,7 +94,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
 
     func controllerDidAppear(controller: TextViewController) {
         scrollView = controller.scrollView
-        installObserver(on: controller.scrollView.contentView)
+        installObservers(on: controller.scrollView)
     }
 
     func controllerDidDisappear(controller: TextViewController) {
@@ -109,8 +125,9 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         }
     }
 
-    private func installObserver(on clipView: NSClipView) {
+    private func installObservers(on scrollView: NSScrollView) {
         removeObserver()
+        let clipView = scrollView.contentView
         clipView.postsBoundsChangedNotifications = true
         observer = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
@@ -119,13 +136,36 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         ) { [weak self] _ in
             self?.sourceDidScroll()
         }
+        interactionStartObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.willStartLiveScrollNotification,
+            object: scrollView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.sync.beginInteraction(.source)
+        }
+        interactionEndObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.didEndLiveScrollNotification,
+            object: scrollView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.sync.endInteraction(.source)
+        }
     }
 
     private func removeObserver() {
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let interactionStartObserver {
+            NotificationCenter.default.removeObserver(interactionStartObserver)
+        }
+        if let interactionEndObserver {
+            NotificationCenter.default.removeObserver(interactionEndObserver)
+        }
         observer = nil
+        interactionStartObserver = nil
+        interactionEndObserver = nil
+        sync.endInteraction(.source)
     }
 
     private func sourceDidScroll() {

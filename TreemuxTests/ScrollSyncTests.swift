@@ -113,4 +113,31 @@ final class ScrollSyncStateTests: XCTestCase {
         sync.finish(.source)
         XCTAssertEqual(sync.driver, .none)
     }
+
+    func testRenderInteractionRejectsSourceEchoAfterEventFinishes() {
+        let sync = ScrollSync()
+        sync.beginInteraction(.render)
+        sync.publish(fraction: 0.4, from: .render)
+        sync.finish(.render)
+
+        sync.publish(fraction: 0.2, from: .source)
+
+        XCTAssertEqual(sync.fraction, 0.4)
+        XCTAssertEqual(sync.sourceRevision, 0)
+        XCTAssertEqual(sync.renderRevision, 1)
+    }
+
+    func testEndingRenderInteractionAllowsSourceToTakeOver() {
+        let sync = ScrollSync()
+        sync.beginInteraction(.render)
+        sync.publish(fraction: 0.4, from: .render)
+        sync.finish(.render)
+        sync.endInteraction(.render)
+
+        sync.publish(fraction: 0.2, from: .source)
+
+        XCTAssertEqual(sync.fraction, 0.2)
+        XCTAssertEqual(sync.sourceRevision, 1)
+        XCTAssertEqual(sync.renderRevision, 1)
+    }
 }

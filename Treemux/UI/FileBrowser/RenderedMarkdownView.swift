@@ -51,6 +51,17 @@ struct RenderedMarkdownView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollPosition($scrollPosition)
+        .onScrollPhaseChange { _, newPhase in
+            guard let scrollSync else { return }
+            if newPhase == .interacting {
+                scrollSync.beginInteraction(.render)
+            } else if !newPhase.isScrolling {
+                scrollSync.endInteraction(.render)
+            }
+        }
+        .onDisappear {
+            scrollSync?.endInteraction(.render)
+        }
         .onScrollGeometryChange(for: RenderScrollGeometry.self) { geometry in
             RenderScrollGeometry(
                 offsetY: geometry.contentOffset.y,
