@@ -61,7 +61,7 @@ final class MarkdownRenderSourceMapTests: XCTestCase {
     func testRejectsDerivedOverflowAndNegativeRenderGeometry() {
         let map = MarkdownRenderSourceMap(
             positions: [
-                position(1...1, y: CGFloat.greatestFiniteMagnitude, height: 1),
+                position(1...1, y: CGFloat.greatestFiniteMagnitude / 2, height: CGFloat.greatestFiniteMagnitude),
                 position(2...2, y: -20, height: 10),
             ],
             lineCount: 4,
