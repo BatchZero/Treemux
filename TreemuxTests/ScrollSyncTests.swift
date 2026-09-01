@@ -8,6 +8,112 @@ import XCTest
 @testable import Treemux
 
 @MainActor
+final class SourceScrollLocationMetricsTests: XCTestCase {
+    func testSourceLineAddsProgressWithinLaidOutLogicalLine() {
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.sourceLine(
+                logicalLine: 12,
+                viewportY: 130,
+                lineY: 100,
+                lineHeight: 60
+            ),
+            12.5,
+            accuracy: 0.000_001
+        )
+    }
+
+    func testSourceLineClampsProgressToTheCurrentLogicalLine() {
+        let beforeLine = SourceScrollLocationMetrics.sourceLine(
+            logicalLine: 12,
+            viewportY: 40,
+            lineY: 100,
+            lineHeight: 60
+        )
+        let afterLine = SourceScrollLocationMetrics.sourceLine(
+            logicalLine: 12,
+            viewportY: 250,
+            lineY: 100,
+            lineHeight: 60
+        )
+
+        XCTAssertEqual(beforeLine, 12)
+        XCTAssertGreaterThanOrEqual(afterLine, 12)
+        XCTAssertLessThan(afterLine, 13)
+    }
+
+    func testSourceLineUsesNoFractionForInvalidLayoutMeasurements() {
+        let invalidHeights: [CGFloat] = [0, -20, .nan, .infinity, -.infinity]
+
+        for height in invalidHeights {
+            XCTAssertEqual(
+                SourceScrollLocationMetrics.sourceLine(
+                    logicalLine: 7,
+                    viewportY: 130,
+                    lineY: 100,
+                    lineHeight: height
+                ),
+                7
+            )
+        }
+    }
+
+    func testTargetYAddsSourceFractionToTheMatchingLine() {
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: 12.5,
+                lineY: 100,
+                lineHeight: 60
+            ),
+            130,
+            accuracy: 0.000_001
+        )
+    }
+
+    func testTargetYClampsFractionAndInvalidInputsToFiniteNonNegativeOffsets() {
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: -12.5,
+                lineY: 100,
+                lineHeight: 60
+            ),
+            100
+        )
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: .infinity,
+                lineY: 100,
+                lineHeight: 60
+            ),
+            100
+        )
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: 12.75,
+                lineY: -40,
+                lineHeight: 60
+            ),
+            0
+        )
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: 12.75,
+                lineY: .nan,
+                lineHeight: 60
+            ),
+            0
+        )
+        XCTAssertEqual(
+            SourceScrollLocationMetrics.targetY(
+                sourceLine: 12.75,
+                lineY: 100,
+                lineHeight: .infinity
+            ),
+            100
+        )
+    }
+}
+
+@MainActor
 final class ScrollSyncTransactionTests: XCTestCase {
     func testCheckedIncrementAdvancesNormalIntegerValues() {
         XCTAssertEqual(checkedIncrement(41 as UInt64), 42)

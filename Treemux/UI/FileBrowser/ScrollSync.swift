@@ -5,12 +5,53 @@
 
 import AppKit
 import CodeEditSourceEditor
+import CodeEditTextView
 import Observation
 
 /// Returns a successor only when incrementing preserves monotonic counter values.
 internal func checkedIncrement<T: FixedWidthInteger>(_ value: T) -> T? {
     let result = value.addingReportingOverflow(1)
     return result.overflow ? nil : result.partialValue
+}
+
+/// Pure conversions between CodeEdit's laid-out line measurements and the
+/// shared fractional Markdown source-line coordinate.
+enum SourceScrollLocationMetrics {
+    static func sourceLine(
+        logicalLine: Int,
+        viewportY: CGFloat,
+        lineY: CGFloat,
+        lineHeight: CGFloat
+    ) -> CGFloat {
+        let baseLine = CGFloat(max(0, logicalLine))
+        guard viewportY.isFinite,
+              lineY.isFinite,
+              lineHeight.isFinite,
+              lineHeight > 0 else {
+            return baseLine
+        }
+
+        let progress = (viewportY - lineY) / lineHeight
+        guard progress.isFinite else { return baseLine }
+        let nextLine = logicalLine < Int.max ? CGFloat(logicalLine + 1).nextDown : baseLine
+        return min(baseLine + min(max(progress, 0), CGFloat(1).nextDown), nextLine)
+    }
+
+    static func targetY(sourceLine: CGFloat, lineY: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        guard lineY.isFinite, lineY >= 0 else {
+            return 0
+        }
+        guard sourceLine.isFinite,
+              sourceLine >= 0,
+              lineHeight.isFinite,
+              lineHeight > 0 else {
+            return lineY
+        }
+
+        let fraction = sourceLine.truncatingRemainder(dividingBy: 1)
+        let targetY = lineY + fraction * lineHeight
+        return targetY.isFinite ? max(0, targetY) : lineY
+    }
 }
 
 /// Temporary migration bridge for percentage callers owned by Task 6.
@@ -238,64 +279,107 @@ struct MarkdownScrollCommand: Equatable {
 /// Editor-side bridge between CodeEditSourceEditor's AppKit scroll view and
 /// the shared semantic scroll transaction state.
 final class ScrollSyncCoordinator: TextViewCoordinator {
+    private static let settlingDelay: DispatchTimeInterval = .milliseconds(200)
+
     private let sync: ScrollSync
+    private weak var textView: TextView?
     private weak var scrollView: NSScrollView?
     private var observer: NSObjectProtocol?
     private var interactionStartObserver: NSObjectProtocol?
     private var interactionEndObserver: NSObjectProtocol?
+    private var pendingCommand: MarkdownScrollCommand?
+    private var settlingCommandID: UInt64?
+    private var settlingWorkItem: DispatchWorkItem?
 
     init(sync: ScrollSync) {
         self.sync = sync
     }
 
     deinit {
-        removeObserver()
+        tearDown()
     }
 
     func prepareCoordinator(controller: TextViewController) {
+        textView = controller.textView
         scrollView = controller.scrollView
+        applyPendingCommandIfPossible()
     }
 
     func controllerDidAppear(controller: TextViewController) {
+        textView = controller.textView
         scrollView = controller.scrollView
         installObservers(on: controller.scrollView)
+        applyPendingCommandIfPossible()
     }
 
     func controllerDidDisappear(controller: TextViewController) {
-        removeObserver()
+        tearDown()
     }
 
     func destroy() {
-        removeObserver()
+        tearDown()
+        textView = nil
         scrollView = nil
     }
 
-    /// Temporary migration bridge for Task 6's render-to-source percentage path.
-    @available(*, deprecated, message: "Apply semantic MarkdownScrollCommand values instead.")
-    func applyFractionFromRender() {
-        guard let scrollView,
-              let command = sync.latestCommand,
-              command.origin == .render,
-              sync.beginApplying(command, to: .source) else {
+    func apply(_ command: MarkdownScrollCommand) {
+        guard command.origin == .render,
+              command.location.documentRevision == sync.documentRevision,
+              sync.latestCommand == command else {
             return
         }
 
-        let targetY = ScrollSyncMetrics.offsetY(
-            fraction: sync.fraction,
-            contentHeight: scrollView.documentView?.frame.height ?? 0,
-            viewportHeight: scrollView.contentView.bounds.height
+        pendingCommand = command
+        applyPendingCommandIfPossible()
+    }
+
+    private func applyPendingCommandIfPossible() {
+        guard let command = pendingCommand else { return }
+        guard command.origin == .render,
+              command.location.documentRevision == sync.documentRevision,
+              sync.latestCommand == command else {
+            pendingCommand = nil
+            return
+        }
+        guard let textView,
+              let layoutManager = textView.layoutManager,
+              let scrollView,
+              let line = layoutManager.textLineForIndex(Int(floor(command.location.sourceLine))) else {
+            return
+        }
+
+        let clipView = scrollView.contentView
+        let contentHeight = scrollView.documentView?.frame.height ?? 0
+        let maximumY = contentHeight.isFinite
+            ? max(0, contentHeight - clipView.bounds.height)
+            : 0
+        let targetY = min(
+            max(
+                SourceScrollLocationMetrics.targetY(
+                    sourceLine: command.location.sourceLine,
+                    lineY: line.yPos,
+                    lineHeight: line.height
+                ),
+                0
+            ),
+            maximumY
         )
-        guard abs(scrollView.contentView.bounds.origin.y - targetY) > 0.5 else {
-            sync.finishApplying(commandID: command.id, in: .source)
+        guard sync.beginApplying(command, to: .source) else {
+            pendingCommand = nil
             return
         }
 
-        scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.origin.x, y: targetY))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        pendingCommand = nil
+        restartSettling(commandID: command.id)
+
+        guard abs(clipView.bounds.origin.y - targetY) > 0.5 else { return }
+
+        clipView.scroll(to: NSPoint(x: clipView.bounds.origin.x, y: targetY))
+        scrollView.reflectScrolledClipView(clipView)
     }
 
     private func installObservers(on scrollView: NSScrollView) {
-        removeObserver()
+        removeObservers()
         let clipView = scrollView.contentView
         clipView.postsBoundsChangedNotifications = true
         observer = NotificationCenter.default.addObserver(
@@ -310,7 +394,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
             object: scrollView,
             queue: .main
         ) { [weak self] _ in
-            self?.sync.beginInteraction(.source)
+            self?.sourceInteractionDidStart()
         }
         interactionEndObserver = NotificationCenter.default.addObserver(
             forName: NSScrollView.didEndLiveScrollNotification,
@@ -321,7 +405,14 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         }
     }
 
-    private func removeObserver() {
+    private func tearDown() {
+        cancelSettling()
+        pendingCommand = nil
+        removeObservers()
+        sync.endInteraction(.source)
+    }
+
+    private func removeObservers() {
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -334,19 +425,56 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         observer = nil
         interactionStartObserver = nil
         interactionEndObserver = nil
-        sync.endInteraction(.source)
     }
 
-    /// Temporary migration bridge for Task 6's source percentage observer.
     private func sourceDidScroll() {
-        guard let scrollView else { return }
-        sync.publish(
-            fraction: ScrollSyncMetrics.fraction(
-                offsetY: scrollView.contentView.bounds.origin.y,
-                contentHeight: scrollView.documentView?.frame.height ?? 0,
-                viewportHeight: scrollView.contentView.bounds.height
+        applyPendingCommandIfPossible()
+
+        guard !sync.isApplying(to: .source),
+              let textView,
+              let layoutManager = textView.layoutManager,
+              let scrollView,
+              let line = layoutManager.textLineForPosition(scrollView.contentView.bounds.minY) else {
+            if sync.isApplying(to: .source), let commandID = sync.pendingApplicationID(for: .source) {
+                restartSettling(commandID: commandID)
+            }
+            return
+        }
+
+        _ = sync.publish(
+            sourceLine: SourceScrollLocationMetrics.sourceLine(
+                logicalLine: line.index,
+                viewportY: scrollView.contentView.bounds.minY,
+                lineY: line.yPos,
+                lineHeight: line.height
             ),
             from: .source
         )
+    }
+
+    private func sourceInteractionDidStart() {
+        cancelSettling()
+        pendingCommand = nil
+        sync.beginInteraction(.source)
+    }
+
+    private func restartSettling(commandID: UInt64) {
+        cancelSettling()
+        settlingCommandID = commandID
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.settlingCommandID == commandID else { return }
+            self.sync.finishApplying(commandID: commandID, in: .source)
+            self.settlingWorkItem = nil
+            self.settlingCommandID = nil
+        }
+        settlingWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settlingDelay, execute: workItem)
+    }
+
+    private func cancelSettling() {
+        settlingWorkItem?.cancel()
+        settlingWorkItem = nil
+        settlingCommandID = nil
     }
 }

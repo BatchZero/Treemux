@@ -197,9 +197,13 @@ private struct CodeEditorRepresentable: View {
             completionDelegate: completionCoordinator.delegate
         )
         .onChange(of: scrollSync?.renderRevision) { _, _ in
-            guard let scrollSync, scrollSync.driver == .render else { return }
-            scrollSyncCoordinator?.applyFractionFromRender()
-            scrollSync.finish(.render)
+            guard let scrollSync,
+                  let command = scrollSync.latestCommand,
+                  command.origin == .render,
+                  command.location.documentRevision == scrollSync.documentRevision else {
+                return
+            }
+            scrollSyncCoordinator?.apply(command)
         }
         // When the sub-tab swaps the underlying file or content (e.g. activating
         // a different sub-tab, or saving / reloading), refresh the editor's
