@@ -92,6 +92,74 @@ final class MarkdownRenderSourceMapTests: XCTestCase {
         XCTAssertEqual(map.sourceLine(forRenderY: 270), 8.5, accuracy: 0.001)
     }
 
+    func testLeavingNestedChildDoesNotMoveSourceBackward() {
+        let map = makeMap()
+
+        let sourceAtChildBottom = map.sourceLine(forRenderY: 300)
+        let sourceImmediatelyAfterChild = map.sourceLine(forRenderY: 300.1)
+
+        XCTAssertEqual(sourceAtChildBottom, 10, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(
+            sourceImmediatelyAfterChild,
+            sourceAtChildBottom,
+            "moving below a nested child must not move the source upward"
+        )
+    }
+
+    func testNestedRenderBoundariesAndDenseSamplesMapToNondecreasingSourceLines() {
+        let map = makeMap()
+        let epsilon = CGFloat(0.001)
+
+        for boundary in [CGFloat(260), 300, 330, 375] {
+            assertNondecreasing(
+                [boundary - epsilon, boundary, boundary + epsilon].map(map.sourceLine(forRenderY:)),
+                context: "render boundary \(boundary)"
+            )
+        }
+
+        assertNondecreasing(
+            stride(from: CGFloat(0), through: 420, by: 0.1).map(map.sourceLine(forRenderY:)),
+            context: "dense render-Y samples"
+        )
+    }
+
+    func testNestedSourceBoundariesAndDenseSamplesMapToNondecreasingRenderY() {
+        let map = makeMap()
+        let epsilon = CGFloat(0.001)
+
+        for boundary in [CGFloat(8), 9, 10, 11, 12, 13] {
+            assertNondecreasing(
+                [boundary - epsilon, boundary, boundary + epsilon].map(map.renderY(forSourceLine:)),
+                context: "source boundary \(boundary)"
+            )
+        }
+
+        assertNondecreasing(
+            stride(from: CGFloat(0), through: CGFloat(lineCount), by: 0.01).map(map.renderY(forSourceLine:)),
+            context: "dense source-line samples"
+        )
+    }
+
+    func testCrossingAnchorsCannotReverseEitherMappingDirection() {
+        let map = MarkdownRenderSourceMap(
+            positions: [
+                position(1...2, y: 100, height: 80),
+                position(4...5, y: 40, height: 80),
+            ],
+            lineCount: 8,
+            topInset: 0
+        )
+
+        assertNondecreasing(
+            stride(from: CGFloat(0), through: 180, by: 0.1).map(map.sourceLine(forRenderY:)),
+            context: "crossing render anchors"
+        )
+        assertNondecreasing(
+            stride(from: CGFloat(0), through: 8, by: 0.01).map(map.renderY(forSourceLine:)),
+            context: "crossing source anchors"
+        )
+    }
+
     func testPrefersShorterVisibleAnchorWhenSourceRangesMatch() {
         let map = MarkdownRenderSourceMap(
             positions: [
@@ -145,5 +213,16 @@ final class MarkdownRenderSourceMapTests: XCTestCase {
             range: MarkdownSourceRange(startLine: lines.lowerBound, endLine: lines.upperBound),
             bounds: CGRect(x: 0, y: y, width: 320, height: height)
         )
+    }
+
+    private func assertNondecreasing(
+        _ values: [CGFloat],
+        context: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for (previous, current) in zip(values, values.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(current, previous, context, file: file, line: line)
+        }
     }
 }

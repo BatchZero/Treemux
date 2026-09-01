@@ -56,12 +56,11 @@ struct MarkdownRenderSourceMap: Equatable {
                 maxY: maxY
             )
         }
-        .sorted(by: Self.isOrderedBefore)
 
         let start = Self.sentinel(line: 0, y: inset)
-        let endY = normalized.map(\.maxY).max() ?? inset
+        let endY = normalized.reduce(inset) { max($0, $1.maxY) }
         let end = Self.sentinel(line: CGFloat(self.lineCount), y: endY)
-        anchors = [start] + normalized + [end]
+        anchors = [start] + Self.canonicalize(normalized) + [end]
     }
 
     func sourceLine(forRenderY y: CGFloat) -> CGFloat {
@@ -77,8 +76,9 @@ struct MarkdownRenderSourceMap: Equatable {
             return CGFloat(lineCount)
         }
 
-        let visible = anchors.filter { $0.visibleHeight > 0 }
-        if let anchor = preferred(visible.filter { $0.minY <= renderY && renderY <= $0.maxY }) {
+        let previousIndex = lastAnchorIndex(atOrBeforeRenderY: renderY)
+        if let previousIndex, renderY <= anchors[previousIndex].maxY {
+            let anchor = anchors[previousIndex]
             return clamp(
                 anchor.startLine + ((renderY - anchor.minY) / anchor.visibleHeight) * anchor.sourceSpan,
                 lower: 0,
@@ -86,14 +86,7 @@ struct MarkdownRenderSourceMap: Equatable {
             )
         }
 
-        let previous = visible
-            .filter { $0.maxY < renderY }
-            .max(by: { $0.maxY < $1.maxY })
-        let next = visible
-            .filter { $0.minY > renderY }
-            .min(by: { $0.minY < $1.minY })
-
-        return interpolateRenderGap(renderY, previous: previous, next: next)
+        return interpolateRenderGap(renderY, previousIndex: previousIndex, startY: startY, endY: endY)
     }
 
     func renderY(forSourceLine line: CGFloat) -> CGFloat {
@@ -101,7 +94,11 @@ struct MarkdownRenderSourceMap: Equatable {
             return 0
         }
 
-        let sourceLine = clamp(line.isFinite ? line : (line.sign == .minus ? 0 : CGFloat(lineCount)), lower: 0, upper: CGFloat(lineCount))
+        let sourceLine = clamp(
+            line.isFinite ? line : (line.sign == .minus ? 0 : CGFloat(lineCount)),
+            lower: 0,
+            upper: CGFloat(lineCount)
+        )
         if sourceLine <= 0 {
             return startY
         }
@@ -109,10 +106,9 @@ struct MarkdownRenderSourceMap: Equatable {
             return endY
         }
 
-        let visible = anchors.filter { $0.visibleHeight > 0 }
-        let exactMatches = visible.filter { $0.startLine <= sourceLine && sourceLine <= $0.endLine }
-        let extendedMatches = visible.filter { $0.startLine <= sourceLine && sourceLine <= $0.endSourceLine }
-        if let anchor = preferred(exactMatches.isEmpty ? extendedMatches : exactMatches) {
+        let previousIndex = lastAnchorIndex(atOrBeforeSourceLine: sourceLine)
+        if let previousIndex, sourceLine <= anchors[previousIndex].endSourceLine {
+            let anchor = anchors[previousIndex]
             return clamp(
                 anchor.minY + ((sourceLine - anchor.startLine) / anchor.sourceSpan) * anchor.visibleHeight,
                 lower: startY,
@@ -120,18 +116,60 @@ struct MarkdownRenderSourceMap: Equatable {
             )
         }
 
-        let previous = visible
-            .filter { $0.endSourceLine < sourceLine }
-            .max(by: { $0.endSourceLine < $1.endSourceLine })
-        let next = visible
-            .filter { $0.startLine > sourceLine }
-            .min(by: { $0.startLine < $1.startLine })
-
-        return interpolateSourceGap(sourceLine, previous: previous, next: next, startY: startY, endY: endY)
+        return interpolateSourceGap(sourceLine, previousIndex: previousIndex, startY: startY, endY: endY)
     }
 
     private static func sentinel(line: CGFloat, y: CGFloat) -> MarkdownRenderAnchor {
         MarkdownRenderAnchor(startLine: line, endLine: line, minY: y, maxY: y)
+    }
+
+    private static func canonicalize(_ anchors: [MarkdownRenderAnchor]) -> [MarkdownRenderAnchor] {
+        let ordered = anchors.sorted(by: Self.isPreferredBefore)
+
+        var uniqueRanges: [MarkdownRenderAnchor] = []
+        uniqueRanges.reserveCapacity(ordered.count)
+        for anchor in ordered {
+            if let previous = uniqueRanges.last,
+               previous.startLine == anchor.startLine,
+               previous.endLine == anchor.endLine {
+                continue
+            }
+            uniqueRanges.append(anchor)
+        }
+
+        let withoutContainers = uniqueRanges.filter { container in
+            !uniqueRanges.contains { candidate in
+                strictlyContainsSource(container, candidate)
+                    && containsGeometry(container, candidate)
+            }
+        }
+
+        var canonical: [MarkdownRenderAnchor] = []
+        canonical.reserveCapacity(withoutContainers.count)
+        for anchor in withoutContainers.sorted(by: Self.isOrderedBefore) {
+            if let previous = canonical.last,
+               (anchor.startLine < previous.endSourceLine || anchor.minY < previous.maxY) {
+                continue
+            }
+            canonical.append(anchor)
+        }
+        return canonical
+    }
+
+    private static func isPreferredBefore(_ lhs: MarkdownRenderAnchor, _ rhs: MarkdownRenderAnchor) -> Bool {
+        if lhs.startLine != rhs.startLine {
+            return lhs.startLine < rhs.startLine
+        }
+        if lhs.endLine != rhs.endLine {
+            return lhs.endLine < rhs.endLine
+        }
+        if lhs.visibleHeight != rhs.visibleHeight {
+            return lhs.visibleHeight < rhs.visibleHeight
+        }
+        if lhs.minY != rhs.minY {
+            return lhs.minY < rhs.minY
+        }
+        return lhs.maxY < rhs.maxY
     }
 
     private static func isOrderedBefore(_ lhs: MarkdownRenderAnchor, _ rhs: MarkdownRenderAnchor) -> Bool {
@@ -147,61 +185,101 @@ struct MarkdownRenderSourceMap: Equatable {
         return lhs.maxY < rhs.maxY
     }
 
-    private func preferred(_ candidates: [MarkdownRenderAnchor]) -> MarkdownRenderAnchor? {
-        candidates.min { lhs, rhs in
-            if lhs.sourceSpan != rhs.sourceSpan {
-                return lhs.sourceSpan < rhs.sourceSpan
+    private static func strictlyContainsSource(
+        _ container: MarkdownRenderAnchor,
+        _ candidate: MarkdownRenderAnchor
+    ) -> Bool {
+        container.startLine <= candidate.startLine
+            && container.endLine >= candidate.endLine
+            && (container.startLine < candidate.startLine || container.endLine > candidate.endLine)
+    }
+
+    private static func containsGeometry(
+        _ container: MarkdownRenderAnchor,
+        _ candidate: MarkdownRenderAnchor
+    ) -> Bool {
+        container.minY <= candidate.minY && container.maxY >= candidate.maxY
+    }
+
+    private func lastAnchorIndex(atOrBeforeRenderY renderY: CGFloat) -> Int? {
+        upperBoundIndex { anchors[$0].minY <= renderY }
+    }
+
+    private func lastAnchorIndex(atOrBeforeSourceLine sourceLine: CGFloat) -> Int? {
+        upperBoundIndex { anchors[$0].startLine <= sourceLine }
+    }
+
+    private func upperBoundIndex(_ isAtOrBefore: (Int) -> Bool) -> Int? {
+        let endIndex = anchors.count - 1
+        guard endIndex > 1 else { return nil }
+
+        var lowerBound = 1
+        var upperBound = endIndex
+        while lowerBound < upperBound {
+            let middle = lowerBound + (upperBound - lowerBound) / 2
+            if isAtOrBefore(middle) {
+                lowerBound = middle + 1
+            } else {
+                upperBound = middle
             }
-            if lhs.visibleHeight != rhs.visibleHeight {
-                return lhs.visibleHeight < rhs.visibleHeight
-            }
-            if lhs.startLine != rhs.startLine {
-                return lhs.startLine < rhs.startLine
-            }
-            return lhs.minY < rhs.minY
         }
+        return lowerBound > 1 ? lowerBound - 1 : nil
     }
 
     private func interpolateRenderGap(
         _ renderY: CGFloat,
-        previous: MarkdownRenderAnchor?,
-        next: MarkdownRenderAnchor?
+        previousIndex: Int?,
+        startY: CGFloat,
+        endY: CGFloat
     ) -> CGFloat {
-        switch (previous, next) {
-        case let (previous?, next?):
-            let progress = (renderY - previous.maxY) / (next.minY - previous.maxY)
-            return clamp(
-                previous.endSourceLine + progress * (next.startLine - previous.endSourceLine),
-                lower: 0,
-                upper: CGFloat(lineCount)
-            )
-        case let (previous?, nil):
-            return clamp(previous.endSourceLine, lower: 0, upper: CGFloat(lineCount))
-        case let (nil, next?):
-            return clamp(next.startLine, lower: 0, upper: CGFloat(lineCount))
-        case (nil, nil):
-            return 0
-        }
+        let nextIndex = (previousIndex ?? 0) + 1
+        let hasNext = nextIndex < anchors.count - 1
+        let previous = previousIndex.map { anchors[$0] }
+        let next = hasNext ? anchors[nextIndex] : nil
+        let lowerY = previous?.maxY ?? startY
+        let upperY = next?.minY ?? endY
+        let lowerLine = previous?.endSourceLine ?? 0
+        let upperLine = next?.startLine ?? CGFloat(lineCount)
+
+        return clamp(
+            interpolate(renderY, from: lowerY, to: upperY, outputFrom: lowerLine, outputTo: upperLine),
+            lower: 0,
+            upper: CGFloat(lineCount)
+        )
     }
 
     private func interpolateSourceGap(
         _ sourceLine: CGFloat,
-        previous: MarkdownRenderAnchor?,
-        next: MarkdownRenderAnchor?,
+        previousIndex: Int?,
         startY: CGFloat,
         endY: CGFloat
     ) -> CGFloat {
-        switch (previous, next) {
-        case let (previous?, next?):
-            let progress = (sourceLine - previous.endSourceLine) / (next.startLine - previous.endSourceLine)
-            return clamp(previous.maxY + progress * (next.minY - previous.maxY), lower: startY, upper: endY)
-        case let (previous?, nil):
-            return previous.maxY
-        case let (nil, next?):
-            return next.minY
-        case (nil, nil):
-            return startY
-        }
+        let nextIndex = (previousIndex ?? 0) + 1
+        let hasNext = nextIndex < anchors.count - 1
+        let previous = previousIndex.map { anchors[$0] }
+        let next = hasNext ? anchors[nextIndex] : nil
+        let lowerLine = previous?.endSourceLine ?? 0
+        let upperLine = next?.startLine ?? CGFloat(lineCount)
+        let lowerY = previous?.maxY ?? startY
+        let upperY = next?.minY ?? endY
+
+        return clamp(
+            interpolate(sourceLine, from: lowerLine, to: upperLine, outputFrom: lowerY, outputTo: upperY),
+            lower: startY,
+            upper: endY
+        )
+    }
+
+    private func interpolate(
+        _ value: CGFloat,
+        from lowerInput: CGFloat,
+        to upperInput: CGFloat,
+        outputFrom lowerOutput: CGFloat,
+        outputTo upperOutput: CGFloat
+    ) -> CGFloat {
+        guard upperInput > lowerInput else { return upperOutput }
+        let progress = (value - lowerInput) / (upperInput - lowerInput)
+        return lowerOutput + progress * (upperOutput - lowerOutput)
     }
 
     private func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
