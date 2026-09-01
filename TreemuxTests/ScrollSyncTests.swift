@@ -311,6 +311,37 @@ final class SourceScrollSettlementStateTests: XCTestCase {
 }
 
 @MainActor
+final class ScrollDeliveryReservationStateTests: XCTestCase {
+    func testNewestReservationReplacesOlderAndRejectsStaleConsumeOrCancel() {
+        var state = ScrollSync.DeliveryReservationState()
+
+        state.reserve(commandID: 41, for: .source)
+        state.reserve(commandID: 42, for: .source)
+
+        XCTAssertEqual(state.commandID(for: .source), 42)
+        XCTAssertFalse(state.consume(commandID: 41, in: .source))
+        XCTAssertFalse(state.cancel(commandID: 41, in: .source))
+        XCTAssertEqual(state.commandID(for: .source), 42)
+        XCTAssertTrue(state.consume(commandID: 42, in: .source))
+        XCTAssertNil(state.commandID(for: .source))
+    }
+
+    func testReservationsAreIndependentAndCanBeClearedTogetherOnDocumentReset() {
+        var state = ScrollSync.DeliveryReservationState()
+        state.reserve(commandID: 11, for: .source)
+        state.reserve(commandID: 12, for: .render)
+
+        XCTAssertEqual(state.commandID(for: .source), 11)
+        XCTAssertEqual(state.commandID(for: .render), 12)
+
+        state.clearAll()
+
+        XCTAssertNil(state.commandID(for: .source))
+        XCTAssertNil(state.commandID(for: .render))
+    }
+}
+
+@MainActor
 final class ScrollSyncTransactionTests: XCTestCase {
     func testCheckedIncrementAdvancesNormalIntegerValues() {
         XCTAssertEqual(checkedIncrement(41 as UInt64), 42)
@@ -342,6 +373,119 @@ final class ScrollSyncTransactionTests: XCTestCase {
         XCTAssertEqual(sync.latestCommand, command)
         XCTAssertEqual(sync.sourceRevision, 0)
         XCTAssertEqual(sync.renderRevision, 1)
+    }
+
+    func testPublicationReservesDeliveryToTheOppositePaneAndNewestCommandReplacesIt() throws {
+        let sync = ScrollSync(lineCount: 100)
+        sync.beginInteraction(.render)
+
+        let first = try XCTUnwrap(sync.publish(sourceLine: 20, from: .render))
+        let second = try XCTUnwrap(sync.publish(sourceLine: 40.5, from: .render))
+
+        XCTAssertEqual(sync.deliveryReservationID(for: .source), second.id)
+        XCTAssertEqual(sync.reservedCommand(for: .source), second)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertNil(sync.deliveryReservationID(for: .render))
+    }
+
+    func testAutomaticTargetPublicationCannotOverwriteReservedCommandBeforeDeliveryBegins() throws {
+        let sync = ScrollSync(lineCount: 100)
+        sync.beginInteraction(.render)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 40.5, from: .render))
+        sync.endInteraction(.render)
+
+        XCTAssertNil(sync.publish(sourceLine: 5, from: .source))
+        XCTAssertEqual(sync.latestCommand, command)
+        XCTAssertEqual(sync.sourceRevision, 0)
+        XCTAssertEqual(sync.deliveryReservationID(for: .source), command.id)
+    }
+
+    func testAutomaticRenderPublicationCannotOverwriteReservedSourceCommandBeforeDeliveryBegins() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 12.5, from: .source))
+
+        XCTAssertNil(sync.publish(sourceLine: 80, from: .render))
+        XCTAssertEqual(sync.latestCommand, command)
+        XCTAssertEqual(sync.renderRevision, 0)
+        XCTAssertEqual(sync.deliveryReservationID(for: .render), command.id)
+    }
+
+    func testBeginningDeliveryConsumesReservationAndUsesExistingApplicationSettlement() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 40.5, from: .render))
+
+        XCTAssertTrue(sync.beginApplying(command, to: .source))
+        XCTAssertNil(sync.deliveryReservationID(for: .source))
+        XCTAssertEqual(sync.pendingApplicationID(for: .source), command.id)
+        XCTAssertNil(sync.publish(sourceLine: 5, from: .source))
+
+        sync.finishApplying(commandID: command.id, in: .source)
+
+        XCTAssertNotNil(sync.publish(sourceLine: 5, from: .source))
+    }
+
+    func testRealTargetInteractionCancelsReservationAndCanSupersedeCommand() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 40.5, from: .render))
+        XCTAssertEqual(sync.deliveryReservationID(for: .source), command.id)
+
+        sync.beginInteraction(.source)
+
+        XCTAssertNil(sync.deliveryReservationID(for: .source))
+        let takeover = try XCTUnwrap(sync.publish(sourceLine: 5, from: .source))
+        XCTAssertEqual(sync.latestCommand, takeover)
+        XCTAssertEqual(sync.deliveryReservationID(for: .render), takeover.id)
+    }
+
+    func testDelayedConsumerCannotApplyReservationCanceledByTargetInteraction() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 40.5, from: .render))
+
+        sync.beginInteraction(.source)
+
+        XCTAssertFalse(sync.beginApplying(command, to: .source))
+        XCTAssertNil(sync.pendingApplicationID(for: .source))
+    }
+
+    func testDocumentUpdateClearsBothDeliveryReservations() throws {
+        let sync = ScrollSync(lineCount: 100)
+        _ = try XCTUnwrap(sync.publish(sourceLine: 40.5, from: .render))
+        sync.beginInteraction(.source)
+        _ = try XCTUnwrap(sync.publish(sourceLine: 5, from: .source))
+        XCTAssertNotNil(sync.deliveryReservationID(for: .render))
+
+        sync.updateDocument(lineCount: 80)
+
+        XCTAssertNil(sync.deliveryReservationID(for: .source))
+        XCTAssertNil(sync.deliveryReservationID(for: .render))
+    }
+
+    func testLateSourceEchoAfterDocumentResetCannotOverwriteSecondRenderCommand() throws {
+        let sync = ScrollSync(lineCount: 100)
+        sync.beginInteraction(.render)
+        let first = try XCTUnwrap(sync.publish(sourceLine: 10, from: .render))
+        XCTAssertTrue(sync.beginApplying(first, to: .source))
+
+        sync.updateDocument(lineCount: 100)
+        sync.beginInteraction(.render)
+        let second = try XCTUnwrap(sync.publish(sourceLine: 90, from: .render))
+        sync.endInteraction(.render)
+
+        XCTAssertNil(sync.publish(sourceLine: 10, from: .source))
+        XCTAssertEqual(sync.latestCommand, second)
+        XCTAssertEqual(sync.reservedCommand(for: .source), second)
+        XCTAssertEqual(sync.sourceRevision, 0)
+    }
+
+    func testStaleReservationCancellationCannotClearNewerDelivery() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let first = try XCTUnwrap(sync.publish(sourceLine: 20, from: .render))
+        let second = try XCTUnwrap(sync.publish(sourceLine: 80, from: .render))
+
+        XCTAssertFalse(sync.cancelDeliveryReservation(commandID: first.id, in: .source))
+        XCTAssertEqual(sync.deliveryReservationID(for: .source), second.id)
+        XCTAssertTrue(sync.cancelDeliveryReservation(commandID: second.id, in: .source))
+        XCTAssertNil(sync.deliveryReservationID(for: .source))
     }
 
     func testSourcePublicationCarriesFractionalLineAndAdvancesSourceRevision() throws {
@@ -378,14 +522,16 @@ final class ScrollSyncTransactionTests: XCTestCase {
     func testEachOriginAdvancesOnlyItsOwnObservationRevision() throws {
         let sync = ScrollSync(lineCount: 20)
 
-        _ = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
+        XCTAssertTrue(sync.beginApplying(sourceCommand, to: .render))
+        sync.finishApplying(commandID: sourceCommand.id, in: .render)
         _ = try XCTUnwrap(sync.publish(sourceLine: 9, from: .render))
 
         XCTAssertEqual(sync.sourceRevision, 1)
         XCTAssertEqual(sync.renderRevision, 1)
     }
 
-    func testRenderPublicationDoesNotInvalidateRenderPaneObservationRevision() {
+    func testRenderPublicationDoesNotInvalidateRenderPaneObservationRevision() throws {
         let sync = ScrollSync(lineCount: 20)
         var invalidationCount = 0
         withObservationTracking {
@@ -394,14 +540,16 @@ final class ScrollSyncTransactionTests: XCTestCase {
             invalidationCount += 1
         }
 
-        _ = sync.publish(sourceLine: 9, from: .render)
+        let renderCommand = try XCTUnwrap(sync.publish(sourceLine: 9, from: .render))
         XCTAssertEqual(invalidationCount, 0)
 
+        XCTAssertTrue(sync.beginApplying(renderCommand, to: .source))
+        sync.finishApplying(commandID: renderCommand.id, in: .source)
         _ = sync.publish(sourceLine: 4, from: .source)
         XCTAssertEqual(invalidationCount, 1)
     }
 
-    func testSourcePublicationDoesNotInvalidateSourcePaneObservationRevision() {
+    func testSourcePublicationDoesNotInvalidateSourcePaneObservationRevision() throws {
         let sync = ScrollSync(lineCount: 20)
         var invalidationCount = 0
         withObservationTracking {
@@ -410,9 +558,11 @@ final class ScrollSyncTransactionTests: XCTestCase {
             invalidationCount += 1
         }
 
-        _ = sync.publish(sourceLine: 4, from: .source)
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
         XCTAssertEqual(invalidationCount, 0)
 
+        XCTAssertTrue(sync.beginApplying(sourceCommand, to: .render))
+        sync.finishApplying(commandID: sourceCommand.id, in: .render)
         _ = sync.publish(sourceLine: 9, from: .render)
         XCTAssertEqual(invalidationCount, 1)
     }
@@ -453,10 +603,10 @@ final class ScrollSyncTransactionTests: XCTestCase {
         let sync = ScrollSync(lineCount: 30)
         let command = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
 
-        XCTAssertTrue(sync.beginApplying(command, to: .source))
         XCTAssertTrue(sync.beginApplying(command, to: .render))
+        let sourceLayoutID = sync.beginLayoutApplication(to: .source)
 
-        XCTAssertEqual(sync.pendingApplicationID(for: .source), 1)
+        XCTAssertEqual(sync.pendingApplicationID(for: .source), sourceLayoutID)
         XCTAssertEqual(sync.pendingApplicationID(for: .render), 1)
     }
 

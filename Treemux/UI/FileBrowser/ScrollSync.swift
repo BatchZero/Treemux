@@ -159,6 +159,62 @@ struct MarkdownScrollCommand: Equatable {
         case render
     }
 
+    struct DeliveryReservationState {
+        private var sourceCommandID: UInt64?
+        private var renderCommandID: UInt64?
+
+        func commandID(for target: Driver) -> UInt64? {
+            switch target {
+            case .source:
+                sourceCommandID
+            case .render:
+                renderCommandID
+            case .none:
+                nil
+            }
+        }
+
+        mutating func reserve(commandID: UInt64, for target: Driver) {
+            setCommandID(commandID, for: target)
+        }
+
+        @discardableResult
+        mutating func consume(commandID: UInt64, in target: Driver) -> Bool {
+            clear(commandID: commandID, in: target)
+        }
+
+        @discardableResult
+        mutating func cancel(commandID: UInt64, in target: Driver) -> Bool {
+            clear(commandID: commandID, in: target)
+        }
+
+        mutating func cancelAll(in target: Driver) {
+            setCommandID(nil, for: target)
+        }
+
+        mutating func clearAll() {
+            sourceCommandID = nil
+            renderCommandID = nil
+        }
+
+        private mutating func clear(commandID: UInt64, in target: Driver) -> Bool {
+            guard self.commandID(for: target) == commandID else { return false }
+            setCommandID(nil, for: target)
+            return true
+        }
+
+        private mutating func setCommandID(_ commandID: UInt64?, for target: Driver) {
+            switch target {
+            case .source:
+                sourceCommandID = commandID
+            case .render:
+                renderCommandID = commandID
+            case .none:
+                break
+            }
+        }
+    }
+
     private(set) var lineCount: Int
     private(set) var documentRevision = 0
     private(set) var latestCommand: MarkdownScrollCommand?
@@ -169,6 +225,7 @@ struct MarkdownScrollCommand: Equatable {
     private var nextCommandID: UInt64? = 1
     private var sourcePendingApplicationID: UInt64?
     private var renderPendingApplicationID: UInt64?
+    private var deliveryReservations = DeliveryReservationState()
 
     init(lineCount: Int = 0) {
         self.lineCount = max(0, lineCount)
@@ -177,6 +234,7 @@ struct MarkdownScrollCommand: Equatable {
     func beginInteraction(_ driver: Driver) {
         guard driver != .none else { return }
         setPendingApplicationID(nil, for: driver)
+        deliveryReservations.cancelAll(in: driver)
         interactionDriver = driver
     }
 
@@ -188,7 +246,8 @@ struct MarkdownScrollCommand: Equatable {
     func publish(sourceLine: CGFloat, from driver: Driver) -> MarkdownScrollCommand? {
         guard driver != .none,
               interactionDriver == .none || interactionDriver == driver,
-              !isApplying(to: driver) else {
+              !isApplying(to: driver),
+              deliveryReservationID(for: driver) == nil else {
             return nil
         }
 
@@ -201,6 +260,10 @@ struct MarkdownScrollCommand: Equatable {
             )
         )
         latestCommand = command
+        deliveryReservations.reserve(
+            commandID: command.id,
+            for: deliveryTarget(for: driver)
+        )
 
         switch driver {
         case .source:
@@ -225,12 +288,31 @@ struct MarkdownScrollCommand: Equatable {
         guard target != .none,
               command.origin != .none,
               command.location.documentRevision == documentRevision,
-              latestCommand == command else {
+              latestCommand == command,
+              deliveryReservations.consume(commandID: command.id, in: target) else {
             return false
         }
 
         setPendingApplicationID(command.id, for: target)
         return true
+    }
+
+    func deliveryReservationID(for target: Driver) -> UInt64? {
+        deliveryReservations.commandID(for: target)
+    }
+
+    func reservedCommand(for target: Driver) -> MarkdownScrollCommand? {
+        guard let command = latestCommand,
+              deliveryReservationID(for: target) == command.id,
+              deliveryTarget(for: command.origin) == target else {
+            return nil
+        }
+        return command
+    }
+
+    @discardableResult
+    func cancelDeliveryReservation(commandID: UInt64, in target: Driver) -> Bool {
+        deliveryReservations.cancel(commandID: commandID, in: target)
     }
 
     func finishApplying(commandID: UInt64, in target: Driver) {
@@ -271,6 +353,7 @@ struct MarkdownScrollCommand: Equatable {
         interactionDriver = .none
         sourcePendingApplicationID = nil
         renderPendingApplicationID = nil
+        deliveryReservations.clearAll()
     }
 
     private func allocateCommandID() -> UInt64 {
@@ -289,6 +372,17 @@ struct MarkdownScrollCommand: Equatable {
             renderPendingApplicationID = commandID
         case .none:
             break
+        }
+    }
+
+    private func deliveryTarget(for origin: Driver) -> Driver {
+        switch origin {
+        case .source:
+            .render
+        case .render:
+            .source
+        case .none:
+            .none
         }
     }
 
@@ -319,6 +413,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     private var pendingCommandState = SourceScrollPendingCommandState()
     private var settlementState = SourceScrollSettlementState()
     private var settlingWorkItem: DispatchWorkItem?
+    private var appliedRenderCommandID: UInt64?
 
     init(sync: ScrollSync) {
         self.sync = sync
@@ -331,6 +426,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     func prepareCoordinator(controller: TextViewController) {
         textView = controller.textView
         scrollView = controller.scrollView
+        pullReservedRenderCommand()
         applyPendingCommandIfPossible()
     }
 
@@ -338,6 +434,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         textView = controller.textView
         scrollView = controller.scrollView
         installObservers(on: controller.scrollView)
+        pullReservedRenderCommand()
         applyPendingCommandIfPossible()
     }
 
@@ -354,7 +451,9 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     func apply(_ command: MarkdownScrollCommand) {
         guard command.origin == .render,
               command.location.documentRevision == sync.documentRevision,
-              sync.latestCommand == command else {
+              sync.latestCommand == command,
+              sync.reservedCommand(for: .source) == command,
+              appliedRenderCommandID != command.id else {
             return
         }
 
@@ -414,6 +513,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         }
 
         _ = pendingCommandState.consumeIfReady(true)
+        appliedRenderCommandID = command.id
         restartSettling(commandID: command.id)
 
         guard abs(clipView.bounds.origin.y - targetY) > 0.5 else { return }
@@ -440,7 +540,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
                 object: textView,
                 queue: .main
             ) { [weak self] _ in
-                self?.applyPendingCommandIfPossible()
+                self?.retryReservedRenderCommand()
             }
         }
         interactionStartObserver = NotificationCenter.default.addObserver(
@@ -461,6 +561,9 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
 
     private func tearDown() {
         finishOwnedSettlement()
+        if let commandID = sync.deliveryReservationID(for: .source) {
+            _ = sync.cancelDeliveryReservation(commandID: commandID, in: .source)
+        }
         pendingCommandState.clear()
         removeObservers()
         sync.endInteraction(.source)
@@ -486,7 +589,13 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     }
 
     private func sourceDidScroll() {
+        pullReservedRenderCommand()
         applyPendingCommandIfPossible()
+
+        guard pendingCommandState.pendingCommand == nil,
+              sync.deliveryReservationID(for: .source) == nil else {
+            return
+        }
 
         guard !sync.isApplying(to: .source),
               let textView,
@@ -514,6 +623,20 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         invalidateSettling()
         pendingCommandState.clear()
         sync.beginInteraction(.source)
+    }
+
+    private func pullReservedRenderCommand() {
+        guard let command = sync.reservedCommand(for: .source),
+              command.id != appliedRenderCommandID,
+              pendingCommandState.pendingCommand != command else {
+            return
+        }
+        pendingCommandState.replace(with: command)
+    }
+
+    private func retryReservedRenderCommand() {
+        pullReservedRenderCommand()
+        applyPendingCommandIfPossible()
     }
 
     private func restartSettling(commandID: UInt64) {
