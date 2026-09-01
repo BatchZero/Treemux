@@ -3,6 +3,16 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.27</title>
+            <pubDate>Tue, 01 Sep 2026 11:25:57 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.27</sparkle:fullReleaseNotesLink>
+            <sparkle:version>27</sparkle:version>
+            <sparkle:shortVersionString>0.0.27</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.27/Treemux-0.0.27.app.zip" length="40175244" type="application/octet-stream" sparkle:edSignature="E5M7giNqoIVlBp8QW/g1CaZtGX39USFPwyZDhfKRutRYcrEpwVCUESsn4U1PZIUMcnjz7AeDet/FU/progdHAw=="/>
+        </item>
+        <item>
             <title>0.0.26</title>
             <pubDate>Mon, 31 Aug 2026 21:42:10 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux</link>
@@ -91,16 +101,6 @@
             <sparkle:shortVersionString>0.0.18</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.18/Treemux-0.0.18.app.zip" length="39502193" type="application/octet-stream" sparkle:edSignature="h1ofWpvUWKdJEaUXWqW/qTCx2e6o1/V/bkjs0v/OvjdP26Ivt7xjU1DegyPceP87yHBMdbgKZRVKuk5wOcEEAw=="/>
-        </item>
-        <item>
-            <title>0.0.17</title>
-            <pubDate>Thu, 18 Jun 2026 19:15:41 +0800</pubDate>
-            <link>https://github.com/BatchZero/Treemux</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.17</sparkle:fullReleaseNotesLink>
-            <sparkle:version>17</sparkle:version>
-            <sparkle:shortVersionString>0.0.17</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.17/Treemux-0.0.17.app.zip" length="39499460" type="application/octet-stream" sparkle:edSignature="mLmrW+0ZsKe4n/ZNp/K0+yBh5lf4jKiY3HVZeIpIbca8rE9Kaw4M9iP5lrgJ5bmfCC5eH5THquiV5t6YQ6FxAw=="/>
         </item>
     </channel>
 </rss>
