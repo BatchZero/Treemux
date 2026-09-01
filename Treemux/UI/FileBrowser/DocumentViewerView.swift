@@ -4,6 +4,12 @@
 
 import SwiftUI
 
+enum MarkdownDocumentMetrics {
+    static func logicalLineCount(in content: String) -> Int {
+        max(1, content.split(separator: "\n", omittingEmptySubsequences: false).count)
+    }
+}
+
 /// Source / Split / Render container for renderable documents (Markdown, HTML).
 /// Hosts a segmented mode picker and a debounced live-preview render side.
 struct DocumentViewerView: View {
@@ -29,7 +35,7 @@ struct DocumentViewerView: View {
 
     /// Shared only by the Markdown source/render pair while Split mode is
     /// visible. The single-pane modes deliberately receive nil.
-    @State private var scrollSync = ScrollSync()
+    @State var scrollSync: ScrollSync
 
     init(
         subTabID: UUID,
@@ -52,6 +58,11 @@ struct DocumentViewerView: View {
         let persisted = controller.subTabs.first(where: { $0.id == subTabID })?.viewMode
         _mode = State(initialValue: persisted ?? RenderedDocumentPolicy.defaultMode(for: kind))
         _debouncedContent = State(initialValue: content)
+        _scrollSync = State(initialValue: ScrollSync(
+            lineCount: kind == .markdown
+                ? MarkdownDocumentMetrics.logicalLineCount(in: content)
+                : 0
+        ))
     }
 
     var body: some View {
@@ -73,7 +84,15 @@ struct DocumentViewerView: View {
         debounceTask = Task {
             try? await Task.sleep(nanoseconds: 300_000_000) // 300 ms
             guard !Task.isCancelled else { return }
-            await MainActor.run { debouncedContent = newValue }
+            await MainActor.run {
+                guard debouncedContent != newValue else { return }
+                if kind == .markdown {
+                    scrollSync.updateDocument(
+                        lineCount: MarkdownDocumentMetrics.logicalLineCount(in: newValue)
+                    )
+                }
+                debouncedContent = newValue
+            }
         }
     }
 

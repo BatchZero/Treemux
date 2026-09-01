@@ -140,31 +140,6 @@ struct SourceScrollSettlementState {
     }
 }
 
-/// Temporary migration bridge for percentage callers owned by Task 6.
-@available(*, deprecated, message: "Use semantic MarkdownScrollLocation values instead.")
-enum ScrollSyncMetrics {
-    static func fraction(offsetY: CGFloat, contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
-        let scrollableHeight = contentHeight - viewportHeight
-        guard scrollableHeight > 0 else { return 0 }
-        return min(max(offsetY / scrollableHeight, 0), 1)
-    }
-
-    static func offsetY(fraction: CGFloat, contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
-        let scrollableHeight = max(0, contentHeight - viewportHeight)
-        return clampedFraction(fraction) * scrollableHeight
-    }
-
-    private static func clampedFraction(_ fraction: CGFloat) -> CGFloat {
-        if fraction.isNaN || fraction == -.infinity {
-            return 0
-        }
-        if fraction == .infinity {
-            return 1
-        }
-        return min(max(fraction, 0), 1)
-    }
-}
-
 struct MarkdownScrollLocation: Equatable {
     let sourceLine: CGFloat
     let documentRevision: Int
@@ -197,19 +172,6 @@ struct MarkdownScrollCommand: Equatable {
 
     init(lineCount: Int = 0) {
         self.lineCount = max(0, lineCount)
-    }
-
-    /// Temporary migration projection for Task 6's percentage callers.
-    @available(*, deprecated, message: "Observe latestCommand instead.")
-    var fraction: CGFloat {
-        guard let latestCommand, lineCount > 0 else { return 0 }
-        return latestCommand.location.sourceLine / CGFloat(lineCount)
-    }
-
-    /// Temporary migration projection for Task 6's percentage callers.
-    @available(*, deprecated, message: "Observe latestCommand instead.")
-    var driver: Driver {
-        latestCommand?.origin ?? .none
     }
 
     func beginInteraction(_ driver: Driver) {
@@ -257,17 +219,6 @@ struct MarkdownScrollCommand: Equatable {
 
         return command
     }
-
-    /// Temporary migration bridge for Task 6. It delegates to semantic publication.
-    @available(*, deprecated, message: "Publish sourceLine values instead.")
-    func publish(fraction: CGFloat, from driver: Driver) {
-        let sourceLine = clampedFraction(fraction) * CGFloat(lineCount)
-        _ = publish(sourceLine: sourceLine, from: driver)
-    }
-
-    /// Temporary migration bridge for Task 6. Semantic commands complete per target.
-    @available(*, deprecated, message: "Finish an application with commandID and target instead.")
-    func finish(_ driver: Driver) {}
 
     @discardableResult
     func beginApplying(_ command: MarkdownScrollCommand, to target: Driver) -> Bool {
@@ -351,15 +302,6 @@ struct MarkdownScrollCommand: Equatable {
         return min(max(sourceLine, 0), CGFloat(lineCount))
     }
 
-    private func clampedFraction(_ fraction: CGFloat) -> CGFloat {
-        if fraction.isNaN || fraction == -.infinity {
-            return 0
-        }
-        if fraction == .infinity {
-            return 1
-        }
-        return min(max(fraction, 0), 1)
-    }
 }
 
 /// Editor-side bridge between CodeEditSourceEditor's AppKit scroll view and

@@ -7,6 +7,58 @@ import XCTest
 
 @MainActor
 final class DocumentViewerViewTests: XCTestCase {
+    func testMarkdownLogicalLineCountIncludesEmptyDocumentAndTrailingEmptyLines() {
+        let cases: [(content: String, expected: Int)] = [
+            ("", 1),
+            ("alpha", 1),
+            ("alpha\n", 2),
+            ("alpha\n\n", 3),
+            ("\n", 2),
+            ("\n\n", 3),
+        ]
+
+        for testCase in cases {
+            XCTAssertEqual(
+                MarkdownDocumentMetrics.logicalLineCount(in: testCase.content),
+                testCase.expected,
+                "unexpected logical line count for \(String(reflecting: testCase.content))"
+            )
+        }
+    }
+
+    func testMarkdownViewerInitializesSharedSyncWithInitialLogicalLineCount() {
+        let (record, controller) = makeController(path: "/r/readme.md")
+
+        let view = DocumentViewerView(
+            subTabID: record.id,
+            path: record.path,
+            content: "heading\n\n",
+            encoding: .utf8,
+            dirty: false,
+            kind: .markdown,
+            controller: controller
+        )
+
+        XCTAssertEqual(view.scrollSync.lineCount, 3)
+        XCTAssertEqual(view.scrollSync.documentRevision, 0)
+    }
+
+    func testHTMLViewerDoesNotInitializeMarkdownSemanticLineState() {
+        let (record, controller) = makeController(path: "/r/page.html")
+
+        let view = DocumentViewerView(
+            subTabID: record.id,
+            path: record.path,
+            content: "<p>one</p>\n<p>two</p>",
+            encoding: .utf8,
+            dirty: false,
+            kind: .html,
+            controller: controller
+        )
+
+        XCTAssertEqual(view.scrollSync.lineCount, 0)
+    }
+
     // MARK: - Controller hook
 
     func test_setViewModeUpdatesSubTabRecord() {
@@ -103,5 +155,18 @@ final class DocumentViewerViewTests: XCTestCase {
         controller.setViewMode(.source, forSubTab: UUID())
         XCTAssertEqual(callbackCount, 1,
                        "setViewMode with an unknown id must not fire onPersistableStateChanged")
+    }
+
+    private func makeController(path: String) -> (FileSubTabRecord, FileBrowserTabController) {
+        let record = FileSubTabRecord(id: UUID(), path: path, isPinned: true, viewMode: .split)
+        let initial = FileBrowserTabState(
+            rootPath: "/r",
+            rootKind: .project,
+            subTabs: [record],
+            activeSubTabID: record.id
+        )
+        let mock = MockFileBrowserDataSource()
+        mock.directoryListings["/r"] = []
+        return (record, FileBrowserTabController(initial: initial, dataSource: mock))
     }
 }
