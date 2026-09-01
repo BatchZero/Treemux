@@ -7,8 +7,8 @@ import AppKit
 import CodeEditSourceEditor
 import Observation
 
-/// Pure proportional-scroll calculations shared by the AppKit and SwiftUI
-/// sides of the split document viewer.
+/// Temporary migration bridge for percentage callers owned by Task 6.
+@available(*, deprecated, message: "Use semantic MarkdownScrollLocation values instead.")
 enum ScrollSyncMetrics {
     static func fraction(offsetY: CGFloat, contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
         let scrollableHeight = contentHeight - viewportHeight
@@ -18,12 +18,32 @@ enum ScrollSyncMetrics {
 
     static func offsetY(fraction: CGFloat, contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
         let scrollableHeight = max(0, contentHeight - viewportHeight)
-        return min(max(fraction, 0), 1) * scrollableHeight
+        return clampedFraction(fraction) * scrollableHeight
+    }
+
+    private static func clampedFraction(_ fraction: CGFloat) -> CGFloat {
+        if fraction.isNaN || fraction == -.infinity {
+            return 0
+        }
+        if fraction == .infinity {
+            return 1
+        }
+        return min(max(fraction, 0), 1)
     }
 }
 
-/// Shared proportional scroll event for a split document viewer. Separate
-/// revisions let each pane observe only updates published by the other pane.
+struct MarkdownScrollLocation: Equatable {
+    let sourceLine: CGFloat
+    let documentRevision: Int
+}
+
+struct MarkdownScrollCommand: Equatable {
+    let id: UInt64
+    let origin: ScrollSync.Driver
+    let location: MarkdownScrollLocation
+}
+
+/// Shared semantic scroll transactions for a split Markdown document viewer.
 @Observable final class ScrollSync {
     enum Driver: Equatable {
         case none
@@ -31,16 +51,37 @@ enum ScrollSyncMetrics {
         case render
     }
 
-    private(set) var fraction: CGFloat = 0
-    private(set) var driver: Driver = .none
-    /// Keeps mirrored callbacks from taking ownership during a live gesture.
-    private(set) var interactionDriver: Driver = .none
+    private(set) var lineCount: Int
+    private(set) var documentRevision = 0
+    private(set) var latestCommand: MarkdownScrollCommand?
     private(set) var sourceRevision = 0
     private(set) var renderRevision = 0
+    private(set) var interactionDriver: Driver = .none
+
+    private var nextCommandID: UInt64 = 1
+    private var sourcePendingApplicationID: UInt64?
+    private var renderPendingApplicationID: UInt64?
+
+    init(lineCount: Int = 0) {
+        self.lineCount = max(0, lineCount)
+    }
+
+    /// Temporary migration projection for Task 6's percentage callers.
+    @available(*, deprecated, message: "Observe latestCommand instead.")
+    var fraction: CGFloat {
+        guard let latestCommand, lineCount > 0 else { return 0 }
+        return latestCommand.location.sourceLine / CGFloat(lineCount)
+    }
+
+    /// Temporary migration projection for Task 6's percentage callers.
+    @available(*, deprecated, message: "Observe latestCommand instead.")
+    var driver: Driver {
+        latestCommand?.origin ?? .none
+    }
 
     func beginInteraction(_ driver: Driver) {
-        guard driver != .none,
-              interactionDriver == .none || interactionDriver == driver else { return }
+        guard driver != .none else { return }
+        setPendingApplicationID(nil, for: driver)
         interactionDriver = driver
     }
 
@@ -49,11 +90,23 @@ enum ScrollSyncMetrics {
         interactionDriver = .none
     }
 
-    func publish(fraction: CGFloat, from driver: Driver) {
+    func publish(sourceLine: CGFloat, from driver: Driver) -> MarkdownScrollCommand? {
         guard driver != .none,
-              interactionDriver == .none || interactionDriver == driver else { return }
-        self.fraction = min(max(fraction, 0), 1)
-        self.driver = driver
+              interactionDriver == .none || interactionDriver == driver,
+              !isApplying(to: driver) else {
+            return nil
+        }
+
+        let command = MarkdownScrollCommand(
+            id: allocateCommandID(),
+            origin: driver,
+            location: MarkdownScrollLocation(
+                sourceLine: clampedSourceLine(sourceLine),
+                documentRevision: documentRevision
+            )
+        )
+        latestCommand = command
+
         switch driver {
         case .source:
             sourceRevision &+= 1
@@ -62,23 +115,116 @@ enum ScrollSyncMetrics {
         case .none:
             break
         }
+
+        return command
     }
 
-    func finish(_ driver: Driver) {
-        guard self.driver == driver else { return }
-        self.driver = .none
+    /// Temporary migration bridge for Task 6. It delegates to semantic publication.
+    @available(*, deprecated, message: "Publish sourceLine values instead.")
+    func publish(fraction: CGFloat, from driver: Driver) {
+        let sourceLine = clampedFraction(fraction) * CGFloat(lineCount)
+        _ = publish(sourceLine: sourceLine, from: driver)
+    }
+
+    /// Temporary migration bridge for Task 6. Semantic commands complete per target.
+    @available(*, deprecated, message: "Finish an application with commandID and target instead.")
+    func finish(_ driver: Driver) {}
+
+    @discardableResult
+    func beginApplying(_ command: MarkdownScrollCommand, to target: Driver) -> Bool {
+        guard target != .none,
+              command.origin != .none,
+              command.location.documentRevision == documentRevision,
+              latestCommand == command else {
+            return false
+        }
+
+        setPendingApplicationID(command.id, for: target)
+        return true
+    }
+
+    func finishApplying(commandID: UInt64, in target: Driver) {
+        guard pendingApplicationID(for: target) == commandID else { return }
+        setPendingApplicationID(nil, for: target)
+    }
+
+    /// Records a geometry-only semantic reapplication without publishing it.
+    func beginLayoutApplication(to target: Driver) -> UInt64 {
+        guard target != .none else { return 0 }
+        let commandID = allocateCommandID()
+        setPendingApplicationID(commandID, for: target)
+        return commandID
+    }
+
+    func isApplying(to target: Driver) -> Bool {
+        pendingApplicationID(for: target) != nil
+    }
+
+    func pendingApplicationID(for target: Driver) -> UInt64? {
+        switch target {
+        case .source:
+            sourcePendingApplicationID
+        case .render:
+            renderPendingApplicationID
+        case .none:
+            nil
+        }
+    }
+
+    func updateDocument(lineCount: Int) {
+        self.lineCount = max(0, lineCount)
+        documentRevision &+= 1
+        latestCommand = nil
+        interactionDriver = .none
+        sourcePendingApplicationID = nil
+        renderPendingApplicationID = nil
+    }
+
+    private func allocateCommandID() -> UInt64 {
+        defer { nextCommandID &+= 1 }
+        return nextCommandID
+    }
+
+    private func setPendingApplicationID(_ commandID: UInt64?, for target: Driver) {
+        switch target {
+        case .source:
+            sourcePendingApplicationID = commandID
+        case .render:
+            renderPendingApplicationID = commandID
+        case .none:
+            break
+        }
+    }
+
+    private func clampedSourceLine(_ sourceLine: CGFloat) -> CGFloat {
+        if sourceLine.isNaN || sourceLine == -.infinity {
+            return 0
+        }
+        if sourceLine == .infinity {
+            return CGFloat(lineCount)
+        }
+        return min(max(sourceLine, 0), CGFloat(lineCount))
+    }
+
+    private func clampedFraction(_ fraction: CGFloat) -> CGFloat {
+        if fraction.isNaN || fraction == -.infinity {
+            return 0
+        }
+        if fraction == .infinity {
+            return 1
+        }
+        return min(max(fraction, 0), 1)
     }
 }
 
 /// Editor-side bridge between CodeEditSourceEditor's AppKit scroll view and
-/// the shared split-view scroll event.
+/// the shared semantic scroll transaction state.
 final class ScrollSyncCoordinator: TextViewCoordinator {
     private let sync: ScrollSync
     private weak var scrollView: NSScrollView?
     private var observer: NSObjectProtocol?
     private var interactionStartObserver: NSObjectProtocol?
     private var interactionEndObserver: NSObjectProtocol?
-    private var suppressNextPublication = false
 
     init(sync: ScrollSync) {
         self.sync = sync
@@ -106,23 +252,28 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         scrollView = nil
     }
 
-    /// Applies a render-originated event without publishing the resulting
-    /// AppKit bounds notification back to the render pane.
+    /// Temporary migration bridge for Task 6's render-to-source percentage path.
+    @available(*, deprecated, message: "Apply semantic MarkdownScrollCommand values instead.")
     func applyFractionFromRender() {
-        guard let scrollView else { return }
+        guard let scrollView,
+              let command = sync.latestCommand,
+              command.origin == .render,
+              sync.beginApplying(command, to: .source) else {
+            return
+        }
+
         let targetY = ScrollSyncMetrics.offsetY(
             fraction: sync.fraction,
             contentHeight: scrollView.documentView?.frame.height ?? 0,
             viewportHeight: scrollView.contentView.bounds.height
         )
-        guard abs(scrollView.contentView.bounds.origin.y - targetY) > 0.5 else { return }
+        guard abs(scrollView.contentView.bounds.origin.y - targetY) > 0.5 else {
+            sync.finishApplying(commandID: command.id, in: .source)
+            return
+        }
 
-        suppressNextPublication = true
         scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.origin.x, y: targetY))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        DispatchQueue.main.async { [weak self] in
-            self?.suppressNextPublication = false
-        }
     }
 
     private func installObservers(on scrollView: NSScrollView) {
@@ -168,11 +319,8 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
         sync.endInteraction(.source)
     }
 
+    /// Temporary migration bridge for Task 6's source percentage observer.
     private func sourceDidScroll() {
-        if suppressNextPublication {
-            suppressNextPublication = false
-            return
-        }
         guard let scrollView else { return }
         sync.publish(
             fraction: ScrollSyncMetrics.fraction(
