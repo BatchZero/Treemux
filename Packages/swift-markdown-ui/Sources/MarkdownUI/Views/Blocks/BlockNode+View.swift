@@ -3,6 +3,8 @@ import SwiftUI
 extension BlockNode: View {
   var body: some View {
     switch self {
+    case .sourceMapped(let range, let block):
+      SourceMappedBlockView(range: range, content: AnyView(block))
     case .blockquote(let children):
       BlockquoteView(children: children)
     case .bulletedList(let isTight, let items):
@@ -25,6 +27,27 @@ extension BlockNode: View {
       }
     case .thematicBreak:
       ThematicBreakView()
+    }
+  }
+}
+
+private struct SourceMappedBlockView: View {
+  let range: MarkdownSourceRange
+  let content: AnyView
+
+  var body: some View {
+    self.content.background {
+      GeometryReader { proxy in
+        Color.clear.preference(
+          key: MarkdownSourcePositionPreferenceKey.self,
+          value: [
+            MarkdownSourcePosition(
+              range: self.range,
+              bounds: proxy.frame(in: .named(MarkdownSourcePositionCoordinateSpace.name))
+            )
+          ]
+        )
+      }
     }
   }
 }

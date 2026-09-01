@@ -215,6 +215,7 @@ public struct Markdown: View {
         .foregroundColor(attributes.foregroundColor)
         .background(attributes.backgroundColor)
         .modifier(ScaledFontSizeModifier(attributes.fontProperties?.size))
+        .coordinateSpace(name: MarkdownSourcePositionCoordinateSpace.name)
     }
     .textStyle(self.text)
     .environment(\.baseURL, self.baseURL)

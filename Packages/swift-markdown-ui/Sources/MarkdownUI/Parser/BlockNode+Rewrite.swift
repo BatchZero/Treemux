@@ -13,6 +13,8 @@ extension Sequence where Element == BlockNode {
 extension BlockNode {
   func rewrite(_ r: (BlockNode) throws -> [BlockNode]) rethrows -> [BlockNode] {
     switch self {
+    case .sourceMapped(let range, let block):
+      return try block.rewrite(r).map { .sourceMapped(range: range, block: $0) }
     case .blockquote(let children):
       return try r(.blockquote(children: children.rewrite(r)))
     case .bulletedList(let isTight, let items):
@@ -50,6 +52,8 @@ extension BlockNode {
 
   func rewrite(_ r: (InlineNode) throws -> [InlineNode]) rethrows -> [BlockNode] {
     switch self {
+    case .sourceMapped(let range, let block):
+      return try block.rewrite(r).map { .sourceMapped(range: range, block: $0) }
     case .blockquote(let children):
       return [.blockquote(children: try children.rewrite(r))]
     case .bulletedList(let isTight, let items):

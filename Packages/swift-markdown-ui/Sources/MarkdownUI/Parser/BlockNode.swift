@@ -1,6 +1,7 @@
 import Foundation
 
 enum BlockNode: Hashable {
+  indirect case sourceMapped(range: MarkdownSourceRange, block: BlockNode)
   case blockquote(children: [BlockNode])
   case bulletedList(isTight: Bool, items: [RawListItem])
   case numberedList(isTight: Bool, start: Int, items: [RawListItem])
@@ -14,8 +15,20 @@ enum BlockNode: Hashable {
 }
 
 extension BlockNode {
+  var sourceRange: MarkdownSourceRange? {
+    guard case .sourceMapped(let range, _) = self else { return nil }
+    return range
+  }
+
+  var unwrapped: BlockNode {
+    guard case .sourceMapped(_, let block) = self else { return self }
+    return block.unwrapped
+  }
+
   var children: [BlockNode] {
     switch self {
+    case .sourceMapped(_, let block):
+      return block.children
     case .blockquote(let children):
       return children
     case .bulletedList(_, let items):
@@ -30,7 +43,7 @@ extension BlockNode {
   }
 
   var isParagraph: Bool {
-    guard case .paragraph = self else { return false }
+    guard case .paragraph = self.unwrapped else { return false }
     return true
   }
 }

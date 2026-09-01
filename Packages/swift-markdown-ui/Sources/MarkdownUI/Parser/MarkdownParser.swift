@@ -31,24 +31,26 @@ extension Array where Element == BlockNode {
 
 extension BlockNode {
   fileprivate init?(unsafeNode: UnsafeNode) {
+    let block: BlockNode
+
     switch unsafeNode.nodeType {
     case .blockquote:
-      self = .blockquote(children: unsafeNode.children.compactMap(BlockNode.init(unsafeNode:)))
+      block = .blockquote(children: unsafeNode.children.compactMap(BlockNode.init(unsafeNode:)))
     case .list:
       if unsafeNode.children.contains(where: \.isTaskListItem) {
-        self = .taskList(
+        block = .taskList(
           isTight: unsafeNode.isTightList,
           items: unsafeNode.children.map(RawTaskListItem.init(unsafeNode:))
         )
       } else {
         switch unsafeNode.listType {
         case CMARK_BULLET_LIST:
-          self = .bulletedList(
+          block = .bulletedList(
             isTight: unsafeNode.isTightList,
             items: unsafeNode.children.map(RawListItem.init(unsafeNode:))
           )
         case CMARK_ORDERED_LIST:
-          self = .numberedList(
+          block = .numberedList(
             isTight: unsafeNode.isTightList,
             start: unsafeNode.listStart,
             items: unsafeNode.children.map(RawListItem.init(unsafeNode:))
@@ -58,26 +60,32 @@ extension BlockNode {
         }
       }
     case .codeBlock:
-      self = .codeBlock(fenceInfo: unsafeNode.fenceInfo, content: unsafeNode.literal ?? "")
+      block = .codeBlock(fenceInfo: unsafeNode.fenceInfo, content: unsafeNode.literal ?? "")
     case .htmlBlock:
-      self = .htmlBlock(content: unsafeNode.literal ?? "")
+      block = .htmlBlock(content: unsafeNode.literal ?? "")
     case .paragraph:
-      self = .paragraph(content: unsafeNode.children.compactMap(InlineNode.init(unsafeNode:)))
+      block = .paragraph(content: unsafeNode.children.compactMap(InlineNode.init(unsafeNode:)))
     case .heading:
-      self = .heading(
+      block = .heading(
         level: unsafeNode.headingLevel,
         content: unsafeNode.children.compactMap(InlineNode.init(unsafeNode:))
       )
     case .table:
-      self = .table(
+      block = .table(
         columnAlignments: unsafeNode.tableAlignments,
         rows: unsafeNode.children.map(RawTableRow.init(unsafeNode:))
       )
     case .thematicBreak:
-      self = .thematicBreak
+      block = .thematicBreak
     default:
       assertionFailure("Unhandled node type '\(unsafeNode.nodeType)' in BlockNode.")
       return nil
+    }
+
+    if let sourceRange = unsafeNode.sourceRange {
+      self = .sourceMapped(range: sourceRange, block: block)
+    } else {
+      self = block
     }
   }
 }
@@ -208,6 +216,13 @@ extension UnsafeNode {
     Int(cmark_node_get_heading_level(self))
   }
 
+  fileprivate var sourceRange: MarkdownSourceRange? {
+    let start = Int(cmark_node_get_start_line(self))
+    let end = Int(cmark_node_get_end_line(self))
+    guard start > 0, end >= start else { return nil }
+    return MarkdownSourceRange(startLine: start - 1, endLine: end - 1)
+  }
+
   fileprivate var tableColumns: Int {
     Int(cmark_gfm_extensions_get_table_columns(self))
   }
@@ -273,6 +288,8 @@ extension UnsafeNode {
 
   fileprivate static func make(_ block: BlockNode) -> UnsafeNode? {
     switch block {
+    case .sourceMapped(_, let block):
+      return UnsafeNode.make(block)
     case .blockquote(let children):
       guard let node = cmark_node_new(CMARK_NODE_BLOCK_QUOTE) else { return nil }
       children.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
