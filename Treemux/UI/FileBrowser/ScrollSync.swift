@@ -159,23 +159,58 @@ struct MarkdownScrollCommand: Equatable {
         case render
     }
 
+    struct ConsumerToken: Hashable {
+        fileprivate let id = UUID()
+    }
+
     struct DeliveryReservationState {
-        private var sourceCommandID: UInt64?
-        private var renderCommandID: UInt64?
+        private struct Reservation {
+            let commandID: UInt64
+            var consumer: ConsumerToken?
+        }
+
+        private var sourceReservation: Reservation?
+        private var renderReservation: Reservation?
 
         func commandID(for target: Driver) -> UInt64? {
             switch target {
             case .source:
-                sourceCommandID
+                sourceReservation?.commandID
             case .render:
-                renderCommandID
+                renderReservation?.commandID
             case .none:
                 nil
             }
         }
 
-        mutating func reserve(commandID: UInt64, for target: Driver) {
-            setCommandID(commandID, for: target)
+        func consumer(for target: Driver) -> ConsumerToken? {
+            reservation(for: target)?.consumer
+        }
+
+        mutating func reserve(
+            commandID: UInt64,
+            for target: Driver,
+            consumer: ConsumerToken? = nil
+        ) {
+            setReservation(
+                Reservation(commandID: commandID, consumer: consumer),
+                for: target
+            )
+        }
+
+        mutating func transfer(to consumer: ConsumerToken, in target: Driver) {
+            guard var reservation = reservation(for: target) else { return }
+            reservation.consumer = consumer
+            setReservation(reservation, for: target)
+        }
+
+        mutating func release(from consumer: ConsumerToken, in target: Driver) {
+            guard var reservation = reservation(for: target),
+                  reservation.consumer == consumer else {
+                return
+            }
+            reservation.consumer = nil
+            setReservation(reservation, for: target)
         }
 
         @discardableResult
@@ -184,31 +219,52 @@ struct MarkdownScrollCommand: Equatable {
         }
 
         @discardableResult
+        mutating func consume(
+            commandID: UInt64,
+            in target: Driver,
+            consumer: ConsumerToken
+        ) -> Bool {
+            guard reservation(for: target)?.consumer == consumer else { return false }
+            return clear(commandID: commandID, in: target)
+        }
+
+        @discardableResult
         mutating func cancel(commandID: UInt64, in target: Driver) -> Bool {
             clear(commandID: commandID, in: target)
         }
 
         mutating func cancelAll(in target: Driver) {
-            setCommandID(nil, for: target)
+            setReservation(nil, for: target)
         }
 
         mutating func clearAll() {
-            sourceCommandID = nil
-            renderCommandID = nil
+            sourceReservation = nil
+            renderReservation = nil
         }
 
         private mutating func clear(commandID: UInt64, in target: Driver) -> Bool {
             guard self.commandID(for: target) == commandID else { return false }
-            setCommandID(nil, for: target)
+            setReservation(nil, for: target)
             return true
         }
 
-        private mutating func setCommandID(_ commandID: UInt64?, for target: Driver) {
+        private func reservation(for target: Driver) -> Reservation? {
             switch target {
             case .source:
-                sourceCommandID = commandID
+                sourceReservation
             case .render:
-                renderCommandID = commandID
+                renderReservation
+            case .none:
+                nil
+            }
+        }
+
+        private mutating func setReservation(_ reservation: Reservation?, for target: Driver) {
+            switch target {
+            case .source:
+                sourceReservation = reservation
+            case .render:
+                renderReservation = reservation
             case .none:
                 break
             }
@@ -226,6 +282,9 @@ struct MarkdownScrollCommand: Equatable {
     private var sourcePendingApplicationID: UInt64?
     private var renderPendingApplicationID: UInt64?
     private var deliveryReservations = DeliveryReservationState()
+    private var sourceConsumer: ConsumerToken?
+    private var renderConsumer: ConsumerToken?
+    private var interactionConsumer: ConsumerToken?
 
     init(lineCount: Int = 0) {
         self.lineCount = max(0, lineCount)
@@ -233,19 +292,87 @@ struct MarkdownScrollCommand: Equatable {
 
     func beginInteraction(_ driver: Driver) {
         guard driver != .none else { return }
+        beginInteraction(driver, consumer: nil)
+    }
+
+    @discardableResult
+    func beginInteraction(_ driver: Driver, consumer: ConsumerToken) -> Bool {
+        guard isActiveConsumer(consumer, for: driver) else { return false }
+        beginInteraction(driver, consumer: Optional(consumer))
+        return true
+    }
+
+    private func beginInteraction(_ driver: Driver, consumer: ConsumerToken?) {
         setPendingApplicationID(nil, for: driver)
         deliveryReservations.cancelAll(in: driver)
         interactionDriver = driver
+        interactionConsumer = consumer
     }
 
     func endInteraction(_ driver: Driver) {
-        guard interactionDriver == driver else { return }
+        guard interactionDriver == driver, interactionConsumer == nil else { return }
         interactionDriver = .none
     }
 
+    @discardableResult
+    func endInteraction(_ driver: Driver, consumer: ConsumerToken) -> Bool {
+        guard interactionDriver == driver, interactionConsumer == consumer else { return false }
+        interactionDriver = .none
+        interactionConsumer = nil
+        return true
+    }
+
+    func registerConsumer(_ consumer: ConsumerToken, for target: Driver) {
+        guard target != .none else { return }
+        let replacedConsumer = consumerToken(for: target)
+        setConsumerToken(consumer, for: target)
+        deliveryReservations.transfer(to: consumer, in: target)
+        if interactionDriver == target,
+           interactionConsumer != nil,
+           interactionConsumer == replacedConsumer,
+           interactionConsumer != consumer {
+            interactionDriver = .none
+            interactionConsumer = nil
+        }
+    }
+
+    @discardableResult
+    func unregisterConsumer(_ consumer: ConsumerToken, for target: Driver) -> Bool {
+        guard isActiveConsumer(consumer, for: target) else { return false }
+        setConsumerToken(nil, for: target)
+        deliveryReservations.release(from: consumer, in: target)
+        if interactionDriver == target, interactionConsumer == consumer {
+            interactionDriver = .none
+            interactionConsumer = nil
+        }
+        return true
+    }
+
+    func isActiveConsumer(_ consumer: ConsumerToken, for target: Driver) -> Bool {
+        consumerToken(for: target) == consumer
+    }
+
     func publish(sourceLine: CGFloat, from driver: Driver) -> MarkdownScrollCommand? {
+        publish(sourceLine: sourceLine, from: driver, consumer: nil)
+    }
+
+    func publish(
+        sourceLine: CGFloat,
+        from driver: Driver,
+        consumer: ConsumerToken
+    ) -> MarkdownScrollCommand? {
+        guard isActiveConsumer(consumer, for: driver) else { return nil }
+        return publish(sourceLine: sourceLine, from: driver, consumer: Optional(consumer))
+    }
+
+    private func publish(
+        sourceLine: CGFloat,
+        from driver: Driver,
+        consumer: ConsumerToken?
+    ) -> MarkdownScrollCommand? {
         guard driver != .none,
               interactionDriver == .none || interactionDriver == driver,
+              interactionConsumer == nil || interactionConsumer == consumer,
               !isApplying(to: driver),
               deliveryReservationID(for: driver) == nil else {
             return nil
@@ -262,7 +389,8 @@ struct MarkdownScrollCommand: Equatable {
         latestCommand = command
         deliveryReservations.reserve(
             commandID: command.id,
-            for: deliveryTarget(for: driver)
+            for: deliveryTarget(for: driver),
+            consumer: consumerToken(for: deliveryTarget(for: driver))
         )
 
         switch driver {
@@ -297,6 +425,29 @@ struct MarkdownScrollCommand: Equatable {
         return true
     }
 
+    @discardableResult
+    func beginApplying(
+        _ command: MarkdownScrollCommand,
+        to target: Driver,
+        consumer: ConsumerToken
+    ) -> Bool {
+        guard isActiveConsumer(consumer, for: target),
+              target != .none,
+              command.origin != .none,
+              command.location.documentRevision == documentRevision,
+              latestCommand == command,
+              deliveryReservations.consume(
+                commandID: command.id,
+                in: target,
+                consumer: consumer
+              ) else {
+            return false
+        }
+
+        setPendingApplicationID(command.id, for: target)
+        return true
+    }
+
     func deliveryReservationID(for target: Driver) -> UInt64? {
         deliveryReservations.commandID(for: target)
     }
@@ -310,18 +461,20 @@ struct MarkdownScrollCommand: Equatable {
         return command
     }
 
-    @discardableResult
-    func cancelDeliveryReservation(commandID: UInt64, in target: Driver) -> Bool {
-        deliveryReservations.cancel(commandID: commandID, in: target)
+    func reservedCommand(
+        for target: Driver,
+        consumer: ConsumerToken
+    ) -> MarkdownScrollCommand? {
+        guard isActiveConsumer(consumer, for: target),
+              deliveryReservations.consumer(for: target) == consumer else {
+            return nil
+        }
+        return reservedCommand(for: target)
     }
 
     @discardableResult
-    func cancelCurrentDeliveryReservation(in target: Driver) -> UInt64? {
-        guard let commandID = deliveryReservations.commandID(for: target),
-              deliveryReservations.cancel(commandID: commandID, in: target) else {
-            return nil
-        }
-        return commandID
+    func cancelDeliveryReservation(commandID: UInt64, in target: Driver) -> Bool {
+        deliveryReservations.cancel(commandID: commandID, in: target)
     }
 
     func finishApplying(commandID: UInt64, in target: Driver) {
@@ -335,6 +488,14 @@ struct MarkdownScrollCommand: Equatable {
         let commandID = allocateCommandID()
         setPendingApplicationID(commandID, for: target)
         return commandID
+    }
+
+    func beginLayoutApplication(
+        to target: Driver,
+        consumer: ConsumerToken
+    ) -> UInt64? {
+        guard isActiveConsumer(consumer, for: target) else { return nil }
+        return beginLayoutApplication(to: target)
     }
 
     func isApplying(to target: Driver) -> Bool {
@@ -360,6 +521,7 @@ struct MarkdownScrollCommand: Equatable {
         documentRevision = nextDocumentRevision
         latestCommand = nil
         interactionDriver = .none
+        interactionConsumer = nil
         sourcePendingApplicationID = nil
         renderPendingApplicationID = nil
         deliveryReservations.clearAll()
@@ -379,6 +541,28 @@ struct MarkdownScrollCommand: Equatable {
             sourcePendingApplicationID = commandID
         case .render:
             renderPendingApplicationID = commandID
+        case .none:
+            break
+        }
+    }
+
+    private func consumerToken(for target: Driver) -> ConsumerToken? {
+        switch target {
+        case .source:
+            sourceConsumer
+        case .render:
+            renderConsumer
+        case .none:
+            nil
+        }
+    }
+
+    private func setConsumerToken(_ consumer: ConsumerToken?, for target: Driver) {
+        switch target {
+        case .source:
+            sourceConsumer = consumer
+        case .render:
+            renderConsumer = consumer
         case .none:
             break
         }
@@ -413,6 +597,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     private static let settlingDelay: DispatchTimeInterval = .milliseconds(200)
 
     private let sync: ScrollSync
+    private let consumerToken = ScrollSync.ConsumerToken()
     private weak var textView: TextView?
     private weak var scrollView: NSScrollView?
     private var observer: NSObjectProtocol?
@@ -435,6 +620,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     func prepareCoordinator(controller: TextViewController) {
         textView = controller.textView
         scrollView = controller.scrollView
+        sync.registerConsumer(consumerToken, for: .source)
         pullReservedRenderCommand()
         applyPendingCommandIfPossible()
     }
@@ -442,6 +628,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     func controllerDidAppear(controller: TextViewController) {
         textView = controller.textView
         scrollView = controller.scrollView
+        sync.registerConsumer(consumerToken, for: .source)
         installObservers(on: controller.scrollView)
         pullReservedRenderCommand()
         applyPendingCommandIfPossible()
@@ -458,10 +645,11 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     }
 
     func apply(_ command: MarkdownScrollCommand) {
-        guard command.origin == .render,
+        guard sync.isActiveConsumer(consumerToken, for: .source),
+              command.origin == .render,
               command.location.documentRevision == sync.documentRevision,
               sync.latestCommand == command,
-              sync.reservedCommand(for: .source) == command,
+              sync.reservedCommand(for: .source, consumer: consumerToken) == command,
               appliedRenderCommandID != command.id else {
             return
         }
@@ -471,7 +659,10 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     }
 
     private func applyPendingCommandIfPossible() {
-        guard let command = pendingCommandState.pendingCommand else { return }
+        guard sync.isActiveConsumer(consumerToken, for: .source),
+              let command = pendingCommandState.pendingCommand else {
+            return
+        }
         guard command.origin == .render,
               command.location.documentRevision == sync.documentRevision,
               sync.latestCommand == command else {
@@ -516,7 +707,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
                 maximumY
             )
         }
-        guard sync.beginApplying(command, to: .source) else {
+        guard sync.beginApplying(command, to: .source, consumer: consumerToken) else {
             pendingCommandState.clear()
             return
         }
@@ -564,16 +755,17 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
             object: scrollView,
             queue: .main
         ) { [weak self] _ in
-            self?.sync.endInteraction(.source)
+            guard let self else { return }
+            self.sync.endInteraction(.source, consumer: self.consumerToken)
         }
     }
 
     private func tearDown() {
         finishOwnedSettlement()
-        sync.cancelCurrentDeliveryReservation(in: .source)
         pendingCommandState.clear()
         removeObservers()
-        sync.endInteraction(.source)
+        sync.endInteraction(.source, consumer: consumerToken)
+        sync.unregisterConsumer(consumerToken, for: .source)
     }
 
     private func removeObservers() {
@@ -596,6 +788,7 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
     }
 
     private func sourceDidScroll() {
+        guard sync.isActiveConsumer(consumerToken, for: .source) else { return }
         pullReservedRenderCommand()
         applyPendingCommandIfPossible()
 
@@ -622,18 +815,21 @@ final class ScrollSyncCoordinator: TextViewCoordinator {
                 lineY: line.yPos,
                 lineHeight: line.height
             ),
-            from: .source
+            from: .source,
+            consumer: consumerToken
         )
     }
 
     private func sourceInteractionDidStart() {
+        guard sync.isActiveConsumer(consumerToken, for: .source) else { return }
         invalidateSettling()
         pendingCommandState.clear()
-        sync.beginInteraction(.source)
+        sync.beginInteraction(.source, consumer: consumerToken)
     }
 
     private func pullReservedRenderCommand() {
-        guard let command = sync.reservedCommand(for: .source),
+        guard sync.isActiveConsumer(consumerToken, for: .source),
+              let command = sync.reservedCommand(for: .source, consumer: consumerToken),
               command.id != appliedRenderCommandID,
               pendingCommandState.pendingCommand != command else {
             return

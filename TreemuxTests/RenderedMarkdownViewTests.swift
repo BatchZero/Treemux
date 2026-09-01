@@ -1122,20 +1122,98 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(sync.pendingApplicationID(for: .render), newer.id)
     }
 
-    func testRenderTeardownCancelsCurrentUndeliveredSourceReservation() throws {
+    func testRenderTeardownLeavesUndeliveredReservationForReplacementConsumer() throws {
         let sync = ScrollSync(lineCount: 10)
+        let oldConsumer = ScrollSync.ConsumerToken()
+        let newConsumer = ScrollSync.ConsumerToken()
+        sync.registerConsumer(oldConsumer, for: .render)
         var state = MarkdownRenderSyncState(documentRevision: 0, lineCount: 10)
         let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
 
-        XCTAssertEqual(state.reduce(.sourceCommand(sourceCommand), sync: sync), .wait)
+        XCTAssertEqual(
+            state.reduce(.sourceCommand(sourceCommand), sync: sync, consumer: oldConsumer),
+            .wait
+        )
         XCTAssertEqual(sync.deliveryReservationID(for: .render), sourceCommand.id)
         XCTAssertNil(sync.pendingApplicationID(for: .render))
 
         state.finishOwnedSettlement(sync: sync)
+        XCTAssertTrue(sync.unregisterConsumer(oldConsumer, for: .render))
+        sync.registerConsumer(newConsumer, for: .render)
 
-        XCTAssertNil(sync.deliveryReservationID(for: .render))
+        XCTAssertEqual(
+            sync.reservedCommand(for: .render, consumer: newConsumer),
+            sourceCommand
+        )
         XCTAssertNil(sync.pendingApplicationID(for: .render))
         XCTAssertEqual(sync.latestCommand, sourceCommand)
+    }
+
+    func testInactiveRenderConsumerCannotReduceCallbacksAfterReplacement() throws {
+        let sync = ScrollSync(lineCount: 10)
+        let oldConsumer = ScrollSync.ConsumerToken()
+        let newConsumer = ScrollSync.ConsumerToken()
+        sync.registerConsumer(oldConsumer, for: .render)
+        var state = readyState(
+            sync: sync,
+            positions: [
+                position(0...4, y: 0, height: 100),
+                position(5...9, y: 100, height: 100),
+            ],
+            geometry: geometry(y: 50, contentHeight: 200, viewportHeight: 50)
+        )
+
+        guard case .publishUserLine = state.reduce(
+            .interactionBegan,
+            sync: sync,
+            consumer: oldConsumer
+        ) else {
+            return XCTFail("Expected the original render consumer to begin interaction")
+        }
+        XCTAssertEqual(sync.interactionDriver, .render)
+
+        sync.registerConsumer(newConsumer, for: .render)
+        XCTAssertEqual(sync.interactionDriver, .none)
+        XCTAssertEqual(
+            state.reduce(.interactionEnded, sync: sync, consumer: oldConsumer),
+            .wait
+        )
+
+        guard case .publishUserLine = state.reduce(
+            .interactionBegan,
+            sync: sync,
+            consumer: newConsumer
+        ) else {
+            return XCTFail("Expected the active render consumer to publish")
+        }
+        XCTAssertEqual(sync.interactionDriver, .render)
+    }
+
+    func testRegisteredRenderConsumerCanPullCommandPublishedWhileNoConsumerExisted() throws {
+        let sync = ScrollSync(lineCount: 10)
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
+        let consumer = ScrollSync.ConsumerToken()
+        var state = readyState(
+            sync: sync,
+            positions: [
+                position(0...4, y: 0, height: 100),
+                position(5...9, y: 100, height: 100),
+            ],
+            geometry: geometry(y: 0, contentHeight: 200, viewportHeight: 50)
+        )
+
+        sync.registerConsumer(consumer, for: .render)
+        let reserved = try XCTUnwrap(sync.reservedCommand(for: .render, consumer: consumer))
+
+        guard case let .beginSourceApplication(command, _) = state.reduce(
+            .sourceCommand(reserved),
+            sync: sync,
+            consumer: consumer
+        ) else {
+            return XCTFail("Expected the registered render consumer to apply the waiting command")
+        }
+        XCTAssertEqual(command, sourceCommand)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), sourceCommand.id)
     }
 
     private func readyState(

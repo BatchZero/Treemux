@@ -488,14 +488,62 @@ final class ScrollSyncTransactionTests: XCTestCase {
         XCTAssertNil(sync.deliveryReservationID(for: .source))
     }
 
-    func testTeardownCanAtomicallyCancelTheCurrentReservationWithoutALocalPendingCommand() throws {
+    func testRepeatedOldSourceConsumerTeardownCannotClearReservationTransferredToReplacement() throws {
         let sync = ScrollSync(lineCount: 100)
+        let oldConsumer = ScrollSync.ConsumerToken()
+        let newConsumer = ScrollSync.ConsumerToken()
+        sync.registerConsumer(oldConsumer, for: .source)
+        XCTAssertTrue(sync.unregisterConsumer(oldConsumer, for: .source))
         let command = try XCTUnwrap(sync.publish(sourceLine: 80, from: .render))
 
-        XCTAssertEqual(sync.cancelCurrentDeliveryReservation(in: .source), command.id)
+        sync.registerConsumer(newConsumer, for: .source)
+        XCTAssertFalse(sync.unregisterConsumer(oldConsumer, for: .source))
+
+        XCTAssertTrue(sync.isActiveConsumer(newConsumer, for: .source))
+        XCTAssertNil(sync.reservedCommand(for: .source, consumer: oldConsumer))
+        XCTAssertEqual(sync.reservedCommand(for: .source, consumer: newConsumer), command)
+        XCTAssertFalse(sync.beginApplying(command, to: .source, consumer: oldConsumer))
+        XCTAssertTrue(sync.beginApplying(command, to: .source, consumer: newConsumer))
+    }
+
+    func testOldRenderConsumerCannotCancelReservationTransferredDuringReplacement() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let oldConsumer = ScrollSync.ConsumerToken()
+        let newConsumer = ScrollSync.ConsumerToken()
+        sync.registerConsumer(oldConsumer, for: .render)
+        let command = try XCTUnwrap(sync.publish(sourceLine: 12, from: .source))
+
+        sync.registerConsumer(newConsumer, for: .render)
+        XCTAssertFalse(sync.unregisterConsumer(oldConsumer, for: .render))
+
+        XCTAssertNil(sync.reservedCommand(for: .render, consumer: oldConsumer))
+        XCTAssertEqual(sync.reservedCommand(for: .render, consumer: newConsumer), command)
+        XCTAssertTrue(sync.beginApplying(command, to: .render, consumer: newConsumer))
+    }
+
+    func testOnlyActiveConsumerCanTakeOverAndDocumentResetKeepsRegistrationUsable() throws {
+        let sync = ScrollSync(lineCount: 100)
+        let oldConsumer = ScrollSync.ConsumerToken()
+        let activeConsumer = ScrollSync.ConsumerToken()
+        sync.registerConsumer(oldConsumer, for: .source)
+        sync.registerConsumer(activeConsumer, for: .source)
+        _ = try XCTUnwrap(sync.publish(sourceLine: 80, from: .render))
+
+        XCTAssertFalse(sync.beginInteraction(.source, consumer: oldConsumer))
+        XCTAssertNotNil(sync.deliveryReservationID(for: .source))
+        XCTAssertTrue(sync.beginInteraction(.source, consumer: activeConsumer))
         XCTAssertNil(sync.deliveryReservationID(for: .source))
-        XCTAssertNil(sync.cancelCurrentDeliveryReservation(in: .source))
-        XCTAssertNil(sync.cancelCurrentDeliveryReservation(in: .none))
+        XCTAssertNotNil(sync.publish(sourceLine: 5, from: .source, consumer: activeConsumer))
+
+        sync.updateDocument(lineCount: 50)
+
+        XCTAssertTrue(sync.isActiveConsumer(activeConsumer, for: .source))
+        XCTAssertNil(sync.deliveryReservationID(for: .source))
+        let replacement = try XCTUnwrap(sync.publish(sourceLine: 40, from: .render))
+        XCTAssertEqual(
+            sync.reservedCommand(for: .source, consumer: activeConsumer),
+            replacement
+        )
     }
 
     func testSourcePublicationCarriesFractionalLineAndAdvancesSourceRevision() throws {

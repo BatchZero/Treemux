@@ -145,6 +145,7 @@ struct MarkdownRenderSyncState {
     private var consumedSourceCommandID: UInt64?
     private var settlementState = RenderScrollSettlementState()
     private var semanticIntent: RenderSemanticIntent?
+    private var callbackConsumer: ScrollSync.ConsumerToken?
 
     init(documentRevision: Int, lineCount: Int) {
         self.documentRevision = documentRevision
@@ -175,16 +176,27 @@ struct MarkdownRenderSyncState {
             semanticIntent = nil
             waitingSourceCommand = nil
             isInteracting = true
-            sync.beginInteraction(.render)
+            guard beginRenderInteraction(sync: sync) else { return .wait }
             return publishCurrentUserLine(sync: sync)
         case .interactionEnded:
             guard isInteracting else { return .wait }
             isInteracting = false
-            sync.endInteraction(.render)
+            guard endRenderInteraction(sync: sync) else { return .wait }
             return publishCurrentUserLine(sync: sync)
         case let .sourceCommand(command):
             return sourceCommand(command, sync: sync)
         }
+    }
+
+    mutating func reduce(
+        _ event: MarkdownRenderSyncEvent,
+        sync: ScrollSync,
+        consumer: ScrollSync.ConsumerToken
+    ) -> MarkdownRenderSyncEffect {
+        guard sync.isActiveConsumer(consumer, for: .render) else { return .wait }
+        callbackConsumer = consumer
+        defer { callbackConsumer = nil }
+        return reduce(event, sync: sync)
     }
 
     mutating func armSettlement(commandID: UInt64) -> RenderScrollSettlementTicket {
@@ -204,9 +216,20 @@ struct MarkdownRenderSyncState {
         return true
     }
 
+    mutating func finishSettlement(
+        _ ticket: RenderScrollSettlementTicket,
+        sync: ScrollSync,
+        consumer: ScrollSync.ConsumerToken
+    ) -> Bool {
+        guard sync.isActiveConsumer(consumer, for: .render) else {
+            _ = settlementState.suspendIfCurrent(ticket)
+            return false
+        }
+        return finishSettlement(ticket, sync: sync)
+    }
+
     mutating func finishOwnedSettlement(sync: ScrollSync) {
         semanticIntent = nil
-        _ = sync.cancelCurrentDeliveryReservation(in: .render)
         guard let commandID = settlementState.takeForTeardown() else { return }
         sync.finishApplying(commandID: commandID, in: .render)
     }
@@ -242,7 +265,7 @@ struct MarkdownRenderSyncState {
         if continuesRenderInteraction {
             // Document reset clears shared ownership, but the same SwiftUI
             // interaction phase does not emit a second begin callback.
-            sync.beginInteraction(.render)
+            guard beginRenderInteraction(sync: sync) else { return .wait }
             return .wait
         }
 
@@ -443,7 +466,7 @@ struct MarkdownRenderSyncState {
               map.isUsable,
               let geometry,
               geometry.isUsable,
-              sync.beginApplying(command, to: .render) else {
+              beginApplyingSourceCommand(command, sync: sync) else {
             return .wait
         }
 
@@ -478,7 +501,9 @@ struct MarkdownRenderSyncState {
         } else {
             semanticIntent?.sourceLine = sourceLine
         }
-        let commandID = sync.beginLayoutApplication(to: .render)
+        guard let commandID = beginRenderLayoutApplication(sync: sync) else {
+            return .wait
+        }
         settlementState.begin(
             commandID: commandID,
             kind: .layout,
@@ -526,12 +551,56 @@ struct MarkdownRenderSyncState {
             return .wait
         }
         let sourceLine = map.sourceLine(forRenderY: geometry.offsetY)
-        guard sync.publish(sourceLine: sourceLine, from: .render) != nil else {
+        guard publishRenderLine(sourceLine, sync: sync) else {
             return .wait
         }
         waitingSourceCommand = nil
         semanticIntent = nil
         return .publishUserLine(sourceLine)
+    }
+
+    private func beginRenderInteraction(sync: ScrollSync) -> Bool {
+        guard let callbackConsumer else {
+            sync.beginInteraction(.render)
+            return true
+        }
+        return sync.beginInteraction(.render, consumer: callbackConsumer)
+    }
+
+    private func endRenderInteraction(sync: ScrollSync) -> Bool {
+        guard let callbackConsumer else {
+            sync.endInteraction(.render)
+            return true
+        }
+        return sync.endInteraction(.render, consumer: callbackConsumer)
+    }
+
+    private func beginApplyingSourceCommand(
+        _ command: MarkdownScrollCommand,
+        sync: ScrollSync
+    ) -> Bool {
+        guard let callbackConsumer else {
+            return sync.beginApplying(command, to: .render)
+        }
+        return sync.beginApplying(command, to: .render, consumer: callbackConsumer)
+    }
+
+    private func beginRenderLayoutApplication(sync: ScrollSync) -> UInt64? {
+        guard let callbackConsumer else {
+            return sync.beginLayoutApplication(to: .render)
+        }
+        return sync.beginLayoutApplication(to: .render, consumer: callbackConsumer)
+    }
+
+    private func publishRenderLine(_ sourceLine: CGFloat, sync: ScrollSync) -> Bool {
+        if let callbackConsumer {
+            return sync.publish(
+                sourceLine: sourceLine,
+                from: .render,
+                consumer: callbackConsumer
+            ) != nil
+        }
+        return sync.publish(sourceLine: sourceLine, from: .render) != nil
     }
 
     private func currentSemanticLine() -> CGFloat? {
@@ -584,6 +653,7 @@ struct RenderedMarkdownView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var renderSyncState: MarkdownRenderSyncState
     @State private var settlementTask: Task<Void, Never>?
+    @State private var consumerToken: ScrollSync.ConsumerToken
 
     init(content: String, scrollSync: ScrollSync? = nil) {
         self.content = content
@@ -592,6 +662,7 @@ struct RenderedMarkdownView: View {
             documentRevision: scrollSync?.documentRevision ?? 0,
             lineCount: scrollSync?.lineCount ?? 0
         ))
+        _consumerToken = State(initialValue: ScrollSync.ConsumerToken())
     }
 
     var body: some View {
@@ -613,6 +684,21 @@ struct RenderedMarkdownView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollPosition($scrollPosition)
+        .onAppear {
+            guard let scrollSync else { return }
+            scrollSync.registerConsumer(consumerToken, for: .render)
+            guard let command = scrollSync.reservedCommand(
+                for: .render,
+                consumer: consumerToken
+            ) else {
+                return
+            }
+            consume(renderSyncState.reduce(
+                .sourceCommand(command),
+                sync: scrollSync,
+                consumer: consumerToken
+            ))
+        }
         .onPreferenceChange(MarkdownSourcePositionPreferenceKey.self) { positions in
             guard let scrollSync else { return }
             consume(renderSyncState.reduce(
@@ -620,21 +706,32 @@ struct RenderedMarkdownView: View {
                     positions,
                     documentRevision: scrollSync.documentRevision
                 ),
-                sync: scrollSync
+                sync: scrollSync,
+                consumer: consumerToken
             ))
         }
         .onScrollPhaseChange { _, newPhase in
             guard let scrollSync else { return }
             if newPhase == .interacting {
                 cancelSettlementTask()
-                consume(renderSyncState.reduce(.interactionBegan, sync: scrollSync))
+                consume(renderSyncState.reduce(
+                    .interactionBegan,
+                    sync: scrollSync,
+                    consumer: consumerToken
+                ))
             } else if !newPhase.isScrolling {
-                consume(renderSyncState.reduce(.interactionEnded, sync: scrollSync))
+                consume(renderSyncState.reduce(
+                    .interactionEnded,
+                    sync: scrollSync,
+                    consumer: consumerToken
+                ))
             }
         }
         .onDisappear {
             finishOwnedSettlement()
-            scrollSync?.endInteraction(.render)
+            guard let scrollSync else { return }
+            scrollSync.endInteraction(.render, consumer: consumerToken)
+            scrollSync.unregisterConsumer(consumerToken, for: .render)
         }
         .onScrollGeometryChange(for: RenderScrollGeometry.self) { geometry in
             RenderScrollGeometry(
@@ -646,7 +743,8 @@ struct RenderedMarkdownView: View {
             guard let scrollSync else { return }
             consume(renderSyncState.reduce(
                 .geometryChanged(geometry),
-                sync: scrollSync
+                sync: scrollSync,
+                consumer: consumerToken
             ))
         }
         .onChange(of: scrollSync?.sourceRevision) { _, _ in
@@ -654,14 +752,19 @@ struct RenderedMarkdownView: View {
                   let command = scrollSync.latestCommand else {
                 return
             }
-            consume(renderSyncState.reduce(.sourceCommand(command), sync: scrollSync))
+            consume(renderSyncState.reduce(
+                .sourceCommand(command),
+                sync: scrollSync,
+                consumer: consumerToken
+            ))
         }
         .onChange(of: scrollSync?.documentRevision) { _, newRevision in
             guard let scrollSync, let newRevision else { return }
             cancelSettlementTask()
             consume(renderSyncState.reduce(
                 .documentRevisionChanged(newRevision, lineCount: scrollSync.lineCount),
-                sync: scrollSync
+                sync: scrollSync,
+                consumer: consumerToken
             ))
         }
         .background(theme.paneBackground)
@@ -712,7 +815,11 @@ struct RenderedMarkdownView: View {
                 return
             }
             guard let scrollSync,
-                  renderSyncState.finishSettlement(ticket, sync: scrollSync) else {
+                  renderSyncState.finishSettlement(
+                    ticket,
+                    sync: scrollSync,
+                    consumer: consumerToken
+                  ) else {
                 return
             }
             settlementTask = nil
