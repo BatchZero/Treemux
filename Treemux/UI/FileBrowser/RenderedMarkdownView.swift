@@ -206,6 +206,7 @@ struct MarkdownRenderSyncState {
 
     mutating func finishOwnedSettlement(sync: ScrollSync) {
         semanticIntent = nil
+        _ = sync.cancelCurrentDeliveryReservation(in: .render)
         guard let commandID = settlementState.takeForTeardown() else { return }
         sync.finishApplying(commandID: commandID, in: .render)
     }

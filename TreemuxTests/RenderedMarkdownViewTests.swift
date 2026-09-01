@@ -1122,6 +1122,22 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(sync.pendingApplicationID(for: .render), newer.id)
     }
 
+    func testRenderTeardownCancelsCurrentUndeliveredSourceReservation() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = MarkdownRenderSyncState(documentRevision: 0, lineCount: 10)
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
+
+        XCTAssertEqual(state.reduce(.sourceCommand(sourceCommand), sync: sync), .wait)
+        XCTAssertEqual(sync.deliveryReservationID(for: .render), sourceCommand.id)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        state.finishOwnedSettlement(sync: sync)
+
+        XCTAssertNil(sync.deliveryReservationID(for: .render))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+        XCTAssertEqual(sync.latestCommand, sourceCommand)
+    }
+
     private func readyState(
         sync: ScrollSync,
         positions: [MarkdownSourcePosition],
