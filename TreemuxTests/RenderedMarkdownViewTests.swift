@@ -167,7 +167,7 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertNil(sync.pendingApplicationID(for: .render))
     }
 
-    func testRevisionProvisionalSettlementWaitsThroughFreshGeometryForFreshMap() throws {
+    func testRevisionProvisionalSettlementUsesCachedMapUntilFreshMapArrives() throws {
         let sync = ScrollSync(lineCount: 10)
         var state = readyState(
             sync: sync,
@@ -192,10 +192,10 @@ final class RenderedMarkdownViewTests: XCTestCase {
             sync: sync
         )
         guard case let .beginLayoutApplication(waitingID, retainedLine, targetY) = freshGeometryEffect else {
-            return XCTFail("fresh geometry should preserve the line while waiting for a fresh map")
+            return XCTFail("fresh geometry should provisionally remap the retained line")
         }
         XCTAssertEqual(retainedLine, 8, accuracy: 0.001)
-        XCTAssertNil(targetY)
+        XCTAssertEqual(try XCTUnwrap(targetY), 176, accuracy: 0.001)
         XCTAssertNil(sync.latestCommand)
 
         let freshMapEffect = state.reduce(
@@ -263,6 +263,220 @@ final class RenderedMarkdownViewTests: XCTestCase {
         let finalTicket = state.armSettlement(commandID: finalID)
         XCTAssertTrue(state.finishSettlement(finalTicket, sync: sync))
         XCTAssertNil(sync.pendingApplicationID(for: .render))
+    }
+
+    func testEqualRevisionCallbacksMayBeAbsentAndCurrentSourceCommandStillApplies() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 100, contentHeight: 300, viewportHeight: 200)
+        )
+        let previousCommand = try XCTUnwrap(sync.publish(sourceLine: 8, from: .source))
+        XCTAssertEqual(
+            state.reduce(.sourceCommand(previousCommand), sync: sync),
+            .beginSourceApplication(command: previousCommand, targetY: 100)
+        )
+
+        sync.updateDocument(lineCount: 10)
+        guard case let .beginLayoutApplication(provisionalID, retainedLine, provisionalY) = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        ) else {
+            return XCTFail("revision should provisionally preserve the previous semantic line")
+        }
+        XCTAssertEqual(retainedLine, 8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(provisionalY), 100, accuracy: 0.001)
+        let provisionalTicket = state.armSettlement(commandID: provisionalID)
+        XCTAssertTrue(state.finishSettlement(provisionalTicket, sync: sync))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        let currentCommand = try XCTUnwrap(sync.publish(sourceLine: 3, from: .source))
+        XCTAssertEqual(
+            state.reduce(.sourceCommand(currentCommand), sync: sync),
+            .beginSourceApplication(command: currentCommand, targetY: 76)
+        )
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), currentCommand.id)
+    }
+
+    func testEqualRevisionWithoutPositionsUsesCachedMapForViewportChange() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 100, contentHeight: 300, viewportHeight: 200)
+        )
+        let previousCommand = try XCTUnwrap(sync.publish(sourceLine: 8, from: .source))
+        _ = state.reduce(.sourceCommand(previousCommand), sync: sync)
+
+        sync.updateDocument(lineCount: 10)
+        guard case let .beginLayoutApplication(provisionalID, _, _) = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        ) else {
+            return XCTFail("revision should begin cached semantic preservation")
+        }
+        let provisionalTicket = state.armSettlement(commandID: provisionalID)
+        XCTAssertTrue(state.finishSettlement(provisionalTicket, sync: sync))
+
+        let viewportEffect = state.reduce(
+            .geometryChanged(geometry(y: 50, contentHeight: 300, viewportHeight: 250)),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, retainedLine, targetY) = viewportEffect else {
+            return XCTFail("viewport-only geometry should converge without a positions callback")
+        }
+        XCTAssertEqual(retainedLine, 8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetY), 50, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), commandID)
+        XCTAssertNil(sync.latestCommand)
+    }
+
+    func testChangedRevisionPositionsWithEqualGeometryDoNotBlockCurrentSourceCommand() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 100, contentHeight: 300, viewportHeight: 200)
+        )
+        let previousCommand = try XCTUnwrap(sync.publish(sourceLine: 8, from: .source))
+        _ = state.reduce(.sourceCommand(previousCommand), sync: sync)
+
+        sync.updateDocument(lineCount: 10)
+        guard case let .beginLayoutApplication(provisionalID, _, _) = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        ) else {
+            return XCTFail("revision should begin cached semantic preservation")
+        }
+        let provisionalTicket = state.armSettlement(commandID: provisionalID)
+        XCTAssertTrue(state.finishSettlement(provisionalTicket, sync: sync))
+
+        guard case let .beginLayoutApplication(mapID, retainedLine, mapTargetY) = state.reduce(
+            .positionsChanged(
+                [position(0...9, y: 0, height: 400)],
+                documentRevision: sync.documentRevision
+            ),
+            sync: sync
+        ) else {
+            return XCTFail("the changed map should preserve the revision semantic line")
+        }
+        XCTAssertEqual(retainedLine, 8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(mapTargetY), 100, accuracy: 0.001)
+        let mapTicket = state.armSettlement(commandID: mapID)
+        XCTAssertTrue(state.finishSettlement(mapTicket, sync: sync))
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        let currentCommand = try XCTUnwrap(sync.publish(sourceLine: 1, from: .source))
+        XCTAssertEqual(
+            state.reduce(.sourceCommand(currentCommand), sync: sync),
+            .beginSourceApplication(command: currentCommand, targetY: 56)
+        )
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), currentCommand.id)
+    }
+
+    func testRenderInteractionSupersedesRevisionIntentWithoutAChangedGeometryValue() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 100, contentHeight: 300, viewportHeight: 200)
+        )
+        let previousCommand = try XCTUnwrap(sync.publish(sourceLine: 8, from: .source))
+        _ = state.reduce(.sourceCommand(previousCommand), sync: sync)
+
+        sync.updateDocument(lineCount: 10)
+        guard case let .beginLayoutApplication(provisionalID, _, _) = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        ) else {
+            return XCTFail("revision should begin cached semantic preservation")
+        }
+        let provisionalTicket = state.armSettlement(commandID: provisionalID)
+        XCTAssertTrue(state.finishSettlement(provisionalTicket, sync: sync))
+
+        guard case let .beginLayoutApplication(mapID, _, _) = state.reduce(
+            .positionsChanged(
+                [position(0...9, y: 0, height: 400)],
+                documentRevision: sync.documentRevision
+            ),
+            sync: sync
+        ) else {
+            return XCTFail("the changed map should reapply the retained semantic line")
+        }
+        let mapTicket = state.armSettlement(commandID: mapID)
+        XCTAssertTrue(state.finishSettlement(mapTicket, sync: sync))
+
+        guard case let .publishUserLine(beginLine) = state.reduce(.interactionBegan, sync: sync) else {
+            return XCTFail("a genuine render interaction should supersede revision preservation")
+        }
+        XCTAssertEqual(beginLine, 2.1, accuracy: 0.001)
+        XCTAssertEqual(sync.latestCommand?.origin, .render)
+
+        let gestureEffect = state.reduce(
+            .geometryChanged(geometry(y: 80, contentHeight: 300, viewportHeight: 200)),
+            sync: sync
+        )
+        guard case let .publishUserLine(gestureLine) = gestureEffect else {
+            return XCTFail("offset-only geometry from the render gesture should publish")
+        }
+        XCTAssertEqual(gestureLine, 1.6, accuracy: 0.001)
+        XCTAssertEqual(sync.latestCommand?.origin, .render)
+    }
+
+    func testCurrentSourceCommandRetainsItsLineAcrossDelayedPhysicalMaximum() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 100, contentHeight: 300, viewportHeight: 200)
+        )
+        let previousCommand = try XCTUnwrap(sync.publish(sourceLine: 3, from: .source))
+        _ = state.reduce(.sourceCommand(previousCommand), sync: sync)
+
+        sync.updateDocument(lineCount: 10)
+        guard case let .beginLayoutApplication(provisionalID, _, _) = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        ) else {
+            return XCTFail("revision should begin cached semantic preservation")
+        }
+        let provisionalTicket = state.armSettlement(commandID: provisionalID)
+        XCTAssertTrue(state.finishSettlement(provisionalTicket, sync: sync))
+
+        guard case let .beginLayoutApplication(mapID, retainedLine, mapTargetY) = state.reduce(
+            .positionsChanged(
+                [position(0...9, y: 0, height: 400)],
+                documentRevision: sync.documentRevision
+            ),
+            sync: sync
+        ) else {
+            return XCTFail("the fresh map should preserve the revision line at the stale maximum")
+        }
+        XCTAssertEqual(retainedLine, 3, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(mapTargetY), 100, accuracy: 0.001)
+        let mapTicket = state.armSettlement(commandID: mapID)
+        XCTAssertTrue(state.finishSettlement(mapTicket, sync: sync))
+
+        let currentCommand = try XCTUnwrap(sync.publish(sourceLine: 8, from: .source))
+        XCTAssertEqual(
+            state.reduce(.sourceCommand(currentCommand), sync: sync),
+            .beginSourceApplication(command: currentCommand, targetY: 100)
+        )
+        let sourceTicket = state.armSettlement(commandID: currentCommand.id)
+        XCTAssertTrue(state.finishSettlement(sourceTicket, sync: sync))
+
+        let delayedMaximumEffect = state.reduce(
+            .geometryChanged(geometry(y: 100, contentHeight: 450, viewportHeight: 200)),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(finalID, finalLine, targetY) = delayedMaximumEffect else {
+            return XCTFail("the delayed physical maximum should remap the retained source command line")
+        }
+        XCTAssertEqual(finalLine, 8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetY), 250, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), finalID)
+        XCTAssertEqual(sync.latestCommand, currentCommand)
     }
 
     func testWaitingSourceCommandCannotTakeControlAfterRenderInteractionBegins() throws {
@@ -532,7 +746,7 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(state.reduce(.sourceCommand(command), sync: sync), .wait)
     }
 
-    func testNewRevisionSourceCommandWaitsForFreshMapThenSupersedesCachedLayoutTarget() throws {
+    func testNewRevisionSourceCommandImmediatelySupersedesCachedLayoutTargetAndReflows() throws {
         let sync = ScrollSync(lineCount: 6)
         var state = readyState(
             sync: sync,
@@ -551,22 +765,25 @@ final class RenderedMarkdownViewTests: XCTestCase {
         let oldLayoutTicket = state.armSettlement(commandID: layoutID)
 
         let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
-        XCTAssertEqual(state.reduce(.sourceCommand(sourceCommand), sync: sync), .wait)
+        let sourceEffect = state.reduce(.sourceCommand(sourceCommand), sync: sync)
+        XCTAssertEqual(
+            sourceEffect,
+            .beginSourceApplication(command: sourceCommand, targetY: 96)
+        )
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), sourceCommand.id)
+        XCTAssertFalse(state.finishSettlement(oldLayoutTicket, sync: sync))
 
-        let sourceEffect = state.reduce(
+        let freshMapEffect = state.reduce(
             .positionsChanged(
                 [position(0...5, y: 0, height: 120)],
                 documentRevision: sync.documentRevision
             ),
             sync: sync
         )
-        guard case let .beginSourceApplication(appliedCommand, targetY) = sourceEffect else {
-            return XCTFail("the same-revision source command should supersede after a fresh map")
-        }
-        XCTAssertEqual(appliedCommand, sourceCommand)
-        XCTAssertEqual(targetY, 96, accuracy: 0.001)
-        XCTAssertEqual(sync.pendingApplicationID(for: .render), sourceCommand.id)
-        XCTAssertFalse(state.finishSettlement(oldLayoutTicket, sync: sync))
+        XCTAssertEqual(
+            freshMapEffect,
+            .reapplyPendingTarget(commandID: sourceCommand.id, sourceLine: 4, targetY: 96)
+        )
 
         let sourceTicket = state.armSettlement(commandID: sourceCommand.id)
         XCTAssertTrue(state.finishSettlement(sourceTicket, sync: sync))
