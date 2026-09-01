@@ -26,6 +26,23 @@ final class DocumentViewerViewTests: XCTestCase {
         }
     }
 
+    func testDebouncedUpdatePlanRejectsEqualContentAndCountsTrailingNewlineReplacement() throws {
+        XCTAssertNil(DebouncedDocumentUpdate.plan(
+            currentContent: "alpha\n",
+            replacementContent: "alpha\n",
+            kind: .markdown
+        ))
+
+        let update = try XCTUnwrap(DebouncedDocumentUpdate.plan(
+            currentContent: "alpha\n",
+            replacementContent: "alpha\n\n",
+            kind: .markdown
+        ))
+
+        XCTAssertEqual(update.content, "alpha\n\n")
+        XCTAssertEqual(update.markdownLineCount, 3)
+    }
+
     func testMarkdownViewerInitializesSharedSyncWithInitialLogicalLineCount() {
         let (record, controller) = makeController(path: "/r/readme.md")
 

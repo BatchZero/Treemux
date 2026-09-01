@@ -10,6 +10,25 @@ enum MarkdownDocumentMetrics {
     }
 }
 
+struct DebouncedDocumentUpdate: Equatable {
+    let content: String
+    let markdownLineCount: Int?
+
+    static func plan(
+        currentContent: String,
+        replacementContent: String,
+        kind: RenderKind
+    ) -> DebouncedDocumentUpdate? {
+        guard currentContent != replacementContent else { return nil }
+        return DebouncedDocumentUpdate(
+            content: replacementContent,
+            markdownLineCount: kind == .markdown
+                ? MarkdownDocumentMetrics.logicalLineCount(in: replacementContent)
+                : nil
+        )
+    }
+}
+
 /// Source / Split / Render container for renderable documents (Markdown, HTML).
 /// Hosts a segmented mode picker and a debounced live-preview render side.
 struct DocumentViewerView: View {
@@ -85,13 +104,17 @@ struct DocumentViewerView: View {
             try? await Task.sleep(nanoseconds: 300_000_000) // 300 ms
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard debouncedContent != newValue else { return }
-                if kind == .markdown {
-                    scrollSync.updateDocument(
-                        lineCount: MarkdownDocumentMetrics.logicalLineCount(in: newValue)
-                    )
+                guard let update = DebouncedDocumentUpdate.plan(
+                    currentContent: debouncedContent,
+                    replacementContent: newValue,
+                    kind: kind
+                ) else {
+                    return
                 }
-                debouncedContent = newValue
+                if let lineCount = update.markdownLineCount {
+                    scrollSync.updateDocument(lineCount: lineCount)
+                }
+                debouncedContent = update.content
             }
         }
     }

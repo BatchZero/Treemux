@@ -1,5 +1,5 @@
-import SwiftUI
 import MarkdownUI
+import SwiftUI
 
 /// Inline-image counterpart of DataURIImageProvider — also `data:`-only.
 /// Conforms to MarkdownUI's `InlineImageProvider` protocol.
@@ -20,94 +20,16 @@ struct DataURIInlineImageProvider: InlineImageProvider {
     }
 }
 
-/// Owns the revision-scoped render map independently from scroll transactions.
-struct MarkdownRenderSyncState {
-    private(set) var map: MarkdownRenderSourceMap?
-    private(set) var documentRevision: Int
-    private(set) var layoutGeneration = 0
-    private(set) var liveY: CGFloat = 0
-    private(set) var preservedSourceLine: CGFloat?
+enum RenderScrollTargetKind: Equatable {
+    case source
+    case layout
+}
 
-    private var positions: [MarkdownSourcePosition] = []
-    private var consumedSourceCommandID: UInt64?
-
-    init(documentRevision: Int) {
-        self.documentRevision = documentRevision
-    }
-
-    mutating func updateLiveY(_ y: CGFloat) {
-        liveY = y.isFinite ? max(0, y) : 0
-    }
-
-    func sourceLine(forDocumentRevision revision: Int) -> CGFloat? {
-        guard revision == documentRevision, let map, map.isUsable else { return nil }
-        return map.sourceLine(forRenderY: liveY)
-    }
-
-    func sourceLine(
-        for command: MarkdownScrollCommand,
-        currentDocumentRevision: Int
-    ) -> CGFloat? {
-        guard command.origin == .source,
-              command.location.documentRevision == currentDocumentRevision,
-              currentDocumentRevision == documentRevision,
-              command.id != consumedSourceCommandID,
-              map?.isUsable == true else {
-            return nil
-        }
-        return command.location.sourceLine
-    }
-
-    mutating func markSourceCommandConsumed(_ commandID: UInt64, sourceLine: CGFloat? = nil) {
-        consumedSourceCommandID = commandID
-        if let sourceLine, sourceLine.isFinite {
-            preservedSourceLine = max(0, sourceLine)
-        }
-    }
-
-    /// Replaces geometry only when it belongs to the current document. The
-    /// returned line was captured through the old usable map before replacement.
-    mutating func replaceMap(
-        _ candidate: MarkdownRenderSourceMap,
-        positions candidatePositions: [MarkdownSourcePosition],
-        documentRevision candidateRevision: Int,
-        captureLiveLocation: Bool = true
-    ) -> CGFloat? {
-        guard candidateRevision == documentRevision else { return nil }
-        guard candidate != map || candidatePositions != positions else { return nil }
-
-        if captureLiveLocation,
-           let liveSourceLine = sourceLine(forDocumentRevision: documentRevision) {
-            preservedSourceLine = liveSourceLine
-        }
-
-        map = candidate
-        positions = candidatePositions
-        advanceLayoutGeneration()
-
-        guard candidate.isUsable else { return nil }
-        return preservedSourceLine
-    }
-
-    mutating func resetDocument(documentRevision newRevision: Int) {
-        guard newRevision != documentRevision else { return }
-        if let liveSourceLine = sourceLine(forDocumentRevision: documentRevision) {
-            preservedSourceLine = liveSourceLine
-        }
-        documentRevision = newRevision
-        map = nil
-        positions = []
-        liveY = 0
-        consumedSourceCommandID = nil
-        advanceLayoutGeneration()
-    }
-
-    private mutating func advanceLayoutGeneration() {
-        guard let nextGeneration = checkedIncrement(layoutGeneration) else {
-            preconditionFailure("Markdown render layout generations are exhausted.")
-        }
-        layoutGeneration = nextGeneration
-    }
+struct RenderScrollDesiredTarget: Equatable {
+    let commandID: UInt64
+    let kind: RenderScrollTargetKind
+    let sourceLine: CGFloat
+    var awaitsMap: Bool
 }
 
 struct RenderScrollSettlementTicket: Equatable {
@@ -115,10 +37,32 @@ struct RenderScrollSettlementTicket: Equatable {
     fileprivate let token: UUID
 }
 
-/// Prevents an older timer from settling a re-armed render transaction.
+/// Owns both the exact settlement identity and the semantic target that must
+/// survive preference/geometry callback ordering until settlement completes.
 struct RenderScrollSettlementState {
     private(set) var ownedCommandID: UInt64?
+    private(set) var desiredTarget: RenderScrollDesiredTarget?
     private var currentToken: UUID?
+
+    mutating func begin(
+        commandID: UInt64,
+        kind: RenderScrollTargetKind,
+        sourceLine: CGFloat,
+        awaitsMap: Bool
+    ) {
+        ownedCommandID = commandID
+        desiredTarget = RenderScrollDesiredTarget(
+            commandID: commandID,
+            kind: kind,
+            sourceLine: sourceLine,
+            awaitsMap: awaitsMap
+        )
+        currentToken = nil
+    }
+
+    mutating func setAwaitsMap(_ awaitsMap: Bool) {
+        desiredTarget?.awaitsMap = awaitsMap
+    }
 
     mutating func arm(commandID: UInt64) -> RenderScrollSettlementTicket {
         let ticket = RenderScrollSettlementTicket(commandID: commandID, token: UUID())
@@ -127,24 +71,418 @@ struct RenderScrollSettlementState {
         return ticket
     }
 
+    mutating func suspend() {
+        currentToken = nil
+    }
+
     mutating func finishIfCurrent(_ ticket: RenderScrollSettlementTicket) -> UInt64? {
         guard ownedCommandID == ticket.commandID, currentToken == ticket.token else { return nil }
-        ownedCommandID = nil
-        currentToken = nil
-        return ticket.commandID
+        let commandID = ticket.commandID
+        clear()
+        return commandID
     }
 
     mutating func takeForTeardown() -> UInt64? {
-        defer {
-            ownedCommandID = nil
-            currentToken = nil
-        }
-        return ownedCommandID
+        let commandID = ownedCommandID
+        clear()
+        return commandID
     }
 
     mutating func clear() {
         ownedCommandID = nil
+        desiredTarget = nil
         currentToken = nil
+    }
+}
+
+enum MarkdownRenderSyncEvent: Equatable {
+    case documentRevisionChanged(Int, lineCount: Int)
+    case positionsChanged([MarkdownSourcePosition], documentRevision: Int)
+    case geometryChanged(RenderScrollGeometry)
+    case interactionBegan
+    case interactionEnded
+    case sourceCommand(MarkdownScrollCommand)
+}
+
+enum MarkdownRenderSyncEffect: Equatable {
+    case publishUserLine(CGFloat)
+    case beginSourceApplication(command: MarkdownScrollCommand, targetY: CGFloat)
+    case beginLayoutApplication(commandID: UInt64, sourceLine: CGFloat, targetY: CGFloat?)
+    case reapplyPendingTarget(commandID: UInt64, sourceLine: CGFloat, targetY: CGFloat)
+    case acknowledgePending(commandID: UInt64)
+    case waitForPendingTarget(commandID: UInt64)
+    case wait
+}
+
+/// Reduces SwiftUI callback ordering into explicit render scroll effects.
+/// ScrollSync transaction changes happen here; the view consumes only the
+/// physical scroll/re-arm effects returned by `reduce`.
+struct MarkdownRenderSyncState {
+    private static let topInset: CGFloat = 16
+
+    private(set) var map: MarkdownRenderSourceMap?
+    private(set) var documentRevision: Int
+    private(set) var lineCount: Int
+    private(set) var layoutGeneration = 0
+    private(set) var geometry: RenderScrollGeometry?
+    private(set) var latestPositions: [MarkdownSourcePosition] = []
+    private(set) var isInteracting = false
+
+    private var waitingSourceCommand: MarkdownScrollCommand?
+    private var consumedSourceCommandID: UInt64?
+    private var settlementState = RenderScrollSettlementState()
+
+    init(documentRevision: Int, lineCount: Int) {
+        self.documentRevision = documentRevision
+        self.lineCount = max(0, lineCount)
+    }
+
+    mutating func reduce(
+        _ event: MarkdownRenderSyncEvent,
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        switch event {
+        case let .documentRevisionChanged(newRevision, newLineCount):
+            return documentRevisionChanged(
+                newRevision,
+                lineCount: newLineCount,
+                sync: sync
+            )
+        case let .positionsChanged(positions, candidateRevision):
+            return positionsChanged(
+                positions,
+                documentRevision: candidateRevision,
+                sync: sync
+            )
+        case let .geometryChanged(newGeometry):
+            return geometryChanged(newGeometry, sync: sync)
+        case .interactionBegan:
+            settlementState.clear()
+            waitingSourceCommand = nil
+            isInteracting = true
+            sync.beginInteraction(.render)
+            return publishCurrentUserLine(sync: sync)
+        case .interactionEnded:
+            isInteracting = false
+            sync.endInteraction(.render)
+            return .wait
+        case let .sourceCommand(command):
+            return sourceCommand(command, sync: sync)
+        }
+    }
+
+    mutating func armSettlement(commandID: UInt64) -> RenderScrollSettlementTicket {
+        settlementState.arm(commandID: commandID)
+    }
+
+    mutating func finishSettlement(
+        _ ticket: RenderScrollSettlementTicket,
+        sync: ScrollSync
+    ) -> Bool {
+        guard let commandID = settlementState.finishIfCurrent(ticket) else { return false }
+        sync.finishApplying(commandID: commandID, in: .render)
+        return true
+    }
+
+    mutating func finishOwnedSettlement(sync: ScrollSync) {
+        guard let commandID = settlementState.takeForTeardown() else { return }
+        sync.finishApplying(commandID: commandID, in: .render)
+    }
+
+    private mutating func documentRevisionChanged(
+        _ newRevision: Int,
+        lineCount newLineCount: Int,
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard newRevision == sync.documentRevision,
+              newLineCount == sync.lineCount,
+              newRevision != documentRevision || newLineCount != lineCount else {
+            return .wait
+        }
+
+        let sourceLine = currentSemanticLine() ?? settlementState.desiredTarget?.sourceLine
+        documentRevision = newRevision
+        lineCount = max(0, newLineCount)
+        geometry = nil
+        waitingSourceCommand = nil
+        consumedSourceCommandID = nil
+        isInteracting = false
+        settlementState.clear()
+        map = makeMap(positions: latestPositions)
+        advanceLayoutGeneration()
+
+        guard let sourceLine else { return .wait }
+        return beginLayoutApplication(
+            sourceLine: sourceLine,
+            awaitsMap: map?.isUsable != true,
+            targetY: nil,
+            sync: sync
+        )
+    }
+
+    private mutating func positionsChanged(
+        _ positions: [MarkdownSourcePosition],
+        documentRevision candidateRevision: Int,
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard candidateRevision == documentRevision,
+              candidateRevision == sync.documentRevision else {
+            return .wait
+        }
+
+        let semanticLineBeforeReplacement = settlementState.desiredTarget?.sourceLine
+            ?? currentSemanticLine()
+        let candidate = makeMap(positions: positions)
+        let changed = candidate != map || positions != latestPositions
+        latestPositions = positions
+        map = candidate
+        if changed {
+            advanceLayoutGeneration()
+        }
+
+        if candidate.isUsable {
+            settlementState.setAwaitsMap(false)
+        } else if settlementState.desiredTarget != nil {
+            settlementState.setAwaitsMap(true)
+        }
+
+        if isInteracting || sync.interactionDriver == .render {
+            waitingSourceCommand = nil
+            return publishCurrentUserLine(sync: sync)
+        }
+
+        if waitingSourceCommand != nil,
+           candidate.isUsable,
+           geometry?.isUsable == true {
+            return applyWaitingSourceCommand(sync: sync)
+        }
+
+        if settlementState.desiredTarget != nil {
+            return pendingTargetEffect(sync: sync)
+        }
+
+        guard changed, let semanticLineBeforeReplacement else { return .wait }
+        let targetY = candidate.isUsable ? targetY(forSourceLine: semanticLineBeforeReplacement) : nil
+        return beginLayoutApplication(
+            sourceLine: semanticLineBeforeReplacement,
+            awaitsMap: !candidate.isUsable,
+            targetY: targetY,
+            sync: sync
+        )
+    }
+
+    private mutating func geometryChanged(
+        _ newGeometry: RenderScrollGeometry,
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard newGeometry.isUsable else {
+            let semanticLineBeforeInvalidation = settlementState.desiredTarget?.sourceLine
+                ?? currentSemanticLine()
+            geometry = nil
+
+            if isInteracting || sync.interactionDriver == .render {
+                waitingSourceCommand = nil
+                return .wait
+            }
+
+            if let target = settlementState.desiredTarget,
+               sync.pendingApplicationID(for: .render) == target.commandID {
+                settlementState.suspend()
+                return .waitForPendingTarget(commandID: target.commandID)
+            }
+
+            guard let semanticLineBeforeInvalidation else { return .wait }
+            advanceLayoutGeneration()
+            return beginLayoutApplication(
+                sourceLine: semanticLineBeforeInvalidation,
+                awaitsMap: map?.isUsable != true,
+                targetY: nil,
+                sync: sync
+            )
+        }
+
+        let oldGeometry = geometry
+        let semanticLineBeforeChange = settlementState.desiredTarget?.sourceLine
+            ?? currentSemanticLine()
+        let dimensionsChanged = oldGeometry.map { !$0.hasSameDimensions(as: newGeometry) } ?? false
+        geometry = newGeometry
+
+        if isInteracting || sync.interactionDriver == .render {
+            waitingSourceCommand = nil
+            return publishCurrentUserLine(sync: sync)
+        }
+
+        if waitingSourceCommand != nil, !dimensionsChanged {
+            let sourceEffect = applyWaitingSourceCommand(sync: sync)
+            if sourceEffect != .wait {
+                return sourceEffect
+            }
+        }
+
+        if settlementState.desiredTarget != nil {
+            return pendingTargetEffect(sync: sync)
+        }
+
+        if dimensionsChanged {
+            advanceLayoutGeneration()
+            guard let semanticLineBeforeChange else { return .wait }
+            return beginLayoutApplication(
+                sourceLine: semanticLineBeforeChange,
+                awaitsMap: true,
+                targetY: nil,
+                sync: sync
+            )
+        }
+
+        guard oldGeometry != nil else { return .wait }
+        return publishCurrentUserLine(sync: sync)
+    }
+
+    private mutating func sourceCommand(
+        _ command: MarkdownScrollCommand,
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard command.origin == .source,
+              command.location.documentRevision == documentRevision,
+              command.location.documentRevision == sync.documentRevision,
+              command.id != consumedSourceCommandID,
+              sync.latestCommand == command else {
+            return .wait
+        }
+        guard !isInteracting, sync.interactionDriver != .render else {
+            waitingSourceCommand = nil
+            return .wait
+        }
+
+        waitingSourceCommand = command
+        return applyWaitingSourceCommand(sync: sync)
+    }
+
+    private mutating func applyWaitingSourceCommand(
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard !isInteracting,
+              sync.interactionDriver != .render,
+              let command = waitingSourceCommand,
+              command.location.documentRevision == documentRevision,
+              sync.latestCommand == command,
+              let map,
+              map.isUsable,
+              let geometry,
+              geometry.isUsable,
+              sync.beginApplying(command, to: .render) else {
+            return .wait
+        }
+
+        let targetY = min(
+            max(map.renderY(forSourceLine: command.location.sourceLine), 0),
+            geometry.maxY
+        )
+        consumedSourceCommandID = command.id
+        waitingSourceCommand = nil
+        settlementState.begin(
+            commandID: command.id,
+            kind: .source,
+            sourceLine: command.location.sourceLine,
+            awaitsMap: false
+        )
+        return .beginSourceApplication(command: command, targetY: targetY)
+    }
+
+    private mutating func beginLayoutApplication(
+        sourceLine: CGFloat,
+        awaitsMap: Bool,
+        targetY: CGFloat?,
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        let commandID = sync.beginLayoutApplication(to: .render)
+        settlementState.begin(
+            commandID: commandID,
+            kind: .layout,
+            sourceLine: sourceLine,
+            awaitsMap: awaitsMap
+        )
+        return .beginLayoutApplication(
+            commandID: commandID,
+            sourceLine: sourceLine,
+            targetY: targetY
+        )
+    }
+
+    private mutating func pendingTargetEffect(
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard let target = settlementState.desiredTarget,
+              sync.pendingApplicationID(for: .render) == target.commandID else {
+            settlementState.clear()
+            return .wait
+        }
+        guard !target.awaitsMap,
+              let targetY = targetY(forSourceLine: target.sourceLine) else {
+            settlementState.suspend()
+            return .waitForPendingTarget(commandID: target.commandID)
+        }
+        if let geometry,
+           abs(geometry.offsetY - targetY) <= 0.5 {
+            return .acknowledgePending(commandID: target.commandID)
+        }
+        return .reapplyPendingTarget(
+            commandID: target.commandID,
+            sourceLine: target.sourceLine,
+            targetY: targetY
+        )
+    }
+
+    private mutating func publishCurrentUserLine(
+        sync: ScrollSync
+    ) -> MarkdownRenderSyncEffect {
+        guard let map,
+              map.isUsable,
+              let geometry,
+              geometry.isUsable else {
+            return .wait
+        }
+        let sourceLine = map.sourceLine(forRenderY: geometry.offsetY)
+        guard sync.publish(sourceLine: sourceLine, from: .render) != nil else {
+            return .wait
+        }
+        waitingSourceCommand = nil
+        return .publishUserLine(sourceLine)
+    }
+
+    private func currentSemanticLine() -> CGFloat? {
+        guard let map,
+              map.isUsable,
+              let geometry,
+              geometry.isUsable else {
+            return nil
+        }
+        return map.sourceLine(forRenderY: geometry.offsetY)
+    }
+
+    private func targetY(forSourceLine sourceLine: CGFloat) -> CGFloat? {
+        guard let map,
+              map.isUsable,
+              let geometry,
+              geometry.isUsable else {
+            return nil
+        }
+        return min(max(map.renderY(forSourceLine: sourceLine), 0), geometry.maxY)
+    }
+
+    private func makeMap(positions: [MarkdownSourcePosition]) -> MarkdownRenderSourceMap {
+        MarkdownRenderSourceMap(
+            positions: positions,
+            lineCount: lineCount,
+            topInset: Self.topInset
+        )
+    }
+
+    private mutating func advanceLayoutGeneration() {
+        guard let nextGeneration = checkedIncrement(layoutGeneration) else {
+            preconditionFailure("Markdown render layout generations are exhausted.")
+        }
+        layoutGeneration = nextGeneration
     }
 }
 
@@ -160,23 +498,22 @@ struct RenderedMarkdownView: View {
     let content: String
     let scrollSync: ScrollSync?
     @State private var scrollPosition = ScrollPosition()
-    @State private var renderMaxY: CGFloat = 0
-    @State private var hasRenderGeometry = false
     @State private var renderSyncState: MarkdownRenderSyncState
-    @State private var settlementState = RenderScrollSettlementState()
     @State private var settlementTask: Task<Void, Never>?
 
     init(content: String, scrollSync: ScrollSync? = nil) {
         self.content = content
         self.scrollSync = scrollSync
         _renderSyncState = State(initialValue: MarkdownRenderSyncState(
-            documentRevision: scrollSync?.documentRevision ?? 0
+            documentRevision: scrollSync?.documentRevision ?? 0,
+            lineCount: scrollSync?.lineCount ?? 0
         ))
     }
 
     var body: some View {
         ScrollView {
             Markdown(content)
+                .id(scrollSync?.documentRevision ?? 0)
                 .markdownImageProvider(DataURIImageProvider())
                 .markdownInlineImageProvider(DataURIInlineImageProvider())
                 .markdownCodeSyntaxHighlighter(MarkdownCodeSyntaxHighlighter(
@@ -193,15 +530,22 @@ struct RenderedMarkdownView: View {
         }
         .scrollPosition($scrollPosition)
         .onPreferenceChange(MarkdownSourcePositionPreferenceKey.self) { positions in
-            replaceRenderMap(with: positions)
+            guard let scrollSync else { return }
+            consume(renderSyncState.reduce(
+                .positionsChanged(
+                    positions,
+                    documentRevision: scrollSync.documentRevision
+                ),
+                sync: scrollSync
+            ))
         }
         .onScrollPhaseChange { _, newPhase in
             guard let scrollSync else { return }
             if newPhase == .interacting {
-                invalidateSettlement()
-                scrollSync.beginInteraction(.render)
+                cancelSettlementTask()
+                consume(renderSyncState.reduce(.interactionBegan, sync: scrollSync))
             } else if !newPhase.isScrolling {
-                scrollSync.endInteraction(.render)
+                consume(renderSyncState.reduce(.interactionEnded, sync: scrollSync))
             }
         }
         .onDisappear {
@@ -215,32 +559,26 @@ struct RenderedMarkdownView: View {
                 viewportHeight: geometry.containerSize.height
             )
         } action: { _, geometry in
-            renderSyncState.updateLiveY(geometry.offsetY)
-            renderMaxY = geometry.maxY
-            hasRenderGeometry = true
-
             guard let scrollSync else { return }
-            if let commandID = scrollSync.pendingApplicationID(for: .render) {
-                restartSettlement(commandID: commandID)
-                return
-            }
-
-            if applyLatestSourceCommandIfPossible() {
-                return
-            }
-
-            guard let sourceLine = renderSyncState.sourceLine(
-                forDocumentRevision: scrollSync.documentRevision
-            ) else { return }
-            _ = scrollSync.publish(sourceLine: sourceLine, from: .render)
+            consume(renderSyncState.reduce(
+                .geometryChanged(geometry),
+                sync: scrollSync
+            ))
         }
         .onChange(of: scrollSync?.sourceRevision) { _, _ in
-            _ = applyLatestSourceCommandIfPossible()
+            guard let scrollSync,
+                  let command = scrollSync.latestCommand else {
+                return
+            }
+            consume(renderSyncState.reduce(.sourceCommand(command), sync: scrollSync))
         }
         .onChange(of: scrollSync?.documentRevision) { _, newRevision in
-            guard let newRevision else { return }
-            finishOwnedSettlement()
-            renderSyncState.resetDocument(documentRevision: newRevision)
+            guard let scrollSync, let newRevision else { return }
+            cancelSettlementTask()
+            consume(renderSyncState.reduce(
+                .documentRevisionChanged(newRevision, lineCount: scrollSync.lineCount),
+                sync: scrollSync
+            ))
         }
         .background(theme.paneBackground)
         .environment(\.openURL, OpenURLAction { url in
@@ -252,122 +590,82 @@ struct RenderedMarkdownView: View {
         })
     }
 
-    private func replaceRenderMap(with positions: [MarkdownSourcePosition]) {
-        guard let scrollSync else { return }
-        if renderSyncState.documentRevision != scrollSync.documentRevision {
-            finishOwnedSettlement()
-            renderSyncState.resetDocument(documentRevision: scrollSync.documentRevision)
+    private func consume(_ effect: MarkdownRenderSyncEffect) {
+        switch effect {
+        case .publishUserLine, .wait:
+            break
+        case let .beginSourceApplication(command, targetY):
+            applyRenderY(targetY, commandID: command.id)
+        case let .beginLayoutApplication(commandID, _, targetY):
+            if let targetY {
+                applyRenderY(targetY, commandID: commandID)
+            }
+        case let .reapplyPendingTarget(commandID, _, targetY):
+            applyRenderY(targetY, commandID: commandID)
+        case let .acknowledgePending(commandID):
+            restartSettlement(commandID: commandID)
+        case .waitForPendingTarget:
+            cancelSettlementTask()
         }
-
-        let candidate = MarkdownRenderSourceMap(
-            positions: positions,
-            lineCount: scrollSync.lineCount,
-            topInset: Self.topInset
-        )
-        let captureLiveLocation = !scrollSync.isApplying(to: .render)
-        let preservedLine = renderSyncState.replaceMap(
-            candidate,
-            positions: positions,
-            documentRevision: scrollSync.documentRevision,
-            captureLiveLocation: captureLiveLocation
-        )
-
-        guard candidate.isUsable,
-              scrollSync.interactionDriver != .render else {
-            return
-        }
-        if applyLatestSourceCommandIfPossible() {
-            return
-        }
-        guard let preservedLine else { return }
-        applyLayoutPreservation(sourceLine: preservedLine)
-    }
-
-    @discardableResult
-    private func applyLatestSourceCommandIfPossible() -> Bool {
-        guard hasRenderGeometry,
-              let scrollSync,
-              let command = scrollSync.latestCommand,
-              let sourceLine = renderSyncState.sourceLine(
-                for: command,
-                currentDocumentRevision: scrollSync.documentRevision
-              ),
-              renderMaxY.isFinite,
-              let map = renderSyncState.map,
-              map.isUsable,
-              scrollSync.beginApplying(command, to: .render) else {
-            return false
-        }
-
-        let targetY = min(
-            max(map.renderY(forSourceLine: sourceLine), 0),
-            max(0, renderMaxY)
-        )
-        renderSyncState.markSourceCommandConsumed(command.id, sourceLine: sourceLine)
-        applyRenderY(targetY, commandID: command.id)
-        return true
-    }
-
-    private func applyLayoutPreservation(sourceLine: CGFloat) {
-        guard let scrollSync,
-              let targetY = targetY(forSourceLine: sourceLine) else {
-            return
-        }
-        let commandID = scrollSync.beginLayoutApplication(to: .render)
-        applyRenderY(targetY, commandID: commandID)
-    }
-
-    private func targetY(forSourceLine sourceLine: CGFloat) -> CGFloat? {
-        guard hasRenderGeometry,
-              renderMaxY.isFinite,
-              let map = renderSyncState.map,
-              map.isUsable else {
-            return nil
-        }
-        return min(max(map.renderY(forSourceLine: sourceLine), 0), max(0, renderMaxY))
     }
 
     private func applyRenderY(_ targetY: CGFloat, commandID: UInt64) {
         restartSettlement(commandID: commandID)
-        guard abs(renderSyncState.liveY - targetY) > 0.5 else { return }
+        guard let liveY = renderSyncState.geometry?.offsetY,
+              abs(liveY - targetY) > 0.5 else {
+            return
+        }
         scrollPosition.scrollTo(y: targetY)
     }
 
     private func restartSettlement(commandID: UInt64) {
         settlementTask?.cancel()
-        let ticket = settlementState.arm(commandID: commandID)
+        let ticket = renderSyncState.armSettlement(commandID: commandID)
         settlementTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: Self.settlingDelayNanoseconds)
             } catch {
                 return
             }
-            guard let settledCommandID = settlementState.finishIfCurrent(ticket) else { return }
-            scrollSync?.finishApplying(commandID: settledCommandID, in: .render)
+            guard let scrollSync,
+                  renderSyncState.finishSettlement(ticket, sync: scrollSync) else {
+                return
+            }
             settlementTask = nil
         }
     }
 
-    private func invalidateSettlement() {
+    private func cancelSettlementTask() {
         settlementTask?.cancel()
         settlementTask = nil
-        settlementState.clear()
     }
 
     private func finishOwnedSettlement() {
-        settlementTask?.cancel()
-        settlementTask = nil
-        guard let commandID = settlementState.takeForTeardown() else { return }
-        scrollSync?.finishApplying(commandID: commandID, in: .render)
+        cancelSettlementTask()
+        guard let scrollSync else { return }
+        renderSyncState.finishOwnedSettlement(sync: scrollSync)
     }
 }
 
-private struct RenderScrollGeometry: Equatable {
+struct RenderScrollGeometry: Equatable {
     let offsetY: CGFloat
     let contentHeight: CGFloat
     let viewportHeight: CGFloat
 
+    var isUsable: Bool {
+        offsetY.isFinite
+            && contentHeight.isFinite
+            && contentHeight >= 0
+            && viewportHeight.isFinite
+            && viewportHeight > 0
+    }
+
     var maxY: CGFloat {
-        max(0, contentHeight - viewportHeight)
+        guard isUsable else { return 0 }
+        return max(0, contentHeight - viewportHeight)
+    }
+
+    func hasSameDimensions(as other: RenderScrollGeometry) -> Bool {
+        contentHeight == other.contentHeight && viewportHeight == other.viewportHeight
     }
 }

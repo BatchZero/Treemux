@@ -17,239 +17,468 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(sync.lineCount, 5)
     }
 
-    func testUnusableMapDoesNotExposeASourceLocation() {
-        var state = MarkdownRenderSyncState(documentRevision: 4)
-        state.updateLiveY(80)
+    func testUnusableMapAndGeometryNeverPublishOrApply() {
+        let sync = ScrollSync(lineCount: 5)
+        var state = MarkdownRenderSyncState(documentRevision: 0, lineCount: 5)
 
-        let preservedLine = state.replaceMap(
-            MarkdownRenderSourceMap(positions: [], lineCount: 5, topInset: 16),
-            positions: [],
-            documentRevision: 4
+        XCTAssertEqual(
+            state.reduce(.positionsChanged([], documentRevision: 0), sync: sync),
+            .wait
         )
-
-        XCTAssertNil(preservedLine)
-        XCTAssertNil(state.sourceLine(forDocumentRevision: 4))
+        XCTAssertEqual(
+            state.reduce(
+                .geometryChanged(geometry(y: 80, contentHeight: 300, viewportHeight: 100)),
+                sync: sync
+            ),
+            .wait
+        )
+        XCTAssertNil(sync.latestCommand)
+        XCTAssertFalse(sync.isApplying(to: .render))
     }
 
-    func testMapFromAnotherDocumentRevisionIsRejectedWithoutChangingState() {
-        var state = MarkdownRenderSyncState(documentRevision: 4)
+    func testPositionsFromAnotherDocumentRevisionAreRejectedWithoutMutation() {
+        let sync = makeSync(documentRevision: 4, lineCount: 5)
+        var state = MarkdownRenderSyncState(documentRevision: 4, lineCount: 5)
         let positions = [position(0...4, y: 0, height: 100)]
 
-        let preservedLine = state.replaceMap(
-            MarkdownRenderSourceMap(positions: positions, lineCount: 5, topInset: 16),
-            positions: positions,
-            documentRevision: 3
+        let effect = state.reduce(
+            .positionsChanged(positions, documentRevision: 3),
+            sync: sync
         )
 
-        XCTAssertNil(preservedLine)
+        XCTAssertEqual(effect, .wait)
         XCTAssertNil(state.map)
         XCTAssertEqual(state.layoutGeneration, 0)
     }
 
-    func testReplacingUsableMapCapturesLiveSemanticLineBeforeUsingNewGeometry() throws {
-        var state = MarkdownRenderSyncState(documentRevision: 2)
-        let oldPositions = [position(0...9, y: 0, height: 100)]
-        let newPositions = [position(0...9, y: 0, height: 200)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: oldPositions, lineCount: 10, topInset: 0),
-            positions: oldPositions,
-            documentRevision: 2
-        )
-        state.updateLiveY(50)
+    func testLayoutGenerationAdvancesOnlyForDistinctProductionPositionEvents() {
+        let sync = ScrollSync(lineCount: 3)
+        var state = MarkdownRenderSyncState(documentRevision: 0, lineCount: 3)
+        let original = [position(0...2, y: 0, height: 60)]
 
-        let preservedLine = try XCTUnwrap(state.replaceMap(
-            MarkdownRenderSourceMap(positions: newPositions, lineCount: 10, topInset: 0),
-            positions: newPositions,
-            documentRevision: 2
-        ))
-
-        XCTAssertEqual(preservedLine, 5, accuracy: 0.001)
         XCTAssertEqual(
-            try XCTUnwrap(state.map).renderY(forSourceLine: preservedLine),
-            100,
-            accuracy: 0.001
+            state.reduce(.positionsChanged(original, documentRevision: 0), sync: sync),
+            .wait
         )
-    }
-
-    func testInvalidIntermediateMapRetainsSemanticLineForNextUsableMap() throws {
-        var state = MarkdownRenderSyncState(documentRevision: 2)
-        let oldPositions = [position(0...9, y: 0, height: 100)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: oldPositions, lineCount: 10, topInset: 0),
-            positions: oldPositions,
-            documentRevision: 2
-        )
-        state.updateLiveY(25)
-
-        XCTAssertNil(state.replaceMap(
-            MarkdownRenderSourceMap(positions: [], lineCount: 10, topInset: 0),
-            positions: [],
-            documentRevision: 2
-        ))
-        XCTAssertNil(state.sourceLine(forDocumentRevision: 2))
-
-        let replacementPositions = [position(0...9, y: 0, height: 200)]
-        let preservedLine = try XCTUnwrap(state.replaceMap(
-            MarkdownRenderSourceMap(positions: replacementPositions, lineCount: 10, topInset: 0),
-            positions: replacementPositions,
-            documentRevision: 2
-        ))
-
-        XCTAssertEqual(preservedLine, 2.5, accuracy: 0.001)
-    }
-
-    func testMapReplacementDuringPendingApplicationKeepsCommandSemanticLine() throws {
-        var state = MarkdownRenderSyncState(documentRevision: 2)
-        let oldPositions = [position(0...9, y: 0, height: 100)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: oldPositions, lineCount: 10, topInset: 0),
-            positions: oldPositions,
-            documentRevision: 2
-        )
-        state.updateLiveY(20)
-        state.markSourceCommandConsumed(7, sourceLine: 7.5)
-
-        let newPositions = [position(0...9, y: 0, height: 200)]
-        let preservedLine = try XCTUnwrap(state.replaceMap(
-            MarkdownRenderSourceMap(positions: newPositions, lineCount: 10, topInset: 0),
-            positions: newPositions,
-            documentRevision: 2,
-            captureLiveLocation: false
-        ))
-
-        XCTAssertEqual(preservedLine, 7.5, accuracy: 0.001)
-    }
-
-    func testLayoutGenerationAdvancesOnlyForDistinctPositionsOrMapGeometry() {
-        var state = MarkdownRenderSyncState(documentRevision: 0)
-        let originalPositions = [position(0...2, y: 0, height: 60)]
-        let originalMap = MarkdownRenderSourceMap(
-            positions: originalPositions,
-            lineCount: 3,
-            topInset: 16
-        )
-        _ = state.replaceMap(originalMap, positions: originalPositions, documentRevision: 0)
         XCTAssertEqual(state.layoutGeneration, 1)
 
-        _ = state.replaceMap(originalMap, positions: originalPositions, documentRevision: 0)
+        XCTAssertEqual(
+            state.reduce(.positionsChanged(original, documentRevision: 0), sync: sync),
+            .wait
+        )
         XCTAssertEqual(state.layoutGeneration, 1)
 
-        let resizedPositions = [position(0...2, y: 0, height: 90)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: resizedPositions, lineCount: 3, topInset: 16),
-            positions: resizedPositions,
-            documentRevision: 0
+        let resized = [position(0...2, y: 0, height: 90)]
+        XCTAssertEqual(
+            state.reduce(.positionsChanged(resized, documentRevision: 0), sync: sync),
+            .wait
         )
         XCTAssertEqual(state.layoutGeneration, 2)
-
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: resizedPositions, lineCount: 3, topInset: 20),
-            positions: resizedPositions,
-            documentRevision: 0
-        )
-        XCTAssertEqual(state.layoutGeneration, 3)
     }
 
-    func testResetDocumentClearsOldMapButRetainsCapturedSemanticLineForReflow() throws {
-        var state = MarkdownRenderSyncState(documentRevision: 0)
-        let positions = [position(0...2, y: 0, height: 60)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: positions, lineCount: 3, topInset: 16),
-            positions: positions,
-            documentRevision: 0
+    func testEqualPreferencesRebuildUsableMapAcrossTrailingNewlineRevision() throws {
+        let initialContent = "alpha\n"
+        let replacementContent = "alpha\n\n"
+        let sync = ScrollSync(
+            lineCount: MarkdownDocumentMetrics.logicalLineCount(in: initialContent)
         )
-        state.updateLiveY(30)
+        var state = MarkdownRenderSyncState(
+            documentRevision: sync.documentRevision,
+            lineCount: sync.lineCount
+        )
+        let positions = [position(0...0, y: 0, height: 40)]
+        _ = state.reduce(.positionsChanged(positions, documentRevision: 0), sync: sync)
+        _ = state.reduce(
+            .geometryChanged(geometry(y: 36, contentHeight: 140, viewportHeight: 100)),
+            sync: sync
+        )
 
-        state.resetDocument(documentRevision: 1)
-
-        XCTAssertEqual(state.documentRevision, 1)
-        XCTAssertNil(state.map)
-        XCTAssertEqual(try XCTUnwrap(state.preservedSourceLine), 0.7, accuracy: 0.001)
-        XCTAssertNil(state.sourceLine(forDocumentRevision: 1))
-        XCTAssertEqual(state.liveY, 0)
-        XCTAssertEqual(state.layoutGeneration, 2)
-
-        let replacementPositions = [position(0...2, y: 0, height: 120)]
-        let lineToReapply = try XCTUnwrap(state.replaceMap(
-            MarkdownRenderSourceMap(
-                positions: replacementPositions,
-                lineCount: 3,
-                topInset: 16
+        sync.updateDocument(
+            lineCount: MarkdownDocumentMetrics.logicalLineCount(in: replacementContent)
+        )
+        let revisionEffect = state.reduce(
+            .documentRevisionChanged(
+                sync.documentRevision,
+                lineCount: sync.lineCount
             ),
-            positions: replacementPositions,
-            documentRevision: 1
-        ))
-        XCTAssertEqual(lineToReapply, 0.7, accuracy: 0.001)
+            sync: sync
+        )
+
+        guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = revisionEffect else {
+            return XCTFail("revision should begin semantic layout preservation")
+        }
+        XCTAssertNil(targetY)
+        XCTAssertEqual(sourceLine, 0.5, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), commandID)
+        XCTAssertEqual(state.map?.lineCount, 3)
+        XCTAssertEqual(state.map?.isUsable, true)
+        XCTAssertNil(state.geometry)
+
+        XCTAssertEqual(
+            state.reduce(
+                .positionsChanged(positions, documentRevision: sync.documentRevision),
+                sync: sync
+            ),
+            .waitForPendingTarget(commandID: commandID)
+        )
+        let geometryEffect = state.reduce(
+            .geometryChanged(geometry(y: 36, contentHeight: 140, viewportHeight: 100)),
+            sync: sync
+        )
+        XCTAssertEqual(geometryEffect, .acknowledgePending(commandID: commandID))
     }
 
-    func testSourceCommandWaitsForMapAndCanOnlyBeConsumedOnce() throws {
+    func testWaitingSourceCommandCannotTakeControlAfterRenderInteractionBegins() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = MarkdownRenderSyncState(documentRevision: 0, lineCount: 10)
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 7.5, from: .source))
+
+        XCTAssertEqual(state.reduce(.sourceCommand(sourceCommand), sync: sync), .wait)
+        XCTAssertEqual(state.reduce(.interactionBegan, sync: sync), .wait)
+        XCTAssertEqual(sync.interactionDriver, .render)
+
+        let positions = [position(0...9, y: 0, height: 200)]
+        XCTAssertEqual(
+            state.reduce(.positionsChanged(positions, documentRevision: 0), sync: sync),
+            .wait
+        )
+        let firstGeometryEffect = state.reduce(
+            .geometryChanged(geometry(y: 56, contentHeight: 300, viewportHeight: 100)),
+            sync: sync
+        )
+
+        guard case let .publishUserLine(line) = firstGeometryEffect else {
+            return XCTFail("the first usable gesture geometry must publish, never apply source")
+        }
+        XCTAssertEqual(line, 2, accuracy: 0.001)
+        XCTAssertEqual(sync.latestCommand?.origin, .render)
+        XCTAssertEqual(
+            try XCTUnwrap(sync.latestCommand?.location.sourceLine),
+            2,
+            accuracy: 0.001
+        )
+        XCTAssertFalse(sync.isApplying(to: .render))
+    }
+
+    func testInteractionBeginImmediatelyPublishesCurrentUsableRenderLocation() {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 76, contentHeight: 300, viewportHeight: 100)
+        )
+
+        let effect = state.reduce(.interactionBegan, sync: sync)
+
+        guard case let .publishUserLine(line) = effect else {
+            return XCTFail("interaction ownership should publish immediately when ready")
+        }
+        XCTAssertEqual(line, 3, accuracy: 0.001)
+        XCTAssertEqual(sync.latestCommand?.origin, .render)
+    }
+
+    func testPreferenceFirstReflowReappliesAgainWhenNewPhysicalMaxArrives() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 100)],
+            geometry: geometry(y: 91, contentHeight: 150, viewportHeight: 50)
+        )
+        let resizedPositions = [position(0...9, y: 0, height: 200)]
+
+        let preferenceEffect = state.reduce(
+            .positionsChanged(resizedPositions, documentRevision: 0),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, sourceLine, firstTargetY) = preferenceEffect else {
+            return XCTFail("preference-first reflow should begin a layout transaction")
+        }
+        XCTAssertEqual(sourceLine, 7.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(firstTargetY), 100, accuracy: 0.001)
+
+        let geometryEffect = state.reduce(
+            .geometryChanged(geometry(y: 100, contentHeight: 250, viewportHeight: 50)),
+            sync: sync
+        )
+        guard case let .reapplyPendingTarget(reappliedID, reappliedLine, correctedTargetY) = geometryEffect else {
+            return XCTFail("new physical max should correct the stale clamp")
+        }
+        XCTAssertEqual(reappliedID, commandID)
+        XCTAssertEqual(reappliedLine, 7.5, accuracy: 0.001)
+        XCTAssertEqual(correctedTargetY, 166, accuracy: 0.001)
+        XCTAssertNil(sync.latestCommand)
+    }
+
+    func testGeometryFirstReflowWaitsForNewMapWithoutSyntheticPublication() {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 100)],
+            geometry: geometry(y: 66, contentHeight: 150, viewportHeight: 50)
+        )
+
+        let geometryEffect = state.reduce(
+            .geometryChanged(geometry(y: 66, contentHeight: 250, viewportHeight: 50)),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = geometryEffect else {
+            return XCTFail("geometry-first reflow should begin pending layout preservation")
+        }
+        XCTAssertEqual(sourceLine, 5, accuracy: 0.001)
+        XCTAssertNil(targetY)
+        XCTAssertNil(sync.latestCommand)
+
+        let preferenceEffect = state.reduce(
+            .positionsChanged([position(0...9, y: 0, height: 200)], documentRevision: 0),
+            sync: sync
+        )
+        guard case let .reapplyPendingTarget(reappliedID, reappliedLine, mappedTargetY) = preferenceEffect else {
+            return XCTFail("new map should resolve the pending geometry-first target")
+        }
+        XCTAssertEqual(reappliedID, commandID)
+        XCTAssertEqual(reappliedLine, 5, accuracy: 0.001)
+        XCTAssertEqual(mappedTargetY, 116, accuracy: 0.001)
+        XCTAssertNil(sync.latestCommand)
+    }
+
+    func testInvalidIntermediateMapDoesNotPublishAndLaterReappliesPendingTarget() {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 100)],
+            geometry: geometry(y: 41, contentHeight: 150, viewportHeight: 50)
+        )
+
+        let invalidEffect = state.reduce(
+            .positionsChanged([], documentRevision: 0),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = invalidEffect else {
+            return XCTFail("invalid intermediate map should retain a pending semantic target")
+        }
+        XCTAssertEqual(sourceLine, 2.5, accuracy: 0.001)
+        XCTAssertNil(targetY)
+        XCTAssertNil(sync.latestCommand)
+
+        XCTAssertEqual(
+            state.reduce(
+                .geometryChanged(geometry(y: 25, contentHeight: 250, viewportHeight: 50)),
+                sync: sync
+            ),
+            .waitForPendingTarget(commandID: commandID)
+        )
+        XCTAssertNil(sync.latestCommand)
+
+        let usableEffect = state.reduce(
+            .positionsChanged([position(0...9, y: 0, height: 200)], documentRevision: 0),
+            sync: sync
+        )
+        guard case let .reapplyPendingTarget(reappliedID, reappliedLine, target) = usableEffect else {
+            return XCTFail("usable replacement should resolve invalid intermediate geometry")
+        }
+        XCTAssertEqual(reappliedID, commandID)
+        XCTAssertEqual(reappliedLine, 2.5, accuracy: 0.001)
+        XCTAssertEqual(target, 66, accuracy: 0.001)
+        XCTAssertNil(sync.latestCommand)
+    }
+
+    func testInvalidIntermediateSuspendsSettlementUntilTargetCanBeRemapped() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 0, contentHeight: 300, viewportHeight: 100)
+        )
+        let command = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
+        guard case .beginSourceApplication = state.reduce(.sourceCommand(command), sync: sync) else {
+            return XCTFail("source command should begin before the intermediate invalid map")
+        }
+        let oldTicket = state.armSettlement(commandID: command.id)
+
+        XCTAssertEqual(
+            state.reduce(.positionsChanged([], documentRevision: 0), sync: sync),
+            .waitForPendingTarget(commandID: command.id)
+        )
+        XCTAssertFalse(state.finishSettlement(oldTicket, sync: sync))
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), command.id)
+
+        let recovered = state.reduce(
+            .positionsChanged([position(0...9, y: 0, height: 240)], documentRevision: 0),
+            sync: sync
+        )
+        XCTAssertEqual(
+            recovered,
+            .reapplyPendingTarget(commandID: command.id, sourceLine: 6, targetY: 160)
+        )
+    }
+
+    func testInvalidGeometryStartsWaitingLayoutWithoutSyntheticPublication() {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 100)],
+            geometry: geometry(y: 41, contentHeight: 150, viewportHeight: 50)
+        )
+
+        let invalidEffect = state.reduce(
+            .geometryChanged(geometry(y: .nan, contentHeight: 0, viewportHeight: 0)),
+            sync: sync
+        )
+        guard case let .beginLayoutApplication(commandID, sourceLine, targetY) = invalidEffect else {
+            return XCTFail("invalid physical geometry should retain a waiting layout target")
+        }
+        XCTAssertEqual(sourceLine, 2.5, accuracy: 0.001)
+        XCTAssertNil(targetY)
+        XCTAssertNil(state.geometry)
+        XCTAssertNil(sync.latestCommand)
+
+        XCTAssertEqual(
+            state.reduce(
+                .geometryChanged(geometry(y: 0, contentHeight: 250, viewportHeight: 50)),
+                sync: sync
+            ),
+            .reapplyPendingTarget(commandID: commandID, sourceLine: 2.5, targetY: 41)
+        )
+        XCTAssertNil(sync.latestCommand)
+    }
+
+    func testSourceCommandBeforeMapAppliesWhenMapAndGeometryBecomeReady() throws {
         let sync = ScrollSync(lineCount: 6)
+        var state = MarkdownRenderSyncState(documentRevision: 0, lineCount: 6)
         let command = try XCTUnwrap(sync.publish(sourceLine: 3.5, from: .source))
-        var state = MarkdownRenderSyncState(documentRevision: sync.documentRevision)
 
-        XCTAssertNil(state.sourceLine(
-            for: command,
-            currentDocumentRevision: sync.documentRevision
-        ))
-
-        let positions = [position(0...5, y: 0, height: 120)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: positions, lineCount: 6, topInset: 16),
-            positions: positions,
-            documentRevision: sync.documentRevision
-        )
+        XCTAssertEqual(state.reduce(.sourceCommand(command), sync: sync), .wait)
         XCTAssertEqual(
-            try XCTUnwrap(state.sourceLine(
-                for: command,
-                currentDocumentRevision: sync.documentRevision
-            )),
-            3.5,
-            accuracy: 0.001
+            state.reduce(
+                .positionsChanged([position(0...5, y: 0, height: 120)], documentRevision: 0),
+                sync: sync
+            ),
+            .wait
         )
 
-        state.markSourceCommandConsumed(command.id)
+        let effect = state.reduce(
+            .geometryChanged(geometry(y: 0, contentHeight: 220, viewportHeight: 100)),
+            sync: sync
+        )
+        guard case let .beginSourceApplication(appliedCommand, targetY) = effect else {
+            return XCTFail("waiting source command should apply once both inputs are ready")
+        }
+        XCTAssertEqual(appliedCommand, command)
+        XCTAssertEqual(targetY, 86, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), command.id)
 
-        XCTAssertNil(state.sourceLine(
-            for: command,
-            currentDocumentRevision: sync.documentRevision
-        ))
+        XCTAssertEqual(state.reduce(.sourceCommand(command), sync: sync), .wait)
     }
 
-    func testSourceCommandIsAvailableWhenMapArrivesFirstButRejectsStaleRevision() throws {
-        var state = MarkdownRenderSyncState(documentRevision: 7)
-        let positions = [position(0...5, y: 0, height: 120)]
-        _ = state.replaceMap(
-            MarkdownRenderSourceMap(positions: positions, lineCount: 6, topInset: 16),
-            positions: positions,
-            documentRevision: 7
+    func testNewRevisionSourceCommandSupersedesWaitingLayoutWhenGeometryArrives() throws {
+        let sync = ScrollSync(lineCount: 6)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...5, y: 0, height: 120)],
+            geometry: geometry(y: 46, contentHeight: 220, viewportHeight: 100)
         )
-        let current = MarkdownScrollCommand(
-            id: 20,
-            origin: .source,
-            location: MarkdownScrollLocation(sourceLine: 2.25, documentRevision: 7)
+
+        sync.updateDocument(lineCount: 6)
+        guard case let .beginLayoutApplication(layoutID, _, _) = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        ) else {
+            return XCTFail("revision should retain the old semantic location")
+        }
+        let sourceCommand = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
+        XCTAssertEqual(state.reduce(.sourceCommand(sourceCommand), sync: sync), .wait)
+        XCTAssertEqual(
+            state.reduce(
+                .positionsChanged(
+                    [position(0...5, y: 0, height: 120)],
+                    documentRevision: sync.documentRevision
+                ),
+                sync: sync
+            ),
+            .waitForPendingTarget(commandID: layoutID)
         )
+
+        let geometryEffect = state.reduce(
+            .geometryChanged(geometry(y: 46, contentHeight: 220, viewportHeight: 100)),
+            sync: sync
+        )
+        guard case let .beginSourceApplication(appliedCommand, targetY) = geometryEffect else {
+            return XCTFail("the same-revision source command should supersede layout waiting")
+        }
+        XCTAssertEqual(appliedCommand, sourceCommand)
+        XCTAssertEqual(targetY, 96, accuracy: 0.001)
+        XCTAssertEqual(sync.pendingApplicationID(for: .render), sourceCommand.id)
+    }
+
+    func testMapBeforeSourceCommandAppliesCurrentRevisionAndRejectsStaleRevision() throws {
+        let sync = ScrollSync(lineCount: 6)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...5, y: 0, height: 120)],
+            geometry: geometry(y: 0, contentHeight: 220, viewportHeight: 100)
+        )
+        let current = try XCTUnwrap(sync.publish(sourceLine: 2.25, from: .source))
+
+        guard case let .beginSourceApplication(command, targetY) = state.reduce(
+            .sourceCommand(current),
+            sync: sync
+        ) else {
+            return XCTFail("map-first current command should apply")
+        }
+        XCTAssertEqual(command, current)
+        XCTAssertEqual(targetY, 61, accuracy: 0.001)
+
+        sync.updateDocument(lineCount: 6)
         let stale = MarkdownScrollCommand(
-            id: 19,
+            id: current.id,
             origin: .source,
-            location: MarkdownScrollLocation(sourceLine: 4, documentRevision: 6)
+            location: current.location
+        )
+        _ = state.reduce(
+            .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+            sync: sync
+        )
+        XCTAssertEqual(state.reduce(.sourceCommand(stale), sync: sync), .wait)
+    }
+
+    func testOffsetOnlyGeometryDuringOwnedApplicationReappliesSemanticTarget() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 0, contentHeight: 300, viewportHeight: 100)
+        )
+        let command = try XCTUnwrap(sync.publish(sourceLine: 6, from: .source))
+        guard case .beginSourceApplication = state.reduce(.sourceCommand(command), sync: sync) else {
+            return XCTFail("source command should begin")
+        }
+
+        let effect = state.reduce(
+            .geometryChanged(geometry(y: 135, contentHeight: 300, viewportHeight: 100)),
+            sync: sync
         )
 
         XCTAssertEqual(
-            try XCTUnwrap(state.sourceLine(for: current, currentDocumentRevision: 7)),
-            2.25,
-            accuracy: 0.001
+            effect,
+            .reapplyPendingTarget(commandID: command.id, sourceLine: 6, targetY: 136)
         )
-        XCTAssertNil(state.sourceLine(for: stale, currentDocumentRevision: 7))
     }
 
     func testOlderRenderSettlementTokenCannotFinishRearmedSameCommandID() {
         var state = RenderScrollSettlementState()
+        state.begin(
+            commandID: 42,
+            kind: .layout,
+            sourceLine: 5,
+            awaitsMap: false
+        )
         let first = state.arm(commandID: 42)
         let second = state.arm(commandID: 42)
 
         XCTAssertNil(state.finishIfCurrent(first))
         XCTAssertEqual(state.finishIfCurrent(second), 42)
         XCTAssertNil(state.ownedCommandID)
+        XCTAssertNil(state.desiredTarget)
     }
 
     func testRenderSettlementTeardownCannotFinishNewerSharedPendingID() throws {
@@ -257,6 +486,12 @@ final class RenderedMarkdownViewTests: XCTestCase {
         let older = try XCTUnwrap(sync.publish(sourceLine: 2, from: .source))
         XCTAssertTrue(sync.beginApplying(older, to: .render))
         var state = RenderScrollSettlementState()
+        state.begin(
+            commandID: older.id,
+            kind: .source,
+            sourceLine: older.location.sourceLine,
+            awaitsMap: false
+        )
         _ = state.arm(commandID: older.id)
 
         let newer = try XCTUnwrap(sync.publish(sourceLine: 4, from: .source))
@@ -266,6 +501,43 @@ final class RenderedMarkdownViewTests: XCTestCase {
         sync.finishApplying(commandID: staleID, in: .render)
 
         XCTAssertEqual(sync.pendingApplicationID(for: .render), newer.id)
+    }
+
+    private func readyState(
+        sync: ScrollSync,
+        positions: [MarkdownSourcePosition],
+        geometry: RenderScrollGeometry
+    ) -> MarkdownRenderSyncState {
+        var state = MarkdownRenderSyncState(
+            documentRevision: sync.documentRevision,
+            lineCount: sync.lineCount
+        )
+        _ = state.reduce(
+            .positionsChanged(positions, documentRevision: sync.documentRevision),
+            sync: sync
+        )
+        _ = state.reduce(.geometryChanged(geometry), sync: sync)
+        return state
+    }
+
+    private func makeSync(documentRevision: Int, lineCount: Int) -> ScrollSync {
+        let sync = ScrollSync(lineCount: lineCount)
+        for _ in 0..<documentRevision {
+            sync.updateDocument(lineCount: lineCount)
+        }
+        return sync
+    }
+
+    private func geometry(
+        y: CGFloat,
+        contentHeight: CGFloat,
+        viewportHeight: CGFloat
+    ) -> RenderScrollGeometry {
+        RenderScrollGeometry(
+            offsetY: y,
+            contentHeight: contentHeight,
+            viewportHeight: viewportHeight
+        )
     }
 
     private func position(
