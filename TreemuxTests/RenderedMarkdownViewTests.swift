@@ -424,6 +424,118 @@ final class RenderedMarkdownViewTests: XCTestCase {
         XCTAssertEqual(sync.latestCommand?.origin, .render)
     }
 
+    func testDocumentRevisionDuringRenderInteractionRestoresOwnerAndPublishesNextGestureOffset() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 76, contentHeight: 300, viewportHeight: 100)
+        )
+
+        guard case let .publishUserLine(initialLine) = state.reduce(.interactionBegan, sync: sync) else {
+            return XCTFail("the render gesture should acquire ownership before revision")
+        }
+        XCTAssertEqual(initialLine, 3, accuracy: 0.001)
+        XCTAssertTrue(state.isInteracting)
+        XCTAssertEqual(sync.interactionDriver, .render)
+
+        sync.updateDocument(lineCount: 10)
+        XCTAssertEqual(sync.interactionDriver, .none)
+
+        XCTAssertEqual(
+            state.reduce(
+                .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+                sync: sync
+            ),
+            .wait
+        )
+        XCTAssertTrue(state.isInteracting)
+        XCTAssertEqual(sync.interactionDriver, .render)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        let gestureEffect = state.reduce(
+            .geometryChanged(geometry(y: 96, contentHeight: 300, viewportHeight: 100)),
+            sync: sync
+        )
+        guard case let .publishUserLine(gestureLine) = gestureEffect else {
+            return XCTFail("the continuing gesture offset should publish after revision")
+        }
+        XCTAssertEqual(gestureLine, 4, accuracy: 0.001)
+        XCTAssertEqual(sync.latestCommand?.location.documentRevision, sync.documentRevision)
+        XCTAssertEqual(sync.interactionDriver, .render)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+    }
+
+    func testRevisionCallbacksStayUserOwnedAndDoNotSnapAfterInteractionEnds() throws {
+        let sync = ScrollSync(lineCount: 10)
+        var state = readyState(
+            sync: sync,
+            positions: [position(0...9, y: 0, height: 200)],
+            geometry: geometry(y: 76, contentHeight: 300, viewportHeight: 100)
+        )
+        _ = state.reduce(.interactionBegan, sync: sync)
+
+        sync.updateDocument(lineCount: 10)
+        XCTAssertEqual(
+            state.reduce(
+                .documentRevisionChanged(sync.documentRevision, lineCount: sync.lineCount),
+                sync: sync
+            ),
+            .wait
+        )
+
+        let positionsEffect = state.reduce(
+            .positionsChanged(
+                [position(0...9, y: 0, height: 400)],
+                documentRevision: sync.documentRevision
+            ),
+            sync: sync
+        )
+        guard case let .publishUserLine(positionsLine) = positionsEffect else {
+            return XCTFail("fresh positions should remain owned by the active render gesture")
+        }
+        XCTAssertEqual(positionsLine, 1.5, accuracy: 0.001)
+        XCTAssertTrue(state.isInteracting)
+        XCTAssertEqual(sync.interactionDriver, .render)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        let contentGeometryEffect = state.reduce(
+            .geometryChanged(geometry(y: 120, contentHeight: 500, viewportHeight: 100)),
+            sync: sync
+        )
+        guard case let .publishUserLine(contentLine) = contentGeometryEffect else {
+            return XCTFail("content-height geometry should remain owned by the active render gesture")
+        }
+        XCTAssertEqual(contentLine, 2.6, accuracy: 0.001)
+        XCTAssertTrue(state.isInteracting)
+        XCTAssertEqual(sync.interactionDriver, .render)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        XCTAssertEqual(state.reduce(.interactionEnded, sync: sync), .wait)
+        XCTAssertFalse(state.isInteracting)
+        XCTAssertEqual(sync.interactionDriver, .none)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        guard case let .publishUserLine(equalLine) = state.reduce(
+            .geometryChanged(geometry(y: 120, contentHeight: 500, viewportHeight: 100)),
+            sync: sync
+        ) else {
+            return XCTFail("equal post-gesture geometry should not revive revision preservation")
+        }
+        XCTAssertEqual(equalLine, 2.6, accuracy: 0.001)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+
+        guard case let .publishUserLine(offsetLine) = state.reduce(
+            .geometryChanged(geometry(y: 140, contentHeight: 500, viewportHeight: 100)),
+            sync: sync
+        ) else {
+            return XCTFail("post-gesture offset geometry should not snap to the old revision line")
+        }
+        XCTAssertEqual(offsetLine, 3.1, accuracy: 0.001)
+        XCTAssertEqual(sync.interactionDriver, .none)
+        XCTAssertNil(sync.pendingApplicationID(for: .render))
+    }
+
     func testCurrentSourceCommandRetainsItsLineAcrossDelayedPhysicalMaximum() throws {
         let sync = ScrollSync(lineCount: 10)
         var state = readyState(

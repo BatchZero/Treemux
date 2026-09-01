@@ -220,20 +220,29 @@ struct MarkdownRenderSyncState {
             return .wait
         }
 
-        let sourceLine = settlementState.desiredTarget?.sourceLine
-            ?? semanticIntent?.sourceLine
-            ?? currentSemanticLine()
+        let continuesRenderInteraction = isInteracting
+        let sourceLine = continuesRenderInteraction ? nil : (
+            settlementState.desiredTarget?.sourceLine
+                ?? semanticIntent?.sourceLine
+                ?? currentSemanticLine()
+        )
         documentRevision = newRevision
         lineCount = max(0, newLineCount)
         waitingSourceCommand = nil
         consumedSourceCommandID = nil
-        isInteracting = false
         settlementState.clear()
         semanticIntent = sourceLine.map {
             RenderSemanticIntent(sourceLine: $0)
         }
         map = makeMap(positions: latestPositions)
         advanceLayoutGeneration()
+
+        if continuesRenderInteraction {
+            // Document reset clears shared ownership, but the same SwiftUI
+            // interaction phase does not emit a second begin callback.
+            sync.beginInteraction(.render)
+            return .wait
+        }
 
         guard let sourceLine else { return .wait }
         return beginLayoutApplication(
