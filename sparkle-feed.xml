@@ -5,12 +5,15 @@
         <item>
             <title>0.0.29</title>
             <pubDate>Wed, 02 Sep 2026 10:54:50 +0800</pubDate>
-            <link>https://github.com/BatchZero/Treemux</link>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.29/Treemux-0.0.29.dmg</link>
             <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.29</sparkle:fullReleaseNotesLink>
             <sparkle:version>29</sparkle:version>
             <sparkle:shortVersionString>0.0.29</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
             <description sparkle:format="markdown"><![CDATA[## Release 0.0.29
 
 - DMG: `Treemux-0.0.29.dmg`

@@ -17,6 +17,9 @@ TREEMUX_RELEASE_HOME="${TREEMUX_RELEASE_HOME:-$HOME/.treemux_release}"
 SPARKLE_PRIVATE_KEY_FILE="${SPARKLE_PRIVATE_KEY_FILE:-$TREEMUX_RELEASE_HOME/sparkle_private_key}"
 SPARKLE_MAX_VERSIONS="${SPARKLE_MAX_VERSIONS:-10}"
 SPARKLE_CHANNEL="${SPARKLE_CHANNEL:-}"
+# Builds before 29 embed Sparkle 2.7.3/2.8.1 and cannot reliably launch
+# the installer agent on macOS 26. Route those clients to the DMG once.
+SPARKLE_LEGACY_MIGRATION_BELOW_BUILD="${SPARKLE_LEGACY_MIGRATION_BELOW_BUILD:-29}"
 SKIP_BUMP="${SKIP_BUMP:-0}"
 BUMP_PART="${BUMP_PART:-patch}"
 SKIP_NOTARIZE="${SKIP_NOTARIZE:-0}"
@@ -40,6 +43,8 @@ Environment:
   SKIP_SIGN=1            Skip Developer ID signing and use ad-hoc signing instead.
   TREEMUX_RELEASE_HOME=dir  Release-only secret directory. Default: ~/.treemux_release.
   SPARKLE_PRIVATE_KEY_FILE=path  Private key used for Sparkle appcast signing.
+  SPARKLE_LEGACY_MIGRATION_BELOW_BUILD=29
+                         Open the release DMG in a browser for older builds.
 EOF
 }
 
@@ -205,6 +210,7 @@ fi
 TAG="v$VERSION"
 DIST_DMG_PATH="$OUTPUT_DIR/$APP_NAME-$VERSION.dmg"
 DIST_ZIP_PATH="$OUTPUT_DIR/$APP_NAME-$VERSION.app.zip"
+LEGACY_MIGRATION_URL="https://github.com/$RELEASE_REPO/releases/download/$TAG/$(basename "$DIST_DMG_PATH")"
 
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   echo "Tag already exists: $TAG" >&2
@@ -251,6 +257,12 @@ if [[ ! -f "$DIST_DMG_PATH" ]]; then
   exit 1
 fi
 
+# Release-only updater checks. These run against the packaged application so
+# a broken Sparkle pin or nested-helper signature blocks publication.
+bash "$ROOT_DIR/scripts/tests/test_sparkle_dependency_version.sh"
+TEST_APP_PATH="$OUTPUT_DIR/$APP_NAME.app" \
+  bash "$ROOT_DIR/scripts/tests/test_sparkle_adhoc_signing.sh"
+
 # Step 3: Create Sparkle ZIP and appcast
 RELEASE_NOTES_FILE="$(generate_release_notes "$VERSION" "$TAG" "$PREVIOUS_TAG" "$(basename "$DIST_DMG_PATH")")"
 sparkle_create_app_zip "$OUTPUT_DIR/$APP_NAME.app" "$DIST_ZIP_PATH"
@@ -269,14 +281,19 @@ sparkle_generate_appcast \
   "$SPARKLE_PRIVATE_KEY_FILE" \
   "https://github.com/$RELEASE_REPO/releases/download/$TAG/" \
   "https://github.com/$RELEASE_REPO/releases/tag/$TAG" \
-  "https://github.com/$RELEASE_REPO" \
+  "$LEGACY_MIGRATION_URL" \
   "$SPARKLE_MAX_VERSIONS" \
   "$SPARKLE_CHANNEL" \
   "$ROOT_DIR" \
   "$PROJECT_PATH" \
-  "$SCHEME"
+  "$SCHEME" \
+  "<$SPARKLE_LEGACY_MIGRATION_BELOW_BUILD"
 
 cp "$APPCAST_STAGING_DIR/$APPCAST_BASENAME" "$APPCAST_FILE"
+sparkle_validate_legacy_migration \
+  "$APPCAST_FILE" \
+  "$SPARKLE_LEGACY_MIGRATION_BELOW_BUILD" \
+  "$LEGACY_MIGRATION_URL"
 rm -rf "$APPCAST_STAGING_DIR"
 
 # Step 4: Commit, tag, push

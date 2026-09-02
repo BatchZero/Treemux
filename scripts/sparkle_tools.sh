@@ -169,6 +169,7 @@ sparkle_generate_appcast() {
   local root_dir="${8:-$(sparkle_repo_root)}"
   local project_path="${9:-$root_dir/Treemux.xcodeproj}"
   local scheme="${10:-Treemux}"
+  local informational_update_versions="${11:-}"
 
   local tool_path
   tool_path="$(sparkle_tool_path generate_appcast "$root_dir" "$project_path" "$scheme")" || return 1
@@ -184,6 +185,38 @@ sparkle_generate_appcast() {
   if [[ -n "$channel" ]]; then
     args+=(--channel "$channel")
   fi
+  if [[ -n "$informational_update_versions" ]]; then
+    args+=(--informational-update-versions "$informational_update_versions")
+  fi
 
   "$tool_path" "${args[@]}" "$archives_dir"
+}
+
+sparkle_validate_legacy_migration() {
+  local appcast_path="$1"
+  local below_build="$2"
+  local expected_link="$3"
+
+  sparkle_require_cmd xmllint || return 1
+
+  local item_xpath="(//*[local-name()='channel']/*[local-name()='item'])[1]"
+  local actual_below_build
+  local actual_link
+
+  actual_below_build="$(/usr/bin/xmllint --xpath \
+    "string($item_xpath/*[local-name()='informationalUpdate']/*[local-name()='belowVersion'])" \
+    "$appcast_path" 2>/dev/null)" || return 1
+  actual_link="$(/usr/bin/xmllint --xpath \
+    "string($item_xpath/*[local-name()='link'])" \
+    "$appcast_path" 2>/dev/null)" || return 1
+
+  if [[ "$actual_below_build" != "$below_build" ]]; then
+    echo "Latest appcast item must be informational below build $below_build; got: ${actual_below_build:-<missing>}." >&2
+    return 1
+  fi
+
+  if [[ "$actual_link" != "$expected_link" ]]; then
+    echo "Latest appcast item must link to the migration DMG: $expected_link; got: ${actual_link:-<missing>}." >&2
+    return 1
+  fi
 }
