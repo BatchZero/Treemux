@@ -134,6 +134,21 @@ sparkle_codesign_app() {
     "$app_path"
 }
 
+sparkle_codesign_adhoc_app() {
+  local app_path="$1"
+
+  # Sparkle's nested helpers require hardened-runtime signatures, but enabling
+  # library validation on an ad-hoc host prevents it from loading frameworks
+  # because ad-hoc signatures do not share a Team ID.
+  sparkle_sign_embedded_frameworks "$app_path" - || return 1
+  sparkle_sign_embedded_bundle "$app_path" - || return 1
+  /usr/bin/codesign \
+    --force --sign - \
+    --preserve-metadata=entitlements,requirements \
+    "$app_path" || return 1
+  /usr/bin/codesign --verify --deep --strict "$app_path"
+}
+
 sparkle_create_app_zip() {
   local app_path="$1"
   local zip_path="$2"

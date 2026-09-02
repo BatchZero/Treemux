@@ -37,7 +37,7 @@ Environment:
   SKIP_BUMP=1            Publish the current version unchanged.
   BUMP_PART=patch        Version bump part (major|minor|patch). Default: patch.
   SKIP_NOTARIZE=1        Skip notarization.
-  SKIP_SIGN=1            Skip code signing entirely (for unsigned releases).
+  SKIP_SIGN=1            Skip Developer ID signing and use ad-hoc signing instead.
   TREEMUX_RELEASE_HOME=dir  Release-only secret directory. Default: ~/.treemux_release.
   SPARKLE_PRIVATE_KEY_FILE=path  Private key used for Sparkle appcast signing.
 EOF
@@ -236,16 +236,14 @@ if [[ "$SKIP_SIGN" != "1" ]]; then
   SCHEME="$SCHEME" \
   "$SIGN_SCRIPT" "${SIGN_ARGS[@]}"
 else
-  # Unsigned build
+  # Build with an ad-hoc identity; no certificate or private key is required.
   VERSION="$VERSION" \
   OUTPUT_DIR="$OUTPUT_DIR" \
   RELEASE_ARCHS="$RELEASE_ARCHS" \
   PROJECT_PATH="$PROJECT_PATH" \
   SCHEME="$SCHEME" \
+  SIGNING_IDENTITY=- \
   "$ROOT_DIR/scripts/build_macos_app.sh"
-
-  # Ad-hoc sign so Sparkle generate_appcast can process the archive
-  /usr/bin/codesign --force --sign - --deep "$OUTPUT_DIR/$APP_NAME.app"
 fi
 
 if [[ ! -f "$DIST_DMG_PATH" ]]; then

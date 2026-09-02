@@ -113,8 +113,12 @@ fi
 
 if [[ -n "$SIGNING_IDENTITY" ]]; then
   /usr/bin/codesign --remove-signature "$APP_BUNDLE_PATH" >/dev/null 2>&1 || true
-  sparkle_codesign_app "$APP_BUNDLE_PATH" "$SIGNING_IDENTITY"
-  /usr/bin/codesign --verify --deep --strict "$APP_BUNDLE_PATH"
+  if [[ "$SIGNING_IDENTITY" == "-" ]]; then
+    sparkle_codesign_adhoc_app "$APP_BUNDLE_PATH"
+  else
+    sparkle_codesign_app "$APP_BUNDLE_PATH" "$SIGNING_IDENTITY"
+    /usr/bin/codesign --verify --deep --strict "$APP_BUNDLE_PATH"
+  fi
 fi
 
 if [[ "$CREATE_DMG" == "1" ]]; then
