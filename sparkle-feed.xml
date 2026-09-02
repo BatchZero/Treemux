@@ -3,6 +3,28 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.29</title>
+            <pubDate>Wed, 02 Sep 2026 10:54:50 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.29</sparkle:fullReleaseNotesLink>
+            <sparkle:version>29</sparkle:version>
+            <sparkle:shortVersionString>0.0.29</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.29
+
+- DMG: `Treemux-0.0.29.dmg`
+- Previous release: `v0.0.28`
+
+## Included Commits
+
+- `e5a9d3b` fix: make Sparkle updates reliable on macOS 26
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.28...v0.0.29
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.29/Treemux-0.0.29.app.zip" length="40275320" type="application/octet-stream" sparkle:edSignature="DtCATvwaQlQ7qX+SMgY8fHtJGxL3A9oQm0ibtxDL2cSOChz8mtypBxfyifXknf15a3mI69N/A7crrWJjGSgODg=="/>
+        </item>
+        <item>
             <title>0.0.28</title>
             <pubDate>Wed, 02 Sep 2026 09:25:12 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux</link>
