@@ -28,6 +28,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var rootNodes: [SidebarNodeItem] = []
     private var isApplyingSelection = false
     private var lastDataFingerprint: String = ""
+    /// Activity indicator per node at the last apply; a change refreshes the
+    /// visible rows even when the tree structure is unchanged.
+    private var lastActivitySignature: [String: SidebarIconActivityIndicator] = [:]
 
     // MARK: - Attach
 
@@ -95,7 +98,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let remoteGroups = store.remoteWorkspaceGroups
         let allWorkspaces = localWorkspaces + remoteGroups.flatMap(\.targets)
         let detached = store.detachedNodes
-        let fingerprint = dataFingerprint(
+        let fingerprint = Self.dataFingerprint(
             workspaces: allWorkspaces,
             remoteGroups: remoteGroups,
             detached: detached
@@ -136,16 +139,35 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                     outlineView.collapseItem(node)
                 }
             }
+            lastActivitySignature = activitySignature()
             synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
         } else {
             guard let outlineView = container?.outlineView else { return }
-            synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
+            let activity = activitySignature()
+            let activityChanged = activity != lastActivitySignature
+            lastActivitySignature = activity
+            let refreshedRows = synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
+            // synchronizeSelection refreshes rows only when the selected node
+            // is found; a session starting or stopping must always reach them.
+            if activityChanged && !refreshedRows {
+                refreshVisibleRows(on: outlineView)
+            }
         }
+    }
+
+    /// Activity indicator per node, compared across applies so session
+    /// lifecycle changes refresh rows without a structural reload.
+    private func activitySignature() -> [String: SidebarIconActivityIndicator] {
+        var signature: [String: SidebarIconActivityIndicator] = [:]
+        for node in rootNodes.flatMap({ $0.flattened() }) {
+            signature[node.nodeID] = activityIndicator(for: node)
+        }
+        return signature
     }
 
     // MARK: - Fingerprint
 
-    private func dataFingerprint(
+    static func dataFingerprint(
         workspaces: [WorkspaceModel],
         remoteGroups: [(key: String, targets: [WorkspaceModel])],
         detached: Set<DetachedNodeRef>
@@ -159,7 +181,10 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             .sorted())
         for ws in workspaces {
             let iconKey = ws.workspaceIcon.map { "\($0)" } ?? "-"
-            parts.append("\(ws.id)|\(ws.name)|\(ws.currentBranch ?? "-")|\(ws.activeWorktreePath)|\(ws.worktrees.count)|\(iconKey)")
+            // activeWorktreePath is deliberately excluded: switching worktrees
+            // only moves the "current" badge, which the visible-row refresh in
+            // synchronizeSelection handles without a full reloadData().
+            parts.append("\(ws.id)|\(ws.name)|\(ws.currentBranch ?? "-")|\(ws.worktrees.count)|\(iconKey)")
             for wt in ws.worktrees {
                 let wtIcon = ws.worktreeIconOverrides[wt.path.path].map { "\($0)" } ?? "-"
                 parts.append("  \(wt.id)|\(wt.path.path)|\(wt.branch ?? "-")|\(wtIcon)")
@@ -302,25 +327,27 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     // MARK: - Selection Sync
 
+    /// Returns true when it refreshed the rows (the selected node was found).
+    @discardableResult
     private func synchronizeSelection(
         on outlineView: NSOutlineView,
         selectedWorkspaceID: UUID?
-    ) {
+    ) -> Bool {
         guard let selectedID = selectedWorkspaceID else {
             isApplyingSelection = true
             outlineView.deselectAll(nil)
             isApplyingSelection = false
-            return
+            return false
         }
 
         // Find the node matching the selected ID (could be workspace or worktree).
         let allNodes = rootNodes.flatMap { $0.flattened() }
         guard let targetNode = allNodes.first(where: { $0.nodeID == selectedID.uuidString }) else {
-            return
+            return false
         }
 
         let row = outlineView.row(forItem: targetNode)
-        guard row >= 0 else { return }
+        guard row >= 0 else { return false }
 
         // Only update if it differs from current selection.
         if outlineView.selectedRow != row {
@@ -332,19 +359,20 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         // Refresh visible rows so isSelected is up-to-date in cell content.
         refreshVisibleRows(on: outlineView)
+        return true
     }
 
-    /// Re-applies cell content for all visible rows so selection state is reflected.
+    /// Re-applies cell content for every realized row, including rows AppKit
+    /// keeps prepared outside the visible rect: those scroll back in without
+    /// a new `viewFor` call, so a visible-rect-only pass leaves them stale.
     private func refreshVisibleRows(on outlineView: NSOutlineView) {
-        let visibleRange = outlineView.rows(in: outlineView.visibleRect)
-        for row in visibleRange.location..<(visibleRange.location + visibleRange.length) {
+        let selectedRows = outlineView.selectedRowIndexes
+        outlineView.enumerateAvailableRowViews { rowView, row in
             guard let node = outlineView.item(atRow: row) as? SidebarNodeItem,
-                  let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView else {
-                continue
+                  let cell = rowView.view(atColumn: 0) as? SidebarCellView else {
+                return
             }
-            let isSelected = outlineView.selectedRowIndexes.contains(row)
-            let content = makeCellContent(for: node, isSelected: isSelected)
-            cell.apply(content: content)
+            cell.apply(content: makeCellContent(for: node, isSelected: selectedRows.contains(row)))
         }
     }
 
@@ -355,6 +383,14 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             return AnyView(EmptyView())
         }
         let activity = activityIndicator(for: node)
+        // activeWorktreePath is unobserved, so the "current" badge arrives as
+        // a plain value recomputed on every visible-row refresh.
+        let isCurrentWorktree: Bool
+        if case .worktree(let ws, let wt) = node.kind {
+            isCurrentWorktree = ws.activeWorktreePath == wt.path.path
+        } else {
+            isCurrentWorktree = false
+        }
         // `SidebarNodeRow` takes `theme` as a plain value (not @ObservedObject),
         // so SwiftUI cannot see that its body depends on `theme.activeTheme`.
         // When only the theme changes, a re-applied row is structurally equal to
@@ -368,7 +404,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 store: store,
                 theme: theme,
                 isSelected: isSelected,
-                activityIndicator: activity
+                activityIndicator: activity,
+                icon: SidebarNodeRow.icon(for: node, store: store),
+                isCurrentWorktree: isCurrentWorktree
             )
             .id(theme.activeTheme.id)
         )

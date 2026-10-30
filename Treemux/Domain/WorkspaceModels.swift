@@ -226,7 +226,7 @@ struct PersistedWorkspaceState: Codable {
 // MARK: - Runtime Models
 
 /// A worktree within a git repository.
-struct WorktreeModel: Identifiable {
+struct WorktreeModel: Identifiable, Equatable {
     let id: UUID
     let path: URL
     let branch: String?
@@ -266,7 +266,7 @@ struct RepositorySnapshot {
 }
 
 /// Summary of repository working-tree status.
-struct RepositoryStatusSnapshot {
+struct RepositoryStatusSnapshot: Equatable {
     let changedFileCount: Int
     let aheadCount: Int
     let behindCount: Int
@@ -339,6 +339,11 @@ final class WorkspaceModel: Identifiable {
     @ObservationIgnored private var pendingTabCloseIDs: [UUID] = []
     @ObservationIgnored private var isProcessingTabCloseRequest = false
 
+    /// Bumped whenever the set of live session controllers changes. The
+    /// sidebar's activity dot reads `hasAnyRunningSessions`, which is backed by
+    /// the unobserved `tabControllers`; this observed counter is its signal.
+    private(set) var sessionActivityRevision: Int = 0
+
     /// Tab controllers keyed by worktree path → tab ID.
     @ObservationIgnored private var tabControllers: [String: [UUID: WorkspaceSessionController]] = [:]
     /// File browser controllers keyed by worktree path → tab ID.
@@ -348,8 +353,9 @@ final class WorkspaceModel: Identifiable {
     /// The worktree path currently being displayed.
     /// Not observation-tracked: pre-migration this was a plain (unpublished)
     /// `private(set) var`, so reads never triggered SwiftUI updates. The sidebar's
-    /// "current" badge for the active worktree refreshes via its own fingerprint
-    /// mechanism, not observation — keep that frozen semantics unchanged.
+    /// "current" badge is passed to rows as a value and refreshed by the
+    /// coordinator's row pass after selection/refresh changes — keep that
+    /// frozen semantics unchanged.
     @ObservationIgnored private(set) var activeWorktreePath: String = ""
 
     /// Shared SFTP service for this workspace; lazily created the first time
@@ -798,6 +804,7 @@ final class WorkspaceModel: Identifiable {
         if let ctrl = tabControllers[path]?[tabID] {
             ctrl.terminateAll()
             tabControllers[path]?.removeValue(forKey: tabID)
+            sessionActivityRevision += 1
         }
         // File browser controllers don't have terminal sessions to terminate;
         // just drop the reference so the next open re-creates fresh state.
@@ -982,6 +989,7 @@ final class WorkspaceModel: Identifiable {
                 for (_, ctrl) in controllers {
                     ctrl.terminateAll()
                 }
+                if !controllers.isEmpty { sessionActivityRevision += 1 }
             }
         }
         for path in Array(worktreeTabStates.keys) where !currentPaths.contains(path) {
@@ -1031,6 +1039,7 @@ final class WorkspaceModel: Identifiable {
             tabControllers[worktreePath] = [:]
         }
         tabControllers[worktreePath]?[tabID] = ctrl
+        sessionActivityRevision += 1
         return ctrl
     }
 
@@ -1038,12 +1047,14 @@ final class WorkspaceModel: Identifiable {
 
     /// Terminates all sessions managed by this workspace across all tabs and worktrees.
     func terminateAllSessions() {
+        let hadControllers = hasAnyRunningSessions
         for (_, controllers) in tabControllers {
             for (_, ctrl) in controllers {
                 ctrl.terminateAll()
             }
         }
         tabControllers.removeAll()
+        if hadControllers { sessionActivityRevision += 1 }
     }
 
     // MARK: - Persistence

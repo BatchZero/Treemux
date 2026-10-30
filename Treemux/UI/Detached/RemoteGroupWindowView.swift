@@ -47,22 +47,12 @@ struct RemoteGroupWindowView: View {
         NavigationSplitView {
             List(selection: $localSelection) {
                 ForEach(workspaces) { ws in
-                    // SidebarNodeRow takes plain-value deps (no environment
-                    // injection — see the crash note on the type). The activity
-                    // indicator is derived here from the workspace state, the
-                    // same way SidebarCoordinator computes it.
-                    SidebarNodeRow(
-                        node: SidebarNodeItem(kind: .workspace(ws)),
-                        store: store,
-                        theme: theme,
-                        isSelected: selectedWorkspace?.id == ws.id,
-                        activityIndicator: ws.hasAnyRunningSessions ? .working : .none
-                    )
-                    .tag(ws.id)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        localSelection = ws.id
-                    }
+                    row(for: ws)
+                        .tag(ws.id)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            localSelection = ws.id
+                        }
                 }
             }
             .navigationTitle(displayTitle)
@@ -83,6 +73,23 @@ struct RemoteGroupWindowView: View {
         .onAppear { normalizeSelection() }
         .onChange(of: localSelection) { _, _ in updateCommandSelection() }
         .onChange(of: workspaces.map(\.id)) { _, _ in normalizeSelection() }
+    }
+
+    /// SidebarNodeRow takes plain-value deps (no environment injection — see
+    /// the crash note on the type). Activity and icon are derived here the
+    /// same way SidebarCoordinator computes them; reading the session
+    /// revision makes this body observe session lifecycle.
+    private func row(for ws: WorkspaceModel) -> SidebarNodeRow {
+        let _ = ws.sessionActivityRevision
+        let activity: SidebarIconActivityIndicator = ws.hasAnyRunningSessions ? .working : .none
+        return SidebarNodeRow(
+            node: SidebarNodeItem(kind: .workspace(ws)),
+            store: store,
+            theme: theme,
+            isSelected: selectedWorkspace?.id == ws.id,
+            activityIndicator: activity,
+            icon: store.sidebarIcon(for: ws)
+        )
     }
 
     private func normalizeSelection() {

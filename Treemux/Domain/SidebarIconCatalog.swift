@@ -115,7 +115,19 @@ extension SidebarItemIcon {
         return bestCandidates.randomElement() ?? SidebarItemIcon(symbolName: "arrow.triangle.branch", palette: .blue)
     }
 
+    /// Picks the best repository icon for `preferredSeed`, steering away from
+    /// `existingIcons`. Backed by `SidebarIconScorer`; identical output to
+    /// `referenceRandomRepository(preferredSeed:avoiding:)`.
     static func randomRepository(
+        preferredSeed: String,
+        avoiding existingIcons: [SidebarItemIcon]
+    ) -> SidebarItemIcon {
+        SidebarIconScorer.bestRepositoryIcon(preferredSeed: preferredSeed, avoiding: existingIcons)
+    }
+
+    /// Original string-based implementation, kept as the oracle for
+    /// `SidebarIconScorerTests`. Do not call from production code.
+    static func referenceRandomRepository(
         preferredSeed: String,
         avoiding existingIcons: [SidebarItemIcon]
     ) -> SidebarItemIcon {
@@ -144,22 +156,28 @@ extension SidebarItemIcon {
         seedSourcesByID: [String: String],
         overrides: [String: SidebarItemIcon] = [:]
     ) -> [String: SidebarItemIcon] {
+        // Byte-wise tiebreak: `localizedStandardCompare` treats e.g. case
+        // variants as equal, which would leave their order to the Dictionary.
         let orderedIDs = seedSourcesByID.keys.sorted {
-            $0.localizedStandardCompare($1) == .orderedAscending
+            switch $0.localizedStandardCompare($1) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return $0 < $1
+            }
         }
 
         var iconsByID: [String: SidebarItemIcon] = [:]
+        // Avoid list in assignment order. `Array(iconsByID.values)` made the
+        // "recent three" penalty depend on Dictionary iteration order, which
+        // is randomized per process, so icons changed across launches.
+        var assignedIcons: [SidebarItemIcon] = []
         for id in orderedIDs {
-            if let override = overrides[id] {
-                iconsByID[id] = override
-                continue
-            }
-
-            let preferredSeed = seedSourcesByID[id] ?? id
-            iconsByID[id] = randomRepository(
-                preferredSeed: preferredSeed,
-                avoiding: Array(iconsByID.values)
+            let icon = overrides[id] ?? randomRepository(
+                preferredSeed: seedSourcesByID[id] ?? id,
+                avoiding: assignedIcons
             )
+            iconsByID[id] = icon
+            assignedIcons.append(icon)
         }
 
         return iconsByID
