@@ -35,8 +35,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5"
-    MARKETING_VERSION: "0.0.19"
-    CURRENT_PROJECT_VERSION: "19"
+    MARKETING_VERSION: "0.0.29"
+    CURRENT_PROJECT_VERSION: "29"
 
 targets:
   Treemux:
@@ -84,6 +84,12 @@ targets:
         NSPrincipalClass: NSApplication
         SUFeedURL: "https://raw.githubusercontent.com/BatchZero/Treemux/stable/sparkle-feed.xml"
         SUPublicEDKey: "bfBuujWR9izxMmCzjuTzRkcvqdLe8c+uaGU/visxZbk="
+        # Pane drag-and-drop type (SplitNodeView `UTType(exportedAs:)`). Must live
+        # here: `xcodegen generate` rewrites Info.plist from these properties.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.batchzero.treemux.pane
+            UTTypeConformsTo:
+              - public.data
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.batchzero.treemux

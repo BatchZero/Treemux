@@ -115,7 +115,19 @@ extension SidebarItemIcon {
         return bestCandidates.randomElement() ?? SidebarItemIcon(symbolName: "arrow.triangle.branch", palette: .blue)
     }
 
+    /// Picks the best repository icon for `preferredSeed`, steering away from
+    /// `existingIcons`. Backed by `SidebarIconScorer`; identical output to
+    /// `referenceRandomRepository(preferredSeed:avoiding:)`.
     static func randomRepository(
+        preferredSeed: String,
+        avoiding existingIcons: [SidebarItemIcon]
+    ) -> SidebarItemIcon {
+        SidebarIconScorer.bestRepositoryIcon(preferredSeed: preferredSeed, avoiding: existingIcons)
+    }
+
+    /// Original string-based implementation, kept as the oracle for
+    /// `SidebarIconScorerTests`. Do not call from production code.
+    static func referenceRandomRepository(
         preferredSeed: String,
         avoiding existingIcons: [SidebarItemIcon]
     ) -> SidebarItemIcon {
