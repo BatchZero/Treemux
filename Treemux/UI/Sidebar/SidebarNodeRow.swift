@@ -24,6 +24,9 @@ struct SidebarNodeRow: View {
     let theme: ThemeManager
     let isSelected: Bool
     let activityIndicator: SidebarIconActivityIndicator
+    /// Precomputed by the caller (worktree rows only): `activeWorktreePath`
+    /// is unobserved, so the "current" badge must arrive as a plain value.
+    var isCurrentWorktree: Bool = false
 
     var body: some View {
         switch node.kind {
@@ -44,7 +47,8 @@ struct SidebarNodeRow: View {
                 store: store,
                 theme: theme,
                 isSelected: isSelected,
-                activityIndicator: activityIndicator
+                activityIndicator: activityIndicator,
+                isCurrentWorktree: isCurrentWorktree
             )
         }
     }
@@ -132,6 +136,8 @@ struct WorktreeRowContent: View {
     /// Precomputed by the coordinator. See `SidebarNodeRow` for why we don't
     /// observe workspace state directly inside this row.
     let activityIndicator: SidebarIconActivityIndicator
+    /// Precomputed by the caller; see `SidebarNodeRow.isCurrentWorktree`.
+    let isCurrentWorktree: Bool
 
     @State private var isHovered = false
 
@@ -151,9 +157,9 @@ struct WorktreeRowContent: View {
                 .foregroundStyle(theme.sidebarForeground)
                 .lineLimit(1)
             Spacer()
-            // Show badge based on workspace model directly, not activity indicator,
+            // Badge follows the active worktree, not the activity indicator,
             // so it remains visible even when terminal sessions are running.
-            if workspace.activeWorktreePath == worktree.path.path {
+            if isCurrentWorktree {
                 SidebarInfoBadge(text: "current", tone: .subtleSuccess)
             }
             Button {

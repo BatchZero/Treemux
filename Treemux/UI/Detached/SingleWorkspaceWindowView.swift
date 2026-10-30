@@ -139,7 +139,8 @@ struct SingleWorkspaceWindowView: View {
             store: store,
             theme: theme,
             isSelected: (localSelection ?? workspace.id) == id,
-            activityIndicator: activity
+            activityIndicator: activity,
+            isCurrentWorktree: node.worktree.map { workspace.activeWorktreePath == $0.path.path } ?? false
         )
         .tag(id)
         .contentShape(Rectangle())

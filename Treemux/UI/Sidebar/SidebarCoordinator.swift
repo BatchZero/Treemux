@@ -98,7 +98,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let remoteGroups = store.remoteWorkspaceGroups
         let allWorkspaces = localWorkspaces + remoteGroups.flatMap(\.targets)
         let detached = store.detachedNodes
-        let fingerprint = dataFingerprint(
+        let fingerprint = Self.dataFingerprint(
             workspaces: allWorkspaces,
             remoteGroups: remoteGroups,
             detached: detached
@@ -167,7 +167,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     // MARK: - Fingerprint
 
-    private func dataFingerprint(
+    static func dataFingerprint(
         workspaces: [WorkspaceModel],
         remoteGroups: [(key: String, targets: [WorkspaceModel])],
         detached: Set<DetachedNodeRef>
@@ -181,7 +181,10 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             .sorted())
         for ws in workspaces {
             let iconKey = ws.workspaceIcon.map { "\($0)" } ?? "-"
-            parts.append("\(ws.id)|\(ws.name)|\(ws.currentBranch ?? "-")|\(ws.activeWorktreePath)|\(ws.worktrees.count)|\(iconKey)")
+            // activeWorktreePath is deliberately excluded: switching worktrees
+            // only moves the "current" badge, which the visible-row refresh in
+            // synchronizeSelection handles without a full reloadData().
+            parts.append("\(ws.id)|\(ws.name)|\(ws.currentBranch ?? "-")|\(ws.worktrees.count)|\(iconKey)")
             for wt in ws.worktrees {
                 let wtIcon = ws.worktreeIconOverrides[wt.path.path].map { "\($0)" } ?? "-"
                 parts.append("  \(wt.id)|\(wt.path.path)|\(wt.branch ?? "-")|\(wtIcon)")
@@ -377,6 +380,14 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             return AnyView(EmptyView())
         }
         let activity = activityIndicator(for: node)
+        // activeWorktreePath is unobserved, so the "current" badge arrives as
+        // a plain value recomputed on every visible-row refresh.
+        let isCurrentWorktree: Bool
+        if case .worktree(let ws, let wt) = node.kind {
+            isCurrentWorktree = ws.activeWorktreePath == wt.path.path
+        } else {
+            isCurrentWorktree = false
+        }
         // `SidebarNodeRow` takes `theme` as a plain value (not @ObservedObject),
         // so SwiftUI cannot see that its body depends on `theme.activeTheme`.
         // When only the theme changes, a re-applied row is structurally equal to
@@ -390,7 +401,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 store: store,
                 theme: theme,
                 isSelected: isSelected,
-                activityIndicator: activity
+                activityIndicator: activity,
+                isCurrentWorktree: isCurrentWorktree
             )
             .id(theme.activeTheme.id)
         )

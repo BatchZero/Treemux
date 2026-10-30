@@ -137,6 +137,26 @@ final class WorkspaceRefreshHygieneTests: XCTestCase {
         ws.terminateAllSessions()
     }
 
+    // MARK: - Sidebar fingerprint
+
+    func testFingerprintIgnoresActiveWorktreePath() {
+        let ws = makeRepository()
+        let feature = worktree("/srv/repo/.worktrees/a", branch: "feat/a")
+        ws.worktrees = [worktree("/srv/repo", branch: "main", main: true), feature]
+        let before = SidebarCoordinator.dataFingerprint(workspaces: [ws], remoteGroups: [], detached: [])
+        ws.switchToWorktree(feature.path.path)
+        let after = SidebarCoordinator.dataFingerprint(workspaces: [ws], remoteGroups: [], detached: [])
+        XCTAssertEqual(before, after, "switching worktrees must not force a full sidebar reload")
+    }
+
+    func testFingerprintTracksBranchChanges() {
+        let ws = makeRepository()
+        let before = SidebarCoordinator.dataFingerprint(workspaces: [ws], remoteGroups: [], detached: [])
+        ws.currentBranch = "develop"
+        let after = SidebarCoordinator.dataFingerprint(workspaces: [ws], remoteGroups: [], detached: [])
+        XCTAssertNotEqual(before, after)
+    }
+
     func testPersistedWorktreeOrderIsAppliedBeforeComparison() {
         let store = WorkspaceStore()
         let ws = makeRepository(worktreeOrder: ["/srv/repo/.worktrees/b", "/srv/repo/.worktrees/a"])
