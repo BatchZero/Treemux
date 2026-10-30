@@ -20,11 +20,14 @@ nonisolated enum SidebarIconScorer {
     private static let paletteCount = palettes.count
     private static let fillCount = fills.count
 
+    // First index wins on duplicates, so a repeated catalog entry cannot trap.
     private static let symbolIndex: [String: Int] = Dictionary(
-        uniqueKeysWithValues: symbolNames.enumerated().map { ($1, $0) }
+        symbolNames.enumerated().map { ($1, $0) },
+        uniquingKeysWith: { first, _ in first }
     )
     private static let paletteIndex: [SidebarIconPalette: Int] = Dictionary(
-        uniqueKeysWithValues: palettes.enumerated().map { ($1, $0) }
+        palettes.enumerated().map { ($1, $0) },
+        uniquingKeysWith: { first, _ in first }
     )
     private static let symbolHashes = symbolNames.map { SidebarIconCatalog.stableHash($0) }
     private static let paletteHashes = palettes.map { SidebarIconCatalog.stableHash($0.rawValue) }

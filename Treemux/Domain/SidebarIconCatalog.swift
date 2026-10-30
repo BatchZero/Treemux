@@ -156,8 +156,14 @@ extension SidebarItemIcon {
         seedSourcesByID: [String: String],
         overrides: [String: SidebarItemIcon] = [:]
     ) -> [String: SidebarItemIcon] {
+        // Byte-wise tiebreak: `localizedStandardCompare` treats e.g. case
+        // variants as equal, which would leave their order to the Dictionary.
         let orderedIDs = seedSourcesByID.keys.sorted {
-            $0.localizedStandardCompare($1) == .orderedAscending
+            switch $0.localizedStandardCompare($1) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return $0 < $1
+            }
         }
 
         var iconsByID: [String: SidebarItemIcon] = [:]
