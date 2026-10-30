@@ -24,9 +24,25 @@ struct SidebarNodeRow: View {
     let theme: ThemeManager
     let isSelected: Bool
     let activityIndicator: SidebarIconActivityIndicator
+    /// Resolved by the caller (nil for section rows). A generated icon can
+    /// change when a sibling is added, removed or reordered, which nothing
+    /// inside the row observes, so it must arrive as a plain value too.
+    let icon: SidebarItemIcon?
     /// Precomputed by the caller (worktree rows only): `activeWorktreePath`
     /// is unobserved, so the "current" badge must arrive as a plain value.
     var isCurrentWorktree: Bool = false
+
+    /// Resolves the icon a caller should pass for `node`.
+    static func icon(for node: SidebarNodeItem, store: WorkspaceStore) -> SidebarItemIcon? {
+        switch node.kind {
+        case .section:
+            return nil
+        case .workspace(let ws):
+            return store.sidebarIcon(for: ws)
+        case .worktree(let ws, let wt):
+            return store.sidebarIcon(for: wt, in: ws)
+        }
+    }
 
     var body: some View {
         switch node.kind {
@@ -35,7 +51,7 @@ struct SidebarNodeRow: View {
         case .workspace(let ws):
             WorkspaceRowContent(
                 workspace: ws,
-                store: store,
+                icon: icon ?? store.sidebarIcon(for: ws),
                 theme: theme,
                 isSelected: isSelected,
                 activityIndicator: activityIndicator
@@ -44,7 +60,7 @@ struct SidebarNodeRow: View {
             WorktreeRowContent(
                 workspace: ws,
                 worktree: wt,
-                store: store,
+                icon: icon ?? store.sidebarIcon(for: wt, in: ws),
                 theme: theme,
                 isSelected: isSelected,
                 activityIndicator: activityIndicator,
@@ -59,7 +75,8 @@ struct SidebarNodeRow: View {
 /// Displays workspace icon, name, and optional branch.
 struct WorkspaceRowContent: View {
     let workspace: WorkspaceModel
-    let store: WorkspaceStore
+    /// Resolved by the caller; see `SidebarNodeRow.icon`.
+    let icon: SidebarItemIcon
     let theme: ThemeManager
     let isSelected: Bool
     /// Precomputed by the coordinator. See `SidebarNodeRow` for why we don't
@@ -77,7 +94,7 @@ struct WorkspaceRowContent: View {
     var body: some View {
         HStack(spacing: Spacing.xs) {
             SidebarItemIconView(
-                icon: store.sidebarIcon(for: workspace),
+                icon: icon,
                 size: 22,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
@@ -130,7 +147,8 @@ struct WorkspaceRowContent: View {
 struct WorktreeRowContent: View {
     let workspace: WorkspaceModel
     let worktree: WorktreeModel
-    let store: WorkspaceStore
+    /// Resolved by the caller; see `SidebarNodeRow.icon`.
+    let icon: SidebarItemIcon
     let theme: ThemeManager
     let isSelected: Bool
     /// Precomputed by the coordinator. See `SidebarNodeRow` for why we don't
@@ -144,7 +162,7 @@ struct WorktreeRowContent: View {
     var body: some View {
         HStack(spacing: Spacing.xs) {
             SidebarItemIconView(
-                icon: store.sidebarIcon(for: worktree, in: workspace),
+                icon: icon,
                 size: 16,
                 usesCircularShape: true,
                 activityIndicator: activityIndicator,

@@ -146,10 +146,10 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             let activity = activitySignature()
             let activityChanged = activity != lastActivitySignature
             lastActivitySignature = activity
-            synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
-            // synchronizeSelection only refreshes rows when the selected node
+            let refreshedRows = synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
+            // synchronizeSelection refreshes rows only when the selected node
             // is found; a session starting or stopping must always reach them.
-            if activityChanged {
+            if activityChanged && !refreshedRows {
                 refreshVisibleRows(on: outlineView)
             }
         }
@@ -327,25 +327,27 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     // MARK: - Selection Sync
 
+    /// Returns true when it refreshed the rows (the selected node was found).
+    @discardableResult
     private func synchronizeSelection(
         on outlineView: NSOutlineView,
         selectedWorkspaceID: UUID?
-    ) {
+    ) -> Bool {
         guard let selectedID = selectedWorkspaceID else {
             isApplyingSelection = true
             outlineView.deselectAll(nil)
             isApplyingSelection = false
-            return
+            return false
         }
 
         // Find the node matching the selected ID (could be workspace or worktree).
         let allNodes = rootNodes.flatMap { $0.flattened() }
         guard let targetNode = allNodes.first(where: { $0.nodeID == selectedID.uuidString }) else {
-            return
+            return false
         }
 
         let row = outlineView.row(forItem: targetNode)
-        guard row >= 0 else { return }
+        guard row >= 0 else { return false }
 
         // Only update if it differs from current selection.
         if outlineView.selectedRow != row {
@@ -357,19 +359,20 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         // Refresh visible rows so isSelected is up-to-date in cell content.
         refreshVisibleRows(on: outlineView)
+        return true
     }
 
-    /// Re-applies cell content for all visible rows so selection state is reflected.
+    /// Re-applies cell content for every realized row, including rows AppKit
+    /// keeps prepared outside the visible rect: those scroll back in without
+    /// a new `viewFor` call, so a visible-rect-only pass leaves them stale.
     private func refreshVisibleRows(on outlineView: NSOutlineView) {
-        let visibleRange = outlineView.rows(in: outlineView.visibleRect)
-        for row in visibleRange.location..<(visibleRange.location + visibleRange.length) {
+        let selectedRows = outlineView.selectedRowIndexes
+        outlineView.enumerateAvailableRowViews { rowView, row in
             guard let node = outlineView.item(atRow: row) as? SidebarNodeItem,
-                  let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView else {
-                continue
+                  let cell = rowView.view(atColumn: 0) as? SidebarCellView else {
+                return
             }
-            let isSelected = outlineView.selectedRowIndexes.contains(row)
-            let content = makeCellContent(for: node, isSelected: isSelected)
-            cell.apply(content: content)
+            cell.apply(content: makeCellContent(for: node, isSelected: selectedRows.contains(row)))
         }
     }
 
@@ -402,6 +405,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 theme: theme,
                 isSelected: isSelected,
                 activityIndicator: activity,
+                icon: SidebarNodeRow.icon(for: node, store: store),
                 isCurrentWorktree: isCurrentWorktree
             )
             .id(theme.activeTheme.id)

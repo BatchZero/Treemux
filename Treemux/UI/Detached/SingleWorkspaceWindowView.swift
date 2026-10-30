@@ -48,7 +48,26 @@ struct SingleWorkspaceWindowView: View {
         return visibleWorktrees.first { $0.id == localSelection }
     }
 
+    /// Worktree path this window shows. A full workspace window owns the
+    /// model's active worktree, but switches it only in `.onChange` after this
+    /// body runs, so derive the target the same way `updateSelection` does
+    /// instead of reading the (unobserved) `activeWorktreePath`.
+    private var currentWorktreePath: String {
+        guard scopedWorktreeID == nil else {
+            return selectedWorktree?.path.path ?? workspace.activeWorktreePath
+        }
+        return selectedWorktree?.path.path
+            ?? workspace.repositoryRoot?.path
+            ?? workspace.sshTarget?.remotePath
+            ?? workspace.activeWorktreePath
+    }
+
     var body: some View {
+        // Observed inputs for row values computed from unobserved state:
+        // session controllers (activity dots) and the sibling list that
+        // generated icons depend on.
+        let _ = workspace.sessionActivityRevision
+        let _ = store.workspaces
         NavigationSplitView {
             List(selection: $localSelection) {
                 sidebarRow(
@@ -140,7 +159,8 @@ struct SingleWorkspaceWindowView: View {
             theme: theme,
             isSelected: (localSelection ?? workspace.id) == id,
             activityIndicator: activity,
-            isCurrentWorktree: node.worktree.map { workspace.activeWorktreePath == $0.path.path } ?? false
+            icon: SidebarNodeRow.icon(for: node, store: store),
+            isCurrentWorktree: node.worktree.map { currentWorktreePath == $0.path.path } ?? false
         )
         .tag(id)
         .contentShape(Rectangle())

@@ -113,6 +113,84 @@ final class SidebarLiveRefreshTests: XCTestCase {
 
     // MARK: - Tests
 
+    /// A workspace's generated icon depends on its siblings, so adding one with
+    /// the same seed must repaint the existing row, not leave the old icon.
+    func testSiblingAddRepaintsDependentWorkspaceIcon() throws {
+        let store = WorkspaceStore()
+        let alpha = WorkspaceModel(name: "alpha", kind: .repository,
+                                   repositoryRoot: URL(fileURLWithPath: "/tmp/proj1/widgets"))
+        store.workspaces = [alpha]
+        store.selectedWorkspaceID = alpha.id
+        store.saveWorkspaceState()
+
+        let theme = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        let rootView = WorkspaceSidebarView()
+            .environment(store)
+            .environment(theme)
+            .environment(LanguageManager(languageCode: "en"))
+            .environment(WindowManager(store: store))
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 280, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: rootView)
+        window.orderFrontRegardless()
+        self.window = window
+        spin()
+        let outline = try XCTUnwrap(findOutlineView(in: try XCTUnwrap(window.contentView)))
+        /// The icon the hosted row was given (rows receive it as a value).
+        func renderedIcon(of workspace: WorkspaceModel) -> SidebarItemIcon? {
+            guard let row = (0..<outline.numberOfRows).first(where: {
+                (outline.item(atRow: $0) as? SidebarNodeItem)?.nodeID == workspace.id.uuidString
+            }) else { return nil }
+            let harness = Harness(store: store, workspace: workspace, worktrees: [], outline: outline)
+            return hostedRow(harness, row: row)?.icon
+        }
+
+        let before = try XCTUnwrap(renderedIcon(of: alpha))
+        XCTAssertEqual(before, store.sidebarIcon(for: alpha))
+
+        // Same seed ("widgets"): alpha must move off its top-ranked candidate.
+        store.addWorkspaceFromPath(URL(fileURLWithPath: "/tmp/proj2/widgets"))
+        spin()
+
+        let expected = store.sidebarIcon(for: alpha)
+        XCTAssertNotEqual(expected, before, "fixture must make alpha's icon depend on the new sibling")
+        XCTAssertEqual(renderedIcon(of: alpha), expected, "the existing row must repaint with the new icon")
+    }
+
+    /// NSTableView keeps rows realized outside the visible rect (overdraw /
+    /// prepared content) and scrolls them back in without asking for a new
+    /// cell. Every realized row must be refreshed, or the previously current
+    /// worktree keeps its badge when it scrolls back into view.
+    func testRealizedOffscreenRowsAreRefreshed() throws {
+        let harness = try makeHarness(worktreeCount: 12, height: 600)
+        let lastRow = harness.outline.numberOfRows - 1
+        XCTAssertEqual(hostedRow(harness, row: 1)?.isCurrentWorktree, true)
+
+        // Shrink the window so the list overflows, then scroll to the end so
+        // row 1 leaves the viewport while AppKit may keep it realized.
+        let window = try XCTUnwrap(self.window)
+        window.setContentSize(NSSize(width: 280, height: 160))
+        window.contentView?.layoutSubtreeIfNeeded()
+        spin()
+        let scrollView = try XCTUnwrap(harness.outline.enclosingScrollView)
+        let maxY = max(0, harness.outline.bounds.height - scrollView.contentView.bounds.height)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: maxY))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        spin()
+        let visible = harness.outline.rows(in: harness.outline.visibleRect)
+        XCTAssertFalse(NSLocationInRange(1, visible), "row 1 must be scrolled out of view")
+        try XCTSkipIf(harness.outline.rowView(atRow: 1, makeIfNecessary: false) == nil,
+                      "AppKit did not keep row 1 realized offscreen in this environment")
+
+        harness.outline.selectRowIndexes(IndexSet(integer: lastRow), byExtendingSelection: false)
+        spin()
+
+        XCTAssertEqual(hostedRow(harness, row: lastRow)?.isCurrentWorktree, true)
+        XCTAssertEqual(hostedRow(harness, row: 1)?.isCurrentWorktree, false,
+                       "a realized offscreen row must not keep the stale badge")
+    }
+
     func testClickingWorktreeMovesCurrentBadgeInPlace() throws {
         let harness = try makeHarness(worktreeCount: 3, height: 600)
         XCTAssertEqual(hostedRow(harness, row: 1)?.isCurrentWorktree, true)
