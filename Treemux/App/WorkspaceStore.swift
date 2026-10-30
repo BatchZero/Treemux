@@ -637,6 +637,7 @@ final class WorkspaceStore {
             // were removed. Without this guard, every 30-second remote refresh
             // would terminate and recreate all sessions for non-git workspaces.
             let currentWorktreePaths = Set(merged.map { $0.path.path })
+            let activePathBeforeCleanup = workspace.activeWorktreePath
             if !currentWorktreePaths.isEmpty {
                 let fallbackPath = merged.first(where: { $0.isMainWorktree })?.path.path
                     ?? merged.first?.path.path
@@ -648,6 +649,9 @@ final class WorkspaceStore {
                     fallbackPath: fallbackPath
                 )
             }
+            // The fallback can move the active worktree (and so the sidebar's
+            // "current" badge) even when git reported no visible change.
+            let activeWorktreeMoved = workspace.activeWorktreePath != activePathBeforeCleanup
 
             // Re-establish watchers so newly added worktrees get their own
             // observers and removed worktrees have their stale handles cleaned up.
@@ -666,6 +670,9 @@ final class WorkspaceStore {
             if sidebarChanged {
                 workspaceMetadataGeneration += 1
                 workspaceStructureDidChange?()
+            } else if activeWorktreeMoved {
+                // Membership is unchanged, so only the rows need refreshing.
+                workspaceMetadataGeneration += 1
             }
         } catch {
             // Not a git repository or git command failed — that's acceptable.

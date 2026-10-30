@@ -353,8 +353,9 @@ final class WorkspaceModel: Identifiable {
     /// The worktree path currently being displayed.
     /// Not observation-tracked: pre-migration this was a plain (unpublished)
     /// `private(set) var`, so reads never triggered SwiftUI updates. The sidebar's
-    /// "current" badge for the active worktree refreshes via its own fingerprint
-    /// mechanism, not observation — keep that frozen semantics unchanged.
+    /// "current" badge is passed to rows as a value and refreshed by the
+    /// coordinator's row pass after selection/refresh changes — keep that
+    /// frozen semantics unchanged.
     @ObservationIgnored private(set) var activeWorktreePath: String = ""
 
     /// Shared SFTP service for this workspace; lazily created the first time

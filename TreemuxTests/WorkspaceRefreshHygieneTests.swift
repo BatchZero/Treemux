@@ -11,10 +11,11 @@ import XCTest
 @MainActor
 final class WorkspaceRefreshHygieneTests: XCTestCase {
 
+    /// Removes only workspace state; shared theme fixtures must survive the suite.
     private func clearState() throws {
-        let dir = treemuxStateDirectoryURL()
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.removeItem(at: dir)
+        let stateFile = treemuxStateDirectoryURL().appendingPathComponent("workspace-state.json")
+        if FileManager.default.fileExists(atPath: stateFile.path) {
+            try FileManager.default.removeItem(at: stateFile)
         }
     }
 
@@ -155,6 +156,59 @@ final class WorkspaceRefreshHygieneTests: XCTestCase {
         ws.currentBranch = "develop"
         let after = SidebarCoordinator.dataFingerprint(workspaces: [ws], remoteGroups: [], detached: [])
         XCTAssertNotEqual(before, after)
+    }
+
+    // MARK: - Real git refresh
+
+    private func makeGitRepository() async throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("treemux-hygiene-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        _ = try await ShellCommandRunner.shell(
+            "git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init",
+            workingDirectory: url
+        )
+        return url.resolvingSymlinksInPath()
+    }
+
+    func testRepeatedRefreshWithoutChangesDoesNotBumpGeneration() async throws {
+        let repo = try await makeGitRepository()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let store = WorkspaceStore()
+        let ws = WorkspaceModel(name: "git", kind: .repository, repositoryRoot: repo)
+        store.workspaces = [ws]
+
+        await store.refreshWorkspace(ws)
+        XCTAssertFalse(ws.worktrees.isEmpty, "first refresh discovers the main worktree")
+        let generation = store.workspaceMetadataGeneration
+
+        await store.refreshWorkspace(ws)
+        XCTAssertEqual(store.workspaceMetadataGeneration, generation,
+                       "an unchanged repository must not invalidate the sidebar")
+    }
+
+    /// `cleanupRemovedWorktrees` can move the active worktree to the fallback
+    /// path even when git reports no visible change (e.g. the active path is
+    /// a spelling of the root that git does not list). The sidebar's
+    /// "current" badge depends on it, so that move must still be signalled.
+    func testActiveWorktreeFallbackStillBumpsGeneration() async throws {
+        let repo = try await makeGitRepository()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let store = WorkspaceStore()
+        let ws = WorkspaceModel(name: "git", kind: .repository, repositoryRoot: repo)
+        store.workspaces = [ws]
+        await store.refreshWorkspace(ws)
+        let mainPath = try XCTUnwrap(ws.worktrees.first?.path.path)
+
+        // Point the active worktree at a path git will not report.
+        ws.switchToWorktree(repo.appendingPathComponent("not-a-worktree").path)
+        let generation = store.workspaceMetadataGeneration
+
+        await store.refreshWorkspace(ws)
+        XCTAssertEqual(ws.activeWorktreePath, mainPath, "cleanup falls back to the main worktree")
+        XCTAssertGreaterThan(store.workspaceMetadataGeneration, generation,
+                             "the fallback moved the current badge, so the sidebar must refresh")
+        ws.terminateAllSessions()
     }
 
     func testPersistedWorktreeOrderIsAppliedBeforeComparison() {

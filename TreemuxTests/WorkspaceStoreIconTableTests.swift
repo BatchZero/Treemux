@@ -11,10 +11,11 @@ import XCTest
 @MainActor
 final class WorkspaceStoreIconTableTests: XCTestCase {
 
+    /// Removes only workspace state; shared theme fixtures must survive the suite.
     private func clearState() throws {
-        let dir = treemuxStateDirectoryURL()
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.removeItem(at: dir)
+        let stateFile = treemuxStateDirectoryURL().appendingPathComponent("workspace-state.json")
+        if FileManager.default.fileExists(atPath: stateFile.path) {
+            try FileManager.default.removeItem(at: stateFile)
         }
     }
 
