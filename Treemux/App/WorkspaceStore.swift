@@ -16,7 +16,7 @@ extension Notification.Name {
 @MainActor
 @Observable
 final class WorkspaceStore {
-    /// NOTE: `sidebarIconCache`/`remoteGroupsCache` correctness depends on every
+    /// NOTE: `workspaceIconTable`/`remoteGroupsCache` correctness depends on every
     /// structural mutation converging on `saveWorkspaceState()` (see its cache-clear
     /// there). `WorkspaceModel` is a class, so mutating one of its properties does
     /// NOT trigger this array's observation — callers must not mutate the
@@ -151,12 +151,29 @@ final class WorkspaceStore {
     /// `worktrees` array.
     @ObservationIgnored private var initialWorkspaceRefreshTask: Task<Void, Never>?
 
-    /// Caches generated repository icons; invalidated whenever the workspace
-    /// list mutates (add/remove/rename/icon change all call saveWorkspaceState).
-    @ObservationIgnored private var sidebarIconCache: [UUID: SidebarItemIcon] = [:]
+    /// Generated repository icons for every workspace, built in one batch on
+    /// first read; invalidated whenever the workspace list mutates
+    /// (add/remove/rename/icon change all call saveWorkspaceState).
+    @ObservationIgnored private var workspaceIconTable: [UUID: SidebarItemIcon]?
+
+    /// Inputs that determine a workspace's generated worktree icons.
+    private struct WorktreeIconKey: Equatable {
+        let repositoryName: String
+        let worktrees: [WorktreeIconInput]
+        let overrides: [String: SidebarItemIcon]
+    }
+
+    private struct WorktreeIconInput: Equatable {
+        let path: String
+        let displayName: String
+    }
+
+    /// Generated worktree icons per workspace, revalidated against their
+    /// inputs on every read, so worktree refreshes need no extra invalidation.
+    @ObservationIgnored private var worktreeIconTables: [UUID: (key: WorktreeIconKey, icons: [String: SidebarItemIcon])] = [:]
 
     /// Caches the remote workspace grouping; invalidated the same way as
-    /// `sidebarIconCache` (see `saveWorkspaceState`).
+    /// `workspaceIconTable` (see `saveWorkspaceState`).
     @ObservationIgnored private var remoteGroupsCache: [(key: String, targets: [WorkspaceModel])]?
 
     /// The currently selected workspace, if any.
@@ -786,7 +803,8 @@ final class WorkspaceStore {
         // structural mutation to `workspaces` (add/remove/rename/icon change/
         // reorder), so clearing here covers all of them without needing a
         // bespoke invalidation call at each call site.
-        sidebarIconCache.removeAll()
+        workspaceIconTable = nil
+        worktreeIconTables.removeAll()
         remoteGroupsCache = nil
 
         workspaceStructureDidChange?()
@@ -849,12 +867,9 @@ final class WorkspaceStore {
     // MARK: - Sidebar Icons
 
     /// Returns the resolved sidebar icon for a workspace, considering user overrides and app defaults.
+    /// Sidebar rows call this from `body`, so the hot path is a table lookup;
+    /// rows refresh through the coordinator's fingerprint, not via reads here.
     func sidebarIcon(for workspace: WorkspaceModel) -> SidebarItemIcon {
-        // Tracked reads on cache hits (see FileBrowserTabController.visibleRows
-        // rationale): a hit must still register the observable inputs, or the
-        // calling SwiftUI body ends up with zero tracked dependencies.
-        _ = workspaces
-        _ = workspaceMetadataGeneration
         if let override = workspace.workspaceIcon {
             return override
         }
@@ -862,53 +877,82 @@ final class WorkspaceStore {
         case .localTerminal:
             return settings.defaultLocalTerminalIcon
         case .repository:
-            if let cached = sidebarIconCache[workspace.id] { return cached }
-            let existingIcons = workspaces
-                .filter { $0.id != workspace.id && !$0.isArchived && $0.kind == .repository }
-                .compactMap { $0.workspaceIcon ?? generatedRepositoryIcon(for: $0) }
-            // For remote workspaces, include remotePath in seed so different
-            // folders on the same host get distinct icons.
-            let iconSeed: String
-            if let remotePath = workspace.sshTarget?.remotePath, !remotePath.isEmpty {
-                iconSeed = (remotePath as NSString).lastPathComponent
-            } else {
-                iconSeed = workspace.repositoryRoot?.lastPathComponent ?? workspace.name
+            if workspaceIconTable == nil {
+                workspaceIconTable = buildWorkspaceIconTable()
             }
+            if let icon = workspaceIconTable?[workspace.id] {
+                return icon
+            }
+            // Not in the table yet (e.g. appended without a save): compute once.
+            let siblings = workspaces
+                .filter { $0.id != workspace.id && !$0.isArchived && $0.kind == .repository }
+                .map { $0.workspaceIcon ?? baseRepositoryIcon(for: $0) }
             let icon = SidebarItemIcon.randomRepository(
-                preferredSeed: iconSeed,
-                avoiding: existingIcons
+                preferredSeed: repositoryIconSeed(for: workspace),
+                avoiding: siblings
             )
-            sidebarIconCache[workspace.id] = icon
+            workspaceIconTable?[workspace.id] = icon
             return icon
         }
     }
 
-    /// Generates a deterministic icon for a repository workspace (without override).
-    private func generatedRepositoryIcon(for workspace: WorkspaceModel) -> SidebarItemIcon {
-        let iconSeed: String
-        if let remotePath = workspace.sshTarget?.remotePath, !remotePath.isEmpty {
-            iconSeed = (remotePath as NSString).lastPathComponent
-        } else {
-            iconSeed = workspace.repositoryRoot?.lastPathComponent ?? workspace.name
+    /// Builds every generated repository icon at once. Each sibling's base
+    /// icon is computed a single time, instead of once per row (O(n²)).
+    private func buildWorkspaceIconTable() -> [UUID: SidebarItemIcon] {
+        let repositories = workspaces.filter { !$0.isArchived && $0.kind == .repository }
+        let baseIcons = repositories.map { $0.workspaceIcon ?? baseRepositoryIcon(for: $0) }
+        var table: [UUID: SidebarItemIcon] = [:]
+        for (index, workspace) in repositories.enumerated() where workspace.workspaceIcon == nil {
+            var siblings = baseIcons
+            siblings.remove(at: index)
+            table[workspace.id] = SidebarItemIcon.randomRepository(
+                preferredSeed: repositoryIconSeed(for: workspace),
+                avoiding: siblings
+            )
         }
-        return .randomRepository(
-            preferredSeed: iconSeed,
-            avoiding: []
-        )
+        return table
+    }
+
+    /// Deterministic icon for a repository workspace, ignoring its siblings.
+    private func baseRepositoryIcon(for workspace: WorkspaceModel) -> SidebarItemIcon {
+        .randomRepository(preferredSeed: repositoryIconSeed(for: workspace), avoiding: [])
+    }
+
+    /// For remote workspaces the remote folder name is the seed, so different
+    /// folders on the same host get distinct icons.
+    private func repositoryIconSeed(for workspace: WorkspaceModel) -> String {
+        if let remotePath = workspace.sshTarget?.remotePath, !remotePath.isEmpty {
+            return (remotePath as NSString).lastPathComponent
+        }
+        return workspace.repositoryRoot?.lastPathComponent ?? workspace.name
     }
 
     /// Returns the resolved sidebar icon for a worktree, considering user overrides, app defaults,
     /// and deterministic generation when using the default worktree icon.
     func sidebarIcon(for worktree: WorktreeModel, in workspace: WorkspaceModel) -> SidebarItemIcon {
-        // Tracked reads on cache hits (see FileBrowserTabController.visibleRows
-        // rationale): a hit must still register the observable inputs, or the
-        // calling SwiftUI body ends up with zero tracked dependencies.
-        _ = workspaces
-        _ = workspaceMetadataGeneration
         if let override = workspace.worktreeIconOverrides[worktree.path.path] {
             return override
         }
-        let generatedIcons = SidebarItemIcon.generatedWorktreeIcons(
+        return worktreeIcons(in: workspace)[worktree.path.path] ?? .randomRepository(
+            preferredSeed: worktreeIconSeed(for: worktree, in: workspace),
+            avoiding: []
+        )
+    }
+
+    /// Generated icons for all worktrees of `workspace`, rebuilt only when
+    /// the inputs (repository name, worktree paths/branches, overrides) change.
+    private func worktreeIcons(in workspace: WorkspaceModel) -> [String: SidebarItemIcon] {
+        let key = WorktreeIconKey(
+            repositoryName: workspace.repositoryRoot.map { $0.lastPathComponent } ?? workspace.name,
+            worktrees: workspace.worktrees.map {
+                WorktreeIconInput(path: $0.path.path, displayName: $0.branch ?? $0.path.lastPathComponent)
+            },
+            overrides: workspace.worktreeIconOverrides
+        )
+        if let cached = worktreeIconTables[workspace.id], cached.key == key {
+            return cached.icons
+        }
+        let icons = SidebarItemIcon.generatedWorktreeIcons(
             seedSourcesByID: Dictionary(
                 uniqueKeysWithValues: workspace.worktrees.map { candidate in
                     (candidate.path.path, worktreeIconSeed(for: candidate, in: workspace))
@@ -916,10 +960,8 @@ final class WorkspaceStore {
             ),
             overrides: workspace.worktreeIconOverrides
         )
-        return generatedIcons[worktree.path.path] ?? .randomRepository(
-            preferredSeed: worktreeIconSeed(for: worktree, in: workspace),
-            avoiding: []
-        )
+        worktreeIconTables[workspace.id] = (key, icons)
+        return icons
     }
 
     /// Generates a stable seed string for deterministic worktree icon generation.
