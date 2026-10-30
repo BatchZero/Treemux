@@ -226,7 +226,7 @@ struct PersistedWorkspaceState: Codable {
 // MARK: - Runtime Models
 
 /// A worktree within a git repository.
-struct WorktreeModel: Identifiable {
+struct WorktreeModel: Identifiable, Equatable {
     let id: UUID
     let path: URL
     let branch: String?
@@ -266,7 +266,7 @@ struct RepositorySnapshot {
 }
 
 /// Summary of repository working-tree status.
-struct RepositoryStatusSnapshot {
+struct RepositoryStatusSnapshot: Equatable {
     let changedFileCount: Int
     let aheadCount: Int
     let behindCount: Int

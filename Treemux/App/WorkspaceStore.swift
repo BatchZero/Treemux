@@ -616,34 +616,11 @@ final class WorkspaceStore {
             } else {
                 return
             }
-            workspace.currentBranch = snapshot.currentBranch
-
-            // Merge worktrees: preserve IDs for paths that still exist
             let previousWorktreeIDs = Set(workspace.worktrees.map { $0.id })
-            var merged: [WorktreeModel] = []
-            for newWT in snapshot.worktrees {
-                if let existing = workspace.worktrees.first(where: { $0.path == newWT.path }) {
-                    merged.append(WorktreeModel(
-                        id: existing.id,
-                        path: newWT.path,
-                        branch: newWT.branch,
-                        headCommit: newWT.headCommit,
-                        isMainWorktree: newWT.isMainWorktree
-                    ))
-                } else {
-                    merged.append(newWT)
-                }
-            }
-            workspace.worktrees = merged
-
-            workspace.repositoryStatus = snapshot.status
-            // Sort worktrees by persisted display order
-            if !workspace.worktreeOrder.isEmpty {
-                workspace.worktrees.sort { a, b in
-                    let indexA = workspace.worktreeOrder.firstIndex(of: a.path.path) ?? Int.max
-                    let indexB = workspace.worktreeOrder.firstIndex(of: b.path.path) ?? Int.max
-                    return indexA < indexB
-                }
+            let sidebarChanged = applyRepositorySnapshot(snapshot, to: workspace)
+            // Merge order (git order with preserved IDs), as before sorting.
+            let merged = snapshot.worktrees.map { newWT in
+                workspace.worktrees.first(where: { $0.path == newWT.path }) ?? newWT
             }
 
             // If selected worktree was removed, fall back to workspace selection
@@ -683,12 +660,63 @@ final class WorkspaceStore {
                 }
             }
 
-            // Notify SwiftUI that child model data changed so the sidebar rebuilds.
-            workspaceMetadataGeneration += 1
-            workspaceStructureDidChange?()
+            // Notify the sidebar only when something it shows changed. Most
+            // refreshes (30 s remote poll, window focus) change nothing, and an
+            // unconditional bump re-ran every sidebar update for no reason.
+            if sidebarChanged {
+                workspaceMetadataGeneration += 1
+                workspaceStructureDidChange?()
+            }
         } catch {
             // Not a git repository or git command failed — that's acceptable.
         }
+    }
+
+    /// Merges a git snapshot into `workspace`, writing only fields that
+    /// actually changed (every write invalidates observers). Worktree IDs are
+    /// preserved by path and the persisted display order is applied. Returns
+    /// true when something the sidebar shows (branch or worktrees) changed.
+    @discardableResult
+    func applyRepositorySnapshot(_ snapshot: RepositorySnapshot, to workspace: WorkspaceModel) -> Bool {
+        var sidebarChanged = false
+
+        if workspace.currentBranch != snapshot.currentBranch {
+            workspace.currentBranch = snapshot.currentBranch
+            sidebarChanged = true
+        }
+
+        // Merge worktrees: preserve IDs for paths that still exist
+        var merged: [WorktreeModel] = []
+        for newWT in snapshot.worktrees {
+            if let existing = workspace.worktrees.first(where: { $0.path == newWT.path }) {
+                merged.append(WorktreeModel(
+                    id: existing.id,
+                    path: newWT.path,
+                    branch: newWT.branch,
+                    headCommit: newWT.headCommit,
+                    isMainWorktree: newWT.isMainWorktree
+                ))
+            } else {
+                merged.append(newWT)
+            }
+        }
+        // Sort worktrees by persisted display order
+        if !workspace.worktreeOrder.isEmpty {
+            merged.sort { a, b in
+                let indexA = workspace.worktreeOrder.firstIndex(of: a.path.path) ?? Int.max
+                let indexB = workspace.worktreeOrder.firstIndex(of: b.path.path) ?? Int.max
+                return indexA < indexB
+            }
+        }
+        if workspace.worktrees != merged {
+            workspace.worktrees = merged
+            sidebarChanged = true
+        }
+
+        if workspace.repositoryStatus != snapshot.status {
+            workspace.repositoryStatus = snapshot.status
+        }
+        return sidebarChanged
     }
 
     /// Sets up the periodic timer and window-focus observer that drive
