@@ -28,6 +28,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var rootNodes: [SidebarNodeItem] = []
     private var isApplyingSelection = false
     private var lastDataFingerprint: String = ""
+    /// Activity indicator per node at the last apply; a change refreshes the
+    /// visible rows even when the tree structure is unchanged.
+    private var lastActivitySignature: [String: SidebarIconActivityIndicator] = [:]
 
     // MARK: - Attach
 
@@ -136,11 +139,30 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                     outlineView.collapseItem(node)
                 }
             }
+            lastActivitySignature = activitySignature()
             synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
         } else {
             guard let outlineView = container?.outlineView else { return }
+            let activity = activitySignature()
+            let activityChanged = activity != lastActivitySignature
+            lastActivitySignature = activity
             synchronizeSelection(on: outlineView, selectedWorkspaceID: selectedWorkspaceID)
+            // synchronizeSelection only refreshes rows when the selected node
+            // is found; a session starting or stopping must always reach them.
+            if activityChanged {
+                refreshVisibleRows(on: outlineView)
+            }
         }
+    }
+
+    /// Activity indicator per node, compared across applies so session
+    /// lifecycle changes refresh rows without a structural reload.
+    private func activitySignature() -> [String: SidebarIconActivityIndicator] {
+        var signature: [String: SidebarIconActivityIndicator] = [:]
+        for node in rootNodes.flatMap({ $0.flattened() }) {
+            signature[node.nodeID] = activityIndicator(for: node)
+        }
+        return signature
     }
 
     // MARK: - Fingerprint

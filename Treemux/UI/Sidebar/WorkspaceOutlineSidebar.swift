@@ -53,6 +53,12 @@ struct WorkspaceOutlineSidebar: NSViewRepresentable {
         _ = store.remoteGroupOrder
         _ = store.detachedNodes
 
+        // Activity-dot signal: session controllers live in an unobserved
+        // dictionary, so read each sidebar workspace's revision explicitly.
+        for workspace in store.sidebarWorkspaces {
+            _ = workspace.sessionActivityRevision
+        }
+
         let coordinator = context.coordinator
         coordinator.store = store
         coordinator.requestRename = onRequestRename

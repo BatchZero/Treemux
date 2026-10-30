@@ -91,6 +91,52 @@ final class WorkspaceRefreshHygieneTests: XCTestCase {
         XCTAssertEqual(ws.repositoryStatus?.changedFileCount, 3, "status is still recorded")
     }
 
+    // MARK: - Session activity signal
+
+    func testSessionActivityRevisionTracksControllerLifecycle() throws {
+        let ws = WorkspaceModel(name: "term", kind: .localTerminal)
+        let start = ws.sessionActivityRevision
+        XCTAssertFalse(ws.hasAnyRunningSessions)
+
+        _ = try XCTUnwrap(ws.sessionController)   // lazily creates the controller
+        XCTAssertTrue(ws.hasAnyRunningSessions)
+        XCTAssertGreaterThan(ws.sessionActivityRevision, start)
+
+        let afterCreate = ws.sessionActivityRevision
+        _ = ws.sessionController                  // existing controller: no change
+        XCTAssertEqual(ws.sessionActivityRevision, afterCreate)
+
+        ws.closeTab(try XCTUnwrap(ws.activeTabID))
+        XCTAssertFalse(ws.hasAnyRunningSessions)
+        XCTAssertGreaterThan(ws.sessionActivityRevision, afterCreate)
+    }
+
+    func testTerminateAllSessionsBumpsRevisionOnlyWhenSomethingWasRunning() throws {
+        let ws = WorkspaceModel(name: "term", kind: .localTerminal)
+        let idle = ws.sessionActivityRevision
+        ws.terminateAllSessions()
+        XCTAssertEqual(ws.sessionActivityRevision, idle, "nothing was running")
+
+        _ = try XCTUnwrap(ws.sessionController)
+        let running = ws.sessionActivityRevision
+        ws.terminateAllSessions()
+        XCTAssertFalse(ws.hasAnyRunningSessions)
+        XCTAssertGreaterThan(ws.sessionActivityRevision, running)
+    }
+
+    func testRemovedWorktreeSessionsBumpRevision() throws {
+        let ws = makeRepository()
+        let featurePath = "/srv/repo/.worktrees/a"
+        _ = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: featurePath))
+        XCTAssertTrue(ws.hasRunningSessions(forWorktreePath: featurePath))
+        let before = ws.sessionActivityRevision
+
+        ws.cleanupRemovedWorktrees(currentPaths: ["/srv/repo"], fallbackPath: "/srv/repo")
+        XCTAssertFalse(ws.hasRunningSessions(forWorktreePath: featurePath))
+        XCTAssertGreaterThan(ws.sessionActivityRevision, before)
+        ws.terminateAllSessions()
+    }
+
     func testPersistedWorktreeOrderIsAppliedBeforeComparison() {
         let store = WorkspaceStore()
         let ws = makeRepository(worktreeOrder: ["/srv/repo/.worktrees/b", "/srv/repo/.worktrees/a"])

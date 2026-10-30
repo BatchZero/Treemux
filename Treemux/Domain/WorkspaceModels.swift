@@ -339,6 +339,11 @@ final class WorkspaceModel: Identifiable {
     @ObservationIgnored private var pendingTabCloseIDs: [UUID] = []
     @ObservationIgnored private var isProcessingTabCloseRequest = false
 
+    /// Bumped whenever the set of live session controllers changes. The
+    /// sidebar's activity dot reads `hasAnyRunningSessions`, which is backed by
+    /// the unobserved `tabControllers`; this observed counter is its signal.
+    private(set) var sessionActivityRevision: Int = 0
+
     /// Tab controllers keyed by worktree path → tab ID.
     @ObservationIgnored private var tabControllers: [String: [UUID: WorkspaceSessionController]] = [:]
     /// File browser controllers keyed by worktree path → tab ID.
@@ -798,6 +803,7 @@ final class WorkspaceModel: Identifiable {
         if let ctrl = tabControllers[path]?[tabID] {
             ctrl.terminateAll()
             tabControllers[path]?.removeValue(forKey: tabID)
+            sessionActivityRevision += 1
         }
         // File browser controllers don't have terminal sessions to terminate;
         // just drop the reference so the next open re-creates fresh state.
@@ -982,6 +988,7 @@ final class WorkspaceModel: Identifiable {
                 for (_, ctrl) in controllers {
                     ctrl.terminateAll()
                 }
+                if !controllers.isEmpty { sessionActivityRevision += 1 }
             }
         }
         for path in Array(worktreeTabStates.keys) where !currentPaths.contains(path) {
@@ -1031,6 +1038,7 @@ final class WorkspaceModel: Identifiable {
             tabControllers[worktreePath] = [:]
         }
         tabControllers[worktreePath]?[tabID] = ctrl
+        sessionActivityRevision += 1
         return ctrl
     }
 
@@ -1038,12 +1046,14 @@ final class WorkspaceModel: Identifiable {
 
     /// Terminates all sessions managed by this workspace across all tabs and worktrees.
     func terminateAllSessions() {
+        let hadControllers = hasAnyRunningSessions
         for (_, controllers) in tabControllers {
             for (_, ctrl) in controllers {
                 ctrl.terminateAll()
             }
         }
         tabControllers.removeAll()
+        if hadControllers { sessionActivityRevision += 1 }
     }
 
     // MARK: - Persistence
