@@ -90,6 +90,50 @@ final class SidebarIconScorerTests: XCTestCase {
         }
     }
 
+    // MARK: - Worktree icon assignment order
+
+    /// The avoid list must follow the sorted-id assignment order, not
+    /// Dictionary iteration order (which changes every launch).
+    func testGeneratedWorktreeIconsFollowSortedAssignmentOrder() {
+        for count in [5, 7, 9] {
+            var seedsByID: [String: String] = [:]
+            for index in 0..<count {
+                let path = "/srv/HALO-Drag/.worktrees/feature-\(index)"
+                seedsByID[path] = "HALO-Drag|feature/\(index)|\(path)"
+            }
+            let icons = SidebarItemIcon.generatedWorktreeIcons(seedSourcesByID: seedsByID)
+
+            var expected: [String: SidebarItemIcon] = [:]
+            var assigned: [SidebarItemIcon] = []
+            for id in seedsByID.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+                let icon = SidebarItemIcon.referenceRandomRepository(
+                    preferredSeed: seedsByID[id]!, avoiding: assigned
+                )
+                expected[id] = icon
+                assigned.append(icon)
+            }
+            XCTAssertEqual(icons, expected, "\(count) worktrees")
+        }
+    }
+
+    func testGeneratedWorktreeIconsHonorOverridesInAssignmentOrder() {
+        let override = SidebarItemIcon(symbolName: "star.fill", palette: .gold, fillStyle: .solid)
+        let seedsByID = ["/a": "r|a|/a", "/b": "r|b|/b", "/c": "r|c|/c", "/d": "r|d|/d", "/e": "r|e|/e"]
+        let icons = SidebarItemIcon.generatedWorktreeIcons(
+            seedSourcesByID: seedsByID, overrides: ["/b": override]
+        )
+        XCTAssertEqual(icons["/b"], override)
+
+        var assigned: [SidebarItemIcon] = []
+        for id in ["/a", "/b", "/c", "/d", "/e"] {
+            let icon = id == "/b"
+                ? override
+                : SidebarItemIcon.referenceRandomRepository(preferredSeed: seedsByID[id]!, avoiding: assigned)
+            XCTAssertEqual(icons[id], icon, id)
+            assigned.append(icon)
+        }
+    }
+
     func testPublicEntryPointMatchesReference() {
         let avoiding = [SidebarItemIcon(symbolName: "globe", palette: .sky, fillStyle: .gradient)]
         XCTAssertEqual(

@@ -161,17 +161,17 @@ extension SidebarItemIcon {
         }
 
         var iconsByID: [String: SidebarItemIcon] = [:]
+        // Avoid list in assignment order. `Array(iconsByID.values)` made the
+        // "recent three" penalty depend on Dictionary iteration order, which
+        // is randomized per process, so icons changed across launches.
+        var assignedIcons: [SidebarItemIcon] = []
         for id in orderedIDs {
-            if let override = overrides[id] {
-                iconsByID[id] = override
-                continue
-            }
-
-            let preferredSeed = seedSourcesByID[id] ?? id
-            iconsByID[id] = randomRepository(
-                preferredSeed: preferredSeed,
-                avoiding: Array(iconsByID.values)
+            let icon = overrides[id] ?? randomRepository(
+                preferredSeed: seedSourcesByID[id] ?? id,
+                avoiding: assignedIcons
             )
+            iconsByID[id] = icon
+            assignedIcons.append(icon)
         }
 
         return iconsByID
