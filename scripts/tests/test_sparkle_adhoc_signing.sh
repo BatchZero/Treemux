@@ -20,7 +20,16 @@ sparkle_codesign_adhoc_app "$TEST_DIR/Treemux.app"
 
 /usr/bin/codesign --verify --deep --strict "$TEST_DIR/Treemux.app"
 
-if /usr/bin/codesign -dvv "$TEST_DIR/Treemux.app" 2>&1 | grep -Eq 'flags=.*runtime'; then
+# Capture codesign output before matching. Piping into `grep -q` lets grep
+# exit at the first match; codesign then dies of SIGPIPE (141) and, under
+# `pipefail`, the whole check fails even though the flag is present.
+signature_flags() {
+  local details
+  details="$(/usr/bin/codesign -dvv "$1" 2>&1)" || return 1
+  grep -E 'flags=' <<< "$details" || true
+}
+
+if [[ "$(signature_flags "$TEST_DIR/Treemux.app")" =~ runtime ]]; then
   echo "The ad-hoc host app must not enable hardened runtime." >&2
   exit 1
 fi
@@ -33,7 +42,7 @@ sparkle_components=(
 )
 
 for component in "${sparkle_components[@]}"; do
-  if ! /usr/bin/codesign -dvv "$component" 2>&1 | grep -Eq 'flags=.*runtime'; then
+  if ! [[ "$(signature_flags "$component")" =~ runtime ]]; then
     echo "Missing hardened runtime signature: $component" >&2
     exit 1
   fi
