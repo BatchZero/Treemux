@@ -3,6 +3,45 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.30</title>
+            <pubDate>Sat, 31 Oct 2026 14:01:04 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.30/Treemux-0.0.30.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.30</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>30</sparkle:version>
+            <sparkle:shortVersionString>0.0.30</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.30
+
+- DMG: `Treemux-0.0.30.dmg`
+- Previous release: `v0.0.29`
+
+## Included Commits
+
+- `f153391` merge: fix release signing check SIGPIPE flake
+- `2d50218` fix(release): avoid SIGPIPE false negative in ad-hoc signing check
+- `bd3655e` merge: sidebar icon table and refresh hygiene
+- `cd3e07c` chore(sidebar): scorer tolerates duplicate catalog entries; strict worktree order
+- `5f2e786` fix(sidebar): signal active-worktree fallback during no-op refresh
+- `1f9b4e0` fix(sidebar): pass row icons as values and refresh all realized rows
+- `09c0ad2` test(sidebar): live bridge tests for in-place badge and activity refresh
+- `5e45100` perf(sidebar): current-worktree badge as value, no reload on worktree switch
+- `f47d8d0` perf(sidebar): explicit session activity signal for activity dots
+- `51ac70e` perf(sidebar): skip no-op git refresh writes and generation bumps
+- `9f4bdca` perf(sidebar): batch workspace icon table and cached worktree icons
+- `2881dfc` fix(sidebar): stable worktree icon order across launches
+- `08b2b80` perf(sidebar): integer-indexed icon scorer with identical output
+- `006ef51` docs: sidebar icon table and refresh hygiene design + plan
+- `76048ea` fix: route legacy updaters to migration DMG
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.29...v0.0.30
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.30/Treemux-0.0.30.app.zip" length="40274207" type="application/octet-stream" sparkle:edSignature="PttTEmRZ6IIosUgD4i2b7qBruL18GCCSbqHfsDIprCMTOmOY6tSsT0fxu+UBpahXOZ1paV8q64LSWwwNWpvEBg=="/>
+        </item>
+        <item>
             <title>0.0.29</title>
             <pubDate>Wed, 02 Sep 2026 10:54:50 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.29/Treemux-0.0.29.dmg</link>
