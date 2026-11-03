@@ -775,19 +775,36 @@ final class WorkspaceStore {
         }
     }
 
-    /// Runs `refresh` for every workspace id concurrently and returns when all
-    /// finish. The closures hop to the main actor, but each SSH round-trip
-    /// suspends there, so the network waits overlap — total wall-clock is
-    /// roughly the slowest workspace instead of the sum. IDs (not models)
-    /// cross the task boundary; each closure re-resolves its workspace so a
-    /// mid-flight removal is safely skipped. Internal so tests can drive the
-    /// concurrency shape without real SSH.
+    /// Upper bound on remote refreshes in flight at once. Each refresh opens
+    /// its own `ssh` process, and most remote workspaces usually share one
+    /// server: launching all of them together (23 for one user) exceeds
+    /// sshd's default `MaxStartups 10:30:100`, which drops random
+    /// connections, so those workspaces silently kept an empty worktree list.
+    /// Measured against such a server: 23 parallel cold connections lost 3–6
+    /// per round, 4 at a time lost none.
+    static let maxConcurrentRemoteRefreshes = 4
+
+    /// Runs `refresh` for every workspace id and returns when all finish, with
+    /// at most `maxConcurrent` refreshes in flight. The closures hop to the
+    /// main actor, but each SSH round-trip suspends there, so the network
+    /// waits overlap. IDs (not models) cross the task boundary; each closure
+    /// re-resolves its workspace so a mid-flight removal is safely skipped.
+    /// Internal so tests can drive the concurrency shape without real SSH.
     func refreshRemoteWorkspacesConcurrently(
         ids: [UUID],
+        maxConcurrent: Int = WorkspaceStore.maxConcurrentRemoteRefreshes,
         using refresh: @escaping @MainActor @Sendable (UUID) async -> Void
     ) async {
+        let width = max(1, maxConcurrent)
         await withTaskGroup(of: Void.self) { group in
-            for id in ids {
+            var pending = ids.makeIterator()
+            for _ in 0..<width {
+                guard let id = pending.next() else { break }
+                group.addTask { await refresh(id) }
+            }
+            // Start the next refresh each time one finishes.
+            while await group.next() != nil {
+                guard let id = pending.next() else { continue }
                 group.addTask { await refresh(id) }
             }
         }
