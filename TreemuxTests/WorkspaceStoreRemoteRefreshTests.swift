@@ -91,4 +91,50 @@ final class WorkspaceStoreRemoteRefreshTests: XCTestCase {
         XCTAssertEqual(Set(recorded), Set(ids))
         XCTAssertEqual(recorded.count, ids.count)
     }
+
+    /// Regression: all remote workspaces were refreshed at once (23 SSH
+    /// connections to one server), and sshd's `MaxStartups` dropped some of
+    /// them, so those workspaces never showed their worktrees. The number of
+    /// refreshes in flight must stay at the limit while every id still runs.
+    func test_refreshRemoteWorkspacesConcurrently_capsRefreshesInFlight() async {
+        let store = WorkspaceStore()
+        let ids = (0..<23).map { _ in UUID() }
+        let gauge = InFlightGauge()
+
+        await store.refreshRemoteWorkspacesConcurrently(ids: ids, maxConcurrent: 4) { id in
+            await gauge.enter()
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            await gauge.leave(id)
+        }
+
+        let peak = await gauge.peak
+        let finished = await gauge.finished
+        XCTAssertEqual(peak, 4, "refreshes must overlap up to the limit and never exceed it")
+        XCTAssertEqual(Set(finished), Set(ids))
+        XCTAssertEqual(finished.count, ids.count)
+    }
+
+    func test_defaultRemoteRefreshLimitStaysBelowSSHDStartupLimit() {
+        // sshd starts refusing unauthenticated connections beyond 10
+        // (`MaxStartups 10:30:100`), and other SSH users share that budget.
+        XCTAssertGreaterThan(WorkspaceStore.maxConcurrentRemoteRefreshes, 1)
+        XCTAssertLessThanOrEqual(WorkspaceStore.maxConcurrentRemoteRefreshes, 5)
+    }
+}
+
+/// Tracks how many refresh closures run at the same time.
+private actor InFlightGauge {
+    private var current = 0
+    private(set) var peak = 0
+    private(set) var finished: [UUID] = []
+
+    func enter() {
+        current += 1
+        peak = max(peak, current)
+    }
+
+    func leave(_ id: UUID) {
+        current -= 1
+        finished.append(id)
+    }
 }

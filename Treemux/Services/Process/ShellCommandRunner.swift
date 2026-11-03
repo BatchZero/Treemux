@@ -7,15 +7,40 @@ struct CommandResult: Sendable {
     let exitCode: Int32
 }
 
+/// Errors thrown by `ShellCommandRunner` itself. A non-zero exit status is
+/// not an error; it is reported through `CommandResult.exitCode`.
+enum ShellCommandError: Error, LocalizedError, Equatable {
+    /// The child was still running when the timeout expired and was terminated.
+    case timedOut(TimeInterval)
+
+    var errorDescription: String? {
+        switch self {
+        case .timedOut(let seconds):
+            return "Command timed out after \(Int(seconds)) seconds"
+        }
+    }
+}
+
 /// A utility for running shell commands as subprocesses.
 enum ShellCommandRunner {
 
     /// Run an executable at the given path with optional arguments, working directory, and environment.
+    ///
+    /// stdout and stderr are drained while the child runs, and the result is
+    /// returned once the child has exited and both streams reached EOF. A
+    /// pipe buffers only 64 KB, so reading after exit (the previous approach)
+    /// deadlocked as soon as a child wrote more than that: the child blocked
+    /// on write and never exited. `git status --porcelain` on a large remote
+    /// repository hit this and froze every later remote sidebar refresh.
+    ///
+    /// - Parameter timeout: When set, a child still running after this many
+    ///   seconds is terminated and `ShellCommandError.timedOut` is thrown.
     static func run(
         _ command: String,
         arguments: [String] = [],
         workingDirectory: URL? = nil,
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: command)
@@ -37,27 +62,12 @@ enum ShellCommandRunner {
         process.standardError = stderrPipe
 
         return try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { proc in
-                let stdout = String(
-                    data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
-                    encoding: .utf8
-                ) ?? ""
-                let stderr = String(
-                    data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
-                    encoding: .utf8
-                ) ?? ""
-                continuation.resume(returning: CommandResult(
-                    output: stdout,
-                    errorOutput: stderr,
-                    exitCode: proc.terminationStatus
-                ))
-            }
-
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: error)
-            }
+            ProcessRun(
+                process: process,
+                stdout: stdoutPipe.fileHandleForReading,
+                stderr: stderrPipe.fileHandleForReading,
+                continuation: continuation
+            ).start(timeout: timeout)
         }
     }
 
@@ -67,5 +77,154 @@ enum ShellCommandRunner {
         workingDirectory: URL? = nil
     ) async throws -> CommandResult {
         try await run("/bin/sh", arguments: ["-c", command], workingDirectory: workingDirectory)
+    }
+}
+
+/// Drives one child process to completion. Three callbacks race on
+/// Foundation's queues (stdout EOF, stderr EOF, process exit), plus the
+/// optional timeout and a launch failure; the continuation is resumed exactly
+/// once. The run keeps itself alive through the handlers it installs and
+/// drops the process, its output and the timeout as soon as it resolves.
+private final class ProcessRun: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<CommandResult, Error>?
+    private var process: Process?
+    private let stdoutHandle: FileHandle
+    private let stderrHandle: FileHandle
+    private var output = Data()
+    private var errorOutput = Data()
+    private var openStreams = 2
+    private var exitCode: Int32?
+    private var timeoutItem: DispatchWorkItem?
+
+    init(
+        process: Process,
+        stdout: FileHandle,
+        stderr: FileHandle,
+        continuation: CheckedContinuation<CommandResult, Error>
+    ) {
+        self.process = process
+        self.stdoutHandle = stdout
+        self.stderrHandle = stderr
+        self.continuation = continuation
+    }
+
+    func start(timeout: TimeInterval?) {
+        guard let process else { return }
+
+        // Each pipe is read only by its own handler, so the chunks of one
+        // stream are appended in order. An empty read means EOF.
+        stdoutHandle.readabilityHandler = { [self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                streamClosed()
+            } else {
+                append(chunk, toErrorOutput: false)
+            }
+        }
+        stderrHandle.readabilityHandler = { [self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                streamClosed()
+            } else {
+                append(chunk, toErrorOutput: true)
+            }
+        }
+        process.terminationHandler = { [self] proc in
+            processExited(proc.terminationStatus)
+        }
+
+        do {
+            try process.run()
+        } catch {
+            fail(error, terminatingProcess: false)
+            return
+        }
+
+        // Armed only after launch: a timeout firing before `run()` would
+        // resolve the call and then leave the child running unsupervised.
+        if let timeout {
+            let item = DispatchWorkItem { [weak self] in
+                self?.fail(ShellCommandError.timedOut(timeout), terminatingProcess: true)
+            }
+            lock.lock()
+            let unresolved = continuation != nil
+            if unresolved { timeoutItem = item }
+            lock.unlock()
+            if unresolved {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: item)
+            }
+        }
+    }
+
+    private func append(_ chunk: Data, toErrorOutput: Bool) {
+        lock.lock()
+        if toErrorOutput {
+            errorOutput.append(chunk)
+        } else {
+            output.append(chunk)
+        }
+        lock.unlock()
+    }
+
+    private func streamClosed() {
+        lock.lock()
+        openStreams -= 1
+        resolveIfFinishedLocked()
+    }
+
+    private func processExited(_ status: Int32) {
+        lock.lock()
+        exitCode = status
+        resolveIfFinishedLocked()
+    }
+
+    /// Called with `lock` held; always releases it.
+    private func resolveIfFinishedLocked() {
+        guard openStreams == 0, let exitCode, let continuation = takeContinuationLocked() else {
+            lock.unlock()
+            return
+        }
+        let stdout = output
+        let stderr = errorOutput
+        output = Data()
+        errorOutput = Data()
+        lock.unlock()
+        continuation.resume(returning: CommandResult(
+            output: String(data: stdout, encoding: .utf8) ?? "",
+            errorOutput: String(data: stderr, encoding: .utf8) ?? "",
+            exitCode: exitCode
+        ))
+    }
+
+    private func fail(_ error: Error, terminatingProcess: Bool) {
+        lock.lock()
+        let process = self.process
+        guard let continuation = takeContinuationLocked() else {
+            lock.unlock()
+            return
+        }
+        output = Data()
+        errorOutput = Data()
+        lock.unlock()
+        stdoutHandle.readabilityHandler = nil
+        stderrHandle.readabilityHandler = nil
+        if terminatingProcess, let process, process.isRunning {
+            process.terminate()
+        }
+        continuation.resume(throwing: error)
+    }
+
+    /// Hands out the continuation once and releases what the run retained.
+    /// Must be called with `lock` held.
+    private func takeContinuationLocked() -> CheckedContinuation<CommandResult, Error>? {
+        guard let continuation else { return nil }
+        self.continuation = nil
+        process = nil
+        timeoutItem?.cancel()
+        timeoutItem = nil
+        return continuation
     }
 }

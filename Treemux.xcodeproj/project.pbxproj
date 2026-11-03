@@ -138,6 +138,7 @@
 		7DAFA3057CBB618258D561C4 /* FileViewerPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 597C1CF15FDBE05E8C17339E /* FileViewerPanelView.swift */; };
 		7DE56E0C99F7ED3EB64B5055 /* SFTPServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F1C3A585525B45A2CED48F /* SFTPServiceTests.swift */; };
 		7F08C4629B13145CF7419682 /* ThemeManagerOnAccentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A819DB0837783D1D2411CB8 /* ThemeManagerOnAccentTests.swift */; };
+		7F59974BE5ED4F79D14A54AF /* SheetDismisser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB31FED11416BEF640B5A8E /* SheetDismisser.swift */; };
 		80D3B44409C3899381B8273C /* LocalFileTransferEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7DA1A998D11E73EDFA515F /* LocalFileTransferEndpoint.swift */; };
 		81F9F3AF4BA10D468853409E /* DebouncedSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02FAD20298FC251ED7C6F1EA /* DebouncedSaver.swift */; };
 		850CC38A621639ECDA370B07 /* ImagePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88B420B3E15F447FDA5E8053 /* ImagePreviewView.swift */; };
@@ -265,6 +266,7 @@
 		FBA39534A25C607A48314803 /* GhosttyKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AC606574E1DF3045291D300B /* GhosttyKit.xcframework */; };
 		FD887F150996252DCF338CEE /* AdaptiveFontSizeCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78EDFC7E23962DB5BFF6AFED /* AdaptiveFontSizeCalculator.swift */; };
 		FE9822AA382F00FAA78C4FDF /* FileBrowserTreeAccelerationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327C1AAEDC6474147999425B /* FileBrowserTreeAccelerationTests.swift */; };
+		FE9DAE2C1CDDDEAEED87F8BB /* SheetDismisserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 366A2C62666B97FE0D91DA48 /* SheetDismisserTests.swift */; };
 		FEFBEE74092559AF823B0E22 /* WindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20BA66F5B04EC04B744856B2 /* WindowManager.swift */; };
 /* End PBXBuildFile section */
 
@@ -336,6 +338,7 @@
 		3477DE6F674F94B9457073F4 /* TreemuxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxTests.swift; sourceTree = "<group>"; };
 		353A1A1130509D2930C26D93 /* WorkspaceTabBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabBarView.swift; sourceTree = "<group>"; };
 		3579E21F95E49A08C0BE1E5F /* RemoteDirectoryBrowserViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDirectoryBrowserViewModel.swift; sourceTree = "<group>"; };
+		366A2C62666B97FE0D91DA48 /* SheetDismisserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetDismisserTests.swift; sourceTree = "<group>"; };
 		36FB4E7DCC3318B7E1832016 /* TabAccentIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabAccentIndicator.swift; sourceTree = "<group>"; };
 		37636DA8DB467C8F1CA6CDB7 /* FileBrowserTransferEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowserTransferEndpoint.swift; sourceTree = "<group>"; };
 		3791DE3E069CBBE9382CA4BF /* TmuxServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TmuxServiceTests.swift; sourceTree = "<group>"; };
@@ -463,6 +466,7 @@
 		BA1C208C2F03C2398D1F9492 /* WorkspaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModels.swift; sourceTree = "<group>"; };
 		BB01B85899C7236D215CECDD /* TreemuxGhosttyResourcePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxGhosttyResourcePaths.swift; sourceTree = "<group>"; };
 		BC87AA3FDA394146CBAB1546 /* SessionBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionBackend.swift; sourceTree = "<group>"; };
+		BCB31FED11416BEF640B5A8E /* SheetDismisser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetDismisser.swift; sourceTree = "<group>"; };
 		BD8712A55B9F0C252E916F4E /* ButtonStylesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonStylesTests.swift; sourceTree = "<group>"; };
 		BE43F77B5BDC0AB70604EC9B /* TreemuxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxApp.swift; sourceTree = "<group>"; };
 		BF28F45ACFC8C05BE9BD98A9 /* SidebarCellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarCellView.swift; sourceTree = "<group>"; };
@@ -640,6 +644,7 @@
 				DE6931E2152155F3F99223FC /* SessionBackendTests.swift */,
 				7EB6F148CE5B8B354C31106E /* SFTPRecursiveListingTests.swift */,
 				C9F1C3A585525B45A2CED48F /* SFTPServiceTests.swift */,
+				366A2C62666B97FE0D91DA48 /* SheetDismisserTests.swift */,
 				443B856819FD330809E0722A /* ShellCommandRunnerTests.swift */,
 				FA1B06AC0CE4A491FF9CBF46 /* ShellSessionPublishDedupTests.swift */,
 				5C4F64E16954A106E36D7073 /* SidebarContextMenuTests.swift */,
@@ -792,6 +797,7 @@
 			isa = PBXGroup;
 			children = (
 				581FDA0779784EFB231AAF34 /* AppUpdaterController.swift */,
+				BCB31FED11416BEF640B5A8E /* SheetDismisser.swift */,
 			);
 			path = Updates;
 			sourceTree = "<group>";
@@ -1283,6 +1289,7 @@
 				4F93E2B9A2A6EC003FCAB4BE /* SessionBackend.swift in Sources */,
 				A7746DB757BF4458229659E0 /* SessionBackendLaunch.swift in Sources */,
 				11799B542DF852B119E2960A /* SettingsSheet.swift in Sources */,
+				7F59974BE5ED4F79D14A54AF /* SheetDismisser.swift in Sources */,
 				D5D2DCD282AEEBB8C4A6F532 /* ShellCommandRunner.swift in Sources */,
 				A0AD5591657B555F176AEFD8 /* ShellSession.swift in Sources */,
 				5F3742698653D0782E4868AF /* ShortcutAction.swift in Sources */,
@@ -1416,6 +1423,7 @@
 				F2B0A88441889BEC703EC788 /* SSHMultiplexingTests.swift in Sources */,
 				926B9ACCA5C6DA22A5F9CD2D /* ScrollSyncTests.swift in Sources */,
 				2C0D2D1CDB0C7DDD9C2487E9 /* SessionBackendTests.swift in Sources */,
+				FE9DAE2C1CDDDEAEED87F8BB /* SheetDismisserTests.swift in Sources */,
 				14559BCDE89A0A2CA5FD8022 /* ShellCommandRunnerTests.swift in Sources */,
 				284F85B3CE22E31C8407BCA5 /* ShellSessionPublishDedupTests.swift in Sources */,
 				01CDE66498B869D0064757AC /* SidebarContextMenuTests.swift in Sources */,
