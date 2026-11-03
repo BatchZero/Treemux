@@ -7,26 +7,58 @@ import AppKit
 import Foundation
 import Sparkle
 
+/// Internal (not private) so tests can drive the relaunch hooks directly.
 @MainActor
-private final class SparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate {
+final class SparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate {
     nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
         AppUpdaterController.resolveFeedURLString(infoDictionary: Bundle.main.infoDictionary)
     }
 
-    /// Just before Sparkle relaunches to install an update, tear down any
-    /// open window-modal sheet (most often the Settings sheet). A presented
-    /// sheet keeps a modal session alive on its parent window, which prevents
-    /// the app from terminating cleanly and stalls Sparkle's quit-and-relaunch
-    /// handshake — the relaunch only succeeds if the sheet is closed first.
-    /// Sparkle invokes this on the main thread.
-    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+    /// How long to wait for open sheets to close before relaunching anyway.
+    nonisolated static let sheetDismissalTimeout: TimeInterval = 2
+
+    // Sparkle relaunches the app by sending it a quit Apple Event, and AppKit
+    // drops that event while any window has a sheet attached (most often
+    // Settings, where "Check for Updates…" lives). "Install and Relaunch"
+    // therefore did nothing until the user closed the sheet by hand. Both
+    // hooks below close the sheets first; Sparkle calls them on the main
+    // thread.
+
+    /// Runs on every "Install and Relaunch", including a retry after an
+    /// earlier attempt was refused (Sparkle asks about postponing only once
+    /// per update). Starts closing the sheets; the quit event comes from
+    /// Sparkle's installer after another round of IPC, when they are gone.
+    nonisolated func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         MainActor.assumeIsolated {
-            for window in NSApp.windows {
-                if let sheet = window.attachedSheet {
-                    window.endSheet(sheet)
-                }
-            }
+            SheetDismisser.dismissAll()
         }
+        return true
+    }
+
+    /// First attempt: hold the relaunch until the sheets are actually gone.
+    nonisolated func updater(
+        _ updater: SPUUpdater,
+        shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+        untilInvokingBlock installHandler: @escaping () -> Void
+    ) -> Bool {
+        MainActor.assumeIsolated {
+            Self.postponeRelaunchUntilSheetsClose(resume: installHandler)
+        }
+    }
+
+    /// Returns false (relaunch now) when no sheet is open. Otherwise closes
+    /// the sheets, calls `resume` once they are gone (or after the timeout)
+    /// and returns true. `windows` exists for tests.
+    static func postponeRelaunchUntilSheetsClose(
+        windows: (() -> [NSWindow])? = nil,
+        timeout: TimeInterval = sheetDismissalTimeout,
+        resume: @escaping () -> Void
+    ) -> Bool {
+        guard !SheetDismisser.attachedSheets(in: windows?() ?? NSApp.windows).isEmpty else { return false }
+        SheetDismisser.dismissAll(in: windows, timeout: timeout) {
+            resume()
+        }
+        return true
     }
 }
 

@@ -33,7 +33,11 @@ struct BatchUnsavedChangesSheet: View {
             }
             .frame(minHeight: 80, maxHeight: 200)
             HStack {
+                // Esc (and SheetDismisser before an update relaunch) must run
+                // onCancel; SwiftUI's default Esc dismissal would leave the
+                // tab-close queue marked as in progress.
                 Button(LocalizedStringKey("Cancel")) { onCancel() }
+                    .keyboardShortcut(.cancelAction)
                     .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
                 Spacer()
                 Button(LocalizedStringKey("Don't Save")) { onDiscardAll() }
