@@ -3,6 +3,33 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.31</title>
+            <pubDate>Tue, 03 Nov 2026 09:41:27 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.31/Treemux-0.0.31.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.31</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>31</sparkle:version>
+            <sparkle:shortVersionString>0.0.31</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.31
+
+- DMG: `Treemux-0.0.31.dmg`
+- Previous release: `v0.0.30`
+
+## Included Commits
+
+- `10c7f0d` merge: remote worktree refresh and update relaunch fixes
+- `b625353` fix(update): close open sheets before Sparkle relaunches
+- `738cd4b` fix(remote): keep remote worktree refresh from stalling or being dropped
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.30...v0.0.31
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.31/Treemux-0.0.31.app.zip" length="40296431" type="application/octet-stream" sparkle:edSignature="OD8w7qQUS3tRe2FZBg+oLrGm7Yp7Dg6U8SGmpbqRh4FgzdfxnQuY/OfKsvOsIPk++FWHNesVsw11No25KZqQCQ=="/>
+        </item>
+        <item>
             <title>0.0.30</title>
             <pubDate>Sat, 31 Oct 2026 14:01:04 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.30/Treemux-0.0.30.dmg</link>
