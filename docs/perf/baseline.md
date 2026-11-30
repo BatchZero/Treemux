@@ -354,3 +354,56 @@ Main 侧在突发期间及结束后 ~450ms 内连续写了 **6 次不同 mtime**
 **结论：`⌘=` 去抖行为符合预期。** Branch 侧 10 次连续按键只产生 1 次磁盘写入（在突发结束后按 250ms 尾部去抖延迟落盘，此后保持稳定）；main 侧同样的 10 次按键产生 6 次磁盘写入（贯穿按键期间，逐次落盘），两者对比清晰、可复现。测试后已 kill 两侧进程并 `rm -rf ~/.treemux-debug/`。
 
 > 决策：按计划分支 (b)，无可测收益 → 默认值改为 false（实施保留，可在设置中开启）；终审时由用户定夺。
+
+## perf/100x-hot-paths @ 9d8f03e（2026-11-30）
+
+任务「make this 100x faster」：先做三路只读审计（终端/会话、工作区/侧栏、编辑器/Markdown）定位热点，再对实测坐实的三处下手。本节的「每帧」指 Split 模式下编辑器滚动时 `RenderedMarkdownView.body` 的一次求值（scroll sync 每帧写一次视图状态）。
+
+### 方法
+
+- **组件级基准（Release / Debug 各一份）**：临时 SwiftPM 可执行目标，直接编译仓库里的同一份源文件（`TreeSitterCodeHighlighter.swift`、`CodeHighlightTheme.swift`、`Color+Hex.swift`，以及本地 `Packages/swift-markdown-ui`），依赖用 Xcode 解析出的同一批 package checkout（CodeEditLanguages 0.1.x、SwiftTreeSitter）。`swift build -c release` 与 `swift build` 各跑两次，两次结果一致（±3%）。注意：CodeEditLanguages 在 SwiftPM CLI 布局下 `queryURL` 指向 `bundle/Resources/Resources/...` 而找不到文件，会让高亮静默退化成纯文本；基准前已用符号链接修正资源布局，否则测到的是「没有高亮」的假数字。
+- **视图级计数（XCTest，Debug）**：`RenderedMarkdownPerfTests` 把真实的 `RenderedMarkdownView` 放进离屏 `NSHostingView`，用 `ScrollSync.publish(sourceLine:from:)` 模拟滚动帧，靠 DEBUG 计数器统计 cmark 解析次数与 tree-sitter 高亮次数——不依赖计时，不会抖动。
+- **输出等价**：两处重写都保留旧实现作为 oracle 做差分测试（`test_singlePassRangeResolutionMatchesReferenceOutput`、`test_matchesFullScanRanking`）。
+
+### Markdown 预览：每个滚动帧重解析 + 重高亮
+
+根因：`body` 每次求值都 `Markdown(content)` 重新 cmark 解析全文，并 new 一个 `MarkdownCodeSyntaxHighlighter` 放进 environment；SwiftUI 视其为变化的 environment 值，于是每个 `CodeBlockView.body` 重跑 → 每个代码块重新 tree-sitter；新 highlighter 的 query 缓存为空，所以**每帧还要把语言的 highlights 查询重新编译一次**（Swift 语法约 110 ms / Release、约 400 ms / Debug）。
+
+每帧成本（组件级基准，5 / 20 个代码块的文档，每帧 = 解析 + 一个新 highlighter 服务全部代码块）：
+
+| 构建 | 改前 | 改后 | 倍数 |
+|---|---|---|---|
+| Release | 122.2 / 120.3 ms | 0.0016 / 0.0058 ms | ~78,000× / ~21,000× |
+| Debug | 392.9 / 407.8 ms | 0.0027 / 0.0089 ms | ~145,000× / ~46,000× |
+
+视图级计数（Debug，20 个代码块，10 个滚动帧）：改前 `body` 求值 16 次、高亮 **320** 次（每帧都全部重跑）；改后高亮 **0** 次、解析 **0** 次。文档修订（改 1 个代码块）：改后只重高亮 **1** 个块（其余走结果缓存）；切换主题：5 个块全部按新配色重高亮（缓存正确失效）。
+
+单个大代码块（600 行）确实变化时的高亮成本：188 ms → 44 ms（一次遍历解析全部高亮范围，取代每个高亮各自走一遍字符串；查询编译不再重复）。
+
+### 编辑器单词补全：每次查询全表扫描
+
+根因：`rankedWordSuggestions` 每次查询对整个词表做 `lowercased()` + 过滤 + 全量排序——每个键入字符一次（actor 路径），每次光标移动一次（主线程同步路径）。
+
+| 词表 | 前缀命中数 | 改前 / 次 | 改后 / 次 | 倍数 |
+|---|---|---|---|---|
+| 10,000 | 1,011 | 1.90 ms | 0.0079 ms | 239× |
+| 50,000 | 5,000 | 7.59 ms | 0.0271 ms | 280× |
+| 50,000 | 0 | 1.19 ms | 0.0007 ms | 1,644× |
+
+（`swiftc -O` 独立基准。）XCTest 里的 `test_queryLooksOnlyAtThePrefixRange` 用「访问条目数 = 前缀区间长度、未命中 = 0」把算法保证钉死，不靠计时。索引在 actor 执行器上构建（50k 词约 7 ms，仅在词表真的变化时）。
+
+### 顺手修掉的真 bug：本地 git 状态死锁
+
+`LocalGitDiffService.runGit` 先 `waitUntilExit()` 再读 stdout、且从不读 stderr。`git status --porcelain` 输出超过一个管道缓冲（64 KB ≈ 1,000 行）时子进程写阻塞、永不退出：detached task 永久挂起，文件树的 git 状态点与编辑器 gutter 从此不再更新。改用 `ShellCommandRunner`（边运行边排空两条管道，app 内其余 git 调用的既有做法），并加 60 s 上限。回归测试构造约 100 KB 的状态输出：对旧代码在 30 s 超时处失败（`TestTimeoutError`），对新代码 0.83 s 通过。
+
+### 测试
+
+全量 924 测试 0 失败（`xcodebuild test-without-building`，Debug）。新增/扩充 6 个测试文件，均放在既有文件内以避免重新生成 `Treemux.xcodeproj`。
+
+### 审计到但本次未动（后续候选）
+
+- `ShellSession.resolveShellPID` 每 200 ms 在主线程做 `KERN_PROC_ALL` 全表 sysctl + 环境解析，N 个 pane 各扫各的，且对平台二进制（/bin/zsh、/usr/bin/login、/usr/bin/ssh）注定失败仍重试 10 次。
+- `resolveExactTmuxSession` 每 300 ms 起一个 `$SHELL -lc`（登录 shell，完整加载 rc）跑 `tmux list-clients`。
+- `TreemuxGhosttyLogFilter.consume` 逐行 `removeSubrange`（O(chunk²) 搬运）+ 每行一次 `write(2)`。
+- `WorkspaceStore.applyRepositorySnapshot` 排序比较器里 `worktreeOrder.firstIndex(of:)`（O(n² log n)，n 通常 < 50）。
+- `HardenedWebView.updateNSView` 无条件 `loadHTMLString`。
