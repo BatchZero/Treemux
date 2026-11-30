@@ -224,18 +224,6 @@ struct UpdateSettings: Codable, Equatable {
 }
 
 
-/// What happens when a pane whose process is owned by the session daemon is closed.
-enum PaneCloseBehavior: String, Codable, CaseIterable, Identifiable, Equatable {
-    /// Prompt when a program is running in the foreground, otherwise terminate.
-    case ask
-    /// Always leave the process running in the background (re-attach from the sidebar).
-    case keepInBackground
-    /// Always terminate the process.
-    case terminate
-
-    var id: String { rawValue }
-}
-
 /// Session persistence settings. The daemon keeps terminal processes alive when
 /// Treemux quits; panes re-attach on the next launch (research report §6.3–6.7).
 struct SessionSettings: Codable, Equatable {
@@ -245,7 +233,6 @@ struct SessionSettings: Codable, Equatable {
     var keepRunningOnQuit: Bool = true
     /// One-time explanation shown before the first quit with live sessions.
     var showQuitHint: Bool = true
-    var closePaneBehavior: PaneCloseBehavior = .ask
     /// Daemon exits after this many idle minutes (no live sessions, no clients).
     var daemonIdleMinutes: Int = 10
     /// Per-session replay log cap (MiB).
@@ -256,7 +243,7 @@ struct SessionSettings: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case keepSessionsAlive, keepRunningOnQuit, showQuitHint, closePaneBehavior, daemonIdleMinutes, replayLogMiB, remotePersistence
+        case keepSessionsAlive, keepRunningOnQuit, showQuitHint, daemonIdleMinutes, replayLogMiB, remotePersistence
     }
 
     /// Every key is optional on decode so settings files written before the
@@ -266,7 +253,6 @@ struct SessionSettings: Codable, Equatable {
         keepSessionsAlive = try c.decodeIfPresent(Bool.self, forKey: .keepSessionsAlive) ?? true
         keepRunningOnQuit = try c.decodeIfPresent(Bool.self, forKey: .keepRunningOnQuit) ?? true
         showQuitHint = try c.decodeIfPresent(Bool.self, forKey: .showQuitHint) ?? true
-        closePaneBehavior = try c.decodeIfPresent(PaneCloseBehavior.self, forKey: .closePaneBehavior) ?? .ask
         daemonIdleMinutes = try c.decodeIfPresent(Int.self, forKey: .daemonIdleMinutes) ?? 10
         replayLogMiB = try c.decodeIfPresent(Int.self, forKey: .replayLogMiB) ?? 16
         remotePersistence = try c.decodeIfPresent(RemotePersistenceMode.self, forKey: .remotePersistence) ?? .ask

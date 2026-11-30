@@ -358,19 +358,6 @@ private struct SessionSettingsView: View {
             }
 
             Section {
-                Picker("When closing a pane with a running program", selection: $settings.sessions.closePaneBehavior) {
-                    Text("Ask").tag(PaneCloseBehavior.ask)
-                    Text("Keep running in background").tag(PaneCloseBehavior.keepInBackground)
-                    Text("Terminate").tag(PaneCloseBehavior.terminate)
-                }
-                .disabled(!settings.sessions.keepSessionsAlive)
-            } footer: {
-                Text("Kept sessions appear under Background Sessions in the sidebar and can be re-attached or terminated from there.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
                 Picker("Keep remote sessions alive with tmux", selection: $settings.sessions.remotePersistence) {
                     Text("Ask once per server").tag(RemotePersistenceMode.ask)
                     Text("Always when tmux is available").tag(RemotePersistenceMode.always)

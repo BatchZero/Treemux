@@ -19,7 +19,6 @@ struct MainWindowView: View {
                 .navigationSplitViewColumnWidth(min: 180, ideal: 276, max: 400)
         } detail: {
             VStack(spacing: 0) {
-                BackgroundSessionsBanner()
                 if store.selectedWorkspace != nil {
                     WorkspaceDetailView()
                 } else {

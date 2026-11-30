@@ -80,9 +80,6 @@ final class ShellSession: Identifiable {
     @ObservationIgnored private var reattachTask: Task<Void, Never>?
     @ObservationIgnored private var reattachAttempt = 0
     @ObservationIgnored private var lastAttachAt: Date?
-    /// Set while the surface is destroyed on purpose while the session lives
-    /// ("keep in background"): the exit that follows must not re-attach.
-    @ObservationIgnored private var suppressReattach = false
     /// The failure bar's "Retry" re-attaches instead of respawning.
     @ObservationIgnored private var reattachRetryable = false
     /// An attach client that stayed up this long resets the backoff.
@@ -478,30 +475,6 @@ final class ShellSession: Identifiable {
         isReconnecting = false
         activeLaunchBackend = nil
         AgentActivityCoordinator.shared.unregister(id)
-    }
-
-    /// Detaches from the daemon session without killing it ("keep in
-    /// background"): the surface is destroyed, the process keeps running.
-    func detachKeepingDaemonSession() {
-        cancelReattach()
-        suppressReattach = true
-        invalidatePIDResolution()
-        stopActivityPolling()
-        surfaceController.terminateManagedSession()
-        lifecycle = .exited
-        pid = nil
-        isReconnecting = false
-        activeLaunchBackend = nil
-        if let sessionID = daemonSessionID {
-            SessionDaemonController.shared.detachPane(sessionID)
-        }
-        AgentActivityCoordinator.shared.unregister(id)
-    }
-
-    /// Whether closing this pane would orphan a running program (used by the
-    /// "terminate / keep in background" prompt).
-    var needsCloseConfirmation: Bool {
-        hasActiveProcess && needsQuitConfirmation
     }
 
     /// Kills the daemon session (if any) in preparation for a restart.
@@ -912,7 +885,7 @@ final class ShellSession: Identifiable {
     /// is still alive is re-attached with backoff instead of showing "exited".
     private func applyProcessExit(_ exitCode: Int32?) {
         guard lifecycle != .exited else { return }
-        if let sessionID = daemonSessionID, !suppressReattach {
+        if let sessionID = daemonSessionID {
             beginReattach(to: sessionID, attachExitCode: exitCode)
             return
         }
@@ -925,7 +898,7 @@ final class ShellSession: Identifiable {
     /// attached to a session this pane believes it is attached to (the attach
     /// client vanished without libghostty reporting an exit).
     func daemonAttachLost() {
-        guard !isReattaching, lifecycle != .exited, !suppressReattach, let sessionID = daemonSessionID else { return }
+        guard !isReattaching, lifecycle != .exited, let sessionID = daemonSessionID else { return }
         beginReattach(to: sessionID, attachExitCode: nil)
     }
 
@@ -952,7 +925,7 @@ final class ShellSession: Identifiable {
             self.lastAttachExitReason = reason
             SessionDaemonController.log.info("pane \(self.id): attach client of session \(sessionID) went away (code \(attachExitCode.map(String.init) ?? "nil"), reason \(reason ?? "unknown")); attempt \(self.reattachAttempt + 1)")
             let liveness = await SessionDaemonController.shared.sessionLiveness(sessionID)
-            guard !Task.isCancelled, self.daemonSessionID == sessionID, !self.suppressReattach else { return }
+            guard !Task.isCancelled, self.daemonSessionID == sessionID else { return }
             let daemonReachable = liveness != .unknown
             // Unknown (daemon unreachable): the last snapshot decides. The
             // daemon owns the PTY, so an alive snapshot usually means a
@@ -978,7 +951,7 @@ final class ShellSession: Identifiable {
             let delay = delays[self.reattachAttempt]
             self.reattachAttempt += 1
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, self.daemonSessionID == sessionID, !self.suppressReattach else { return }
+            guard !Task.isCancelled, self.daemonSessionID == sessionID else { return }
             self.isReattaching = false
             self.reattach(to: sessionID)
         }
