@@ -9,7 +9,13 @@
 //  synchronously on idle exit / SIGTERM.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 /// Persisted form of a session. Alive or not, every known session has one so
@@ -93,7 +99,7 @@ final class SessionRegistry {
             lock.unlock()
         }
         let sessionID = id ?? UUID()
-        let session = try DaemonSession(id: sessionID, backend: backend, binding: binding, rows: rows, cols: cols, logMiB: logMiB)
+        let session = try DaemonSession(id: sessionID, backend: backend, binding: binding, rows: rows, cols: cols, logMiB: logMiB, stateDirectory: stateDirectory)
         session.start(hooks: makeHooks())
         lock.lock()
         sessions[sessionID] = session

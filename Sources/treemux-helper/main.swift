@@ -6,7 +6,13 @@
 //
 //    treemux-helper server [--state-dir <dir>] [--debug] [--idle-minutes N]
 //                          [--log-mib M] [--app-version V]
+//    treemux-helper server install <ssh-target> [-i <identity>] [-p <port>]
+//                          [--binaries-dir <dir>] [--app-version <v>]
+//                          install / upgrade Treemux Server on a remote host
+//    treemux-helper server uninstall <ssh-target> [...]   remove it
 //    treemux-helper attach <sessionID> [...]          (see AttachClient.swift)
+//    treemux-helper attach <sessionID> --relay [--spawn <base64>] [...]
+//                          remote end of an ssh relay (see RelayClient.swift)
 //    treemux-helper list   [...]                      SESSIONS JSON on stdout
 //    treemux-helper kill   <sessionID> [...]
 //    treemux-helper ping   [...]
@@ -18,7 +24,13 @@
 //  3 (server) another daemon holds the lock.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 // MARK: - Entry
@@ -59,8 +71,13 @@ final class HelperCLI {
         commands:
           server   [--state-dir <dir>] [--debug] [--idle-minutes N] [--log-mib M] [--app-version V]
                    run the daemon that owns the PTYs (exits by itself when idle)
+          server   install <ssh-target> [-i <identity>] [-p <port>] [--binaries-dir <dir>] [--app-version <v>]
+          server   uninstall <ssh-target> [...]
+                   install / upgrade / remove Treemux Server on a remote Linux host
           attach   <sessionID> [--state-dir <dir>] [--debug] [--socket <path>]
                    byte pump libghostty runs inside its own PTY
+          attach   <sessionID> --relay [--spawn <base64>] [--state-dir <dir>] [...]
+                   frame pump over stdio: the remote end of an ssh relay
           list     [--state-dir <dir>] [--debug] [--socket <path>]
                    print the daemon's sessions as JSON
           kill     <sessionID> [...]
@@ -68,8 +85,12 @@ final class HelperCLI {
           ping     [...]
                    check that the daemon answers
           spawn    [--exec <path>] [--arg <v>]... [--env K=V]... [--cwd <dir>]
-                   [--rows R] [--cols C] [--name <displayName>] [...]
-                   create a session and print SPAWNED as JSON
+                   [--rows R] [--cols C] [--name <displayName>]
+                   [--backend-json <DaemonSpawnBackend JSON>] [--session <id>] [...]
+                   create a session and print SPAWNED as JSON (`--backend-json`
+                   replaces --exec/--arg/... and is how ssh-relay sessions are
+                   expressed; --session picks the id, which must equal the
+                   `--session` inside the relay command)
           send     <sessionID> <text> [--newline] [...]
                    type text into a session (\\n, \\t, \\e, \\xNN escapes are decoded)
           events   [--session <id>] [--count N] [--timeout S] [...]
@@ -88,10 +109,10 @@ final class HelperCLI {
 
     private static let valueOptions: Set<String> = [
         "state-dir", "app-version", "socket", "idle-minutes", "log-mib",
-        "exec", "arg", "env", "cwd", "rows", "cols", "name",
-        "session", "count", "timeout", "state",
+        "exec", "arg", "env", "cwd", "rows", "cols", "name", "backend-json",
+        "session", "count", "timeout", "state", "spawn", "binaries-dir",
     ]
-    private static let flagOptions: Set<String> = ["debug", "help", "version", "newline"]
+    private static let flagOptions: Set<String> = ["debug", "help", "version", "newline", "relay"]
 
     private let environment: [String: String]
     private let stdout = FileHandle.standardOutput
@@ -219,6 +240,38 @@ final class HelperCLI {
     // MARK: - server
 
     private func runServer(_ parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
+        let rest = parsed.positionals.dropFirst()
+        if let sub = rest.first, sub == "install" || sub == "uninstall" {
+            var options = ServerInstaller.Options(
+                target: "", port: nil, identityFile: nil,
+                binariesDirectory: parsed.value("binaries-dir"),
+                appVersion: parsed.value("app-version") ?? global.appVersion,
+                uninstall: sub == "uninstall"
+            )
+            var tokens = Array(rest.dropFirst())
+            while let token = tokens.first {
+                tokens.removeFirst()
+                switch token {
+                case "-i", "-p":
+                    guard let value = tokens.first else {
+                        stderr("treemux-helper server \(sub): \(token) needs a value")
+                        return 2
+                    }
+                    tokens.removeFirst()
+                    if token == "-i" { options.identityFile = value } else { options.port = Int(value) }
+                default:
+                    if options.target.isEmpty { options.target = token } else {
+                        stderr("treemux-helper server \(sub): unexpected argument \(token)")
+                        return 2
+                    }
+                }
+            }
+            guard !options.target.isEmpty else {
+                stderr("treemux-helper server \(sub): needs an ssh target")
+                return 2
+            }
+            return ServerInstaller.run(options)
+        }
         DaemonLog.isDebug = global.debug
         var configuration = DaemonConfiguration(stateDirectory: global.stateDirectory)
         configuration.appVersion = global.appVersion
@@ -235,12 +288,17 @@ final class HelperCLI {
 
     private func runAttach(sessionID: String, parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
         var arguments = [sessionID]
+        if parsed.has("relay") { arguments.append("--relay") }
+        if let spawn = parsed.value("spawn") { arguments += ["--spawn", spawn] }
         if global.debug { arguments.append("--debug") }
         if let path = parsed.value("state-dir"), !path.isEmpty {
             arguments += ["--state-dir", path]
         }
         if let socket = parsed.value("socket") {
             arguments += ["--socket", socket]
+        }
+        if parsed.has("relay") {
+            return RelayClient.run(arguments: arguments)
         }
         if environment["TREEMUX_APP_VERSION"] == nil {
             setenv("TREEMUX_APP_VERSION", global.appVersion, 0)
@@ -433,11 +491,11 @@ final class HelperCLI {
 
     private func runSpawn(_ parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
         do {
-            let backend = try spawnBackend(parsed)
+            let backend = try Self.spawnBackend(parsed, environment: environment)
             let client = try connect(parsed, global: global)
             defer { client.close() }
             let message = SpawnMessage(
-                sessionID: nil,
+                sessionID: parsed.value("session").flatMap(UUID.init(uuidString:)),
                 backend: backend,
                 binding: nil,
                 rows: UInt16(clamping: max(1, parsed.int("rows") ?? 24)),
@@ -455,7 +513,15 @@ final class HelperCLI {
 
     /// `--exec` defaults to the user's login shell; the environment is the
     /// caller's (the daemon drops TMUX / STY / ZELLIJ*) plus `--env` overrides.
-    private func spawnBackend(_ parsed: ParsedOptions) throws -> DaemonSpawnBackend {
+    /// `--backend-json` replaces all of that with a complete backend record
+    /// (relay transports are easier to express as JSON than as flags).
+    static func spawnBackend(_ parsed: ParsedOptions, environment: [String: String]) throws -> DaemonSpawnBackend {
+        if let json = parsed.value("backend-json") {
+            guard let backend = try? JSONDecoder().decode(DaemonSpawnBackend.self, from: Data(json.utf8)) else {
+                throw UsageError(description: "--backend-json must be a DaemonSpawnBackend JSON object")
+            }
+            return backend
+        }
         let executable: String
         var arguments: [String] = []
         if let exec = parsed.value("exec") {
@@ -465,7 +531,7 @@ final class HelperCLI {
             executable = environment["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
             arguments = ["-l"]
         }
-        var environment = self.environment
+        var environment = environment
         for entry in parsed.values["env"] ?? [] {
             guard let equals = entry.firstIndex(of: "="), equals != entry.startIndex else {
                 throw UsageError(description: "--env expects KEY=VALUE, got \(entry)")

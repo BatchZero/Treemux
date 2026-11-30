@@ -15,7 +15,11 @@
 //  test bundle. It must stay free of UI frameworks and of any other app code.
 //
 
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 /// One parsed OSC 7577 report.

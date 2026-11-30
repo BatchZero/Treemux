@@ -3491,36 +3491,6 @@
         }
       }
     },
-    "Keep remote sessions alive with tmux": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 tmux 保持远程会话"
-          }
-        }
-      }
-    },
-    "Ask once per server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每台服务器询问一次"
-          }
-        }
-      }
-    },
-    "Always when tmux is available": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只要有 tmux 就启用"
-          }
-        }
-      }
-    },
     "Never": {
       "localizations": {
         "zh-Hans": {
@@ -3531,52 +3501,12 @@
         }
       }
     },
-    "SSH panes run inside a treemux-managed tmux session on the server, so they survive network changes, sleep and restarts. Treemux uses its own tmux server (-L treemux) and ignores your tmux configuration. Servers without tmux are left untouched.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SSH 面板会在服务器上运行于一个由 Treemux 管理的 tmux 会话中，因此可以经受网络切换、休眠与重启。Treemux 使用独立的 tmux 服务（-L treemux）并忽略你自己的 tmux 配置。没有 tmux 的服务器不受影响。"
-          }
-        }
-      }
-    },
     "Keep sessions on “%@” alive with tmux?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "使用 tmux 保持「%@」上的会话？"
-          }
-        }
-      }
-    },
-    "tmux is available on this server. Treemux can run each SSH pane inside its own tmux session so remote terminals survive network changes, sleep and restarts of Treemux. Treemux uses a separate tmux server and ignores your tmux configuration.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此服务器上有 tmux。Treemux 可以让每个 SSH 面板运行在各自的 tmux 会话中，这样远程终端就能经受网络切换、休眠以及 Treemux 重启。Treemux 会使用独立的 tmux 服务，并忽略你的 tmux 配置。"
-          }
-        }
-      }
-    },
-    "Enable for this server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在此服务器上启用"
-          }
-        }
-      }
-    },
-    "Not now": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂不"
           }
         }
       }
@@ -3617,6 +3547,136 @@
           "stringUnit": {
             "state": "translated",
             "value": "终端进程由 Treemux 会话守护进程持有，退出 Treemux 后仍在运行；下次启动 Treemux 时它们会原样回到各自的面板中。此提示只显示一次。"
+          }
+        }
+      }
+    },
+    "This server has no Treemux Server. tmux can keep remote sessions alive across network changes, sleep and restarts. Installing Treemux Server gives you reconnect from the same place, screen replay and AI status as well.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器没有 Treemux Server。tmux 可以让远程会话在断网、休眠和重启后继续；安装 Treemux Server 还能获得原地重连、屏幕回放和 AI 状态等完整能力。"
+          }
+        }
+      }
+    },
+    "Use tmux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 tmux"
+          }
+        }
+      }
+    },
+    "Install Treemux Server…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Treemux Server…"
+          }
+        }
+      }
+    },
+    "Don’t keep sessions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不保持会话"
+          }
+        }
+      }
+    },
+    "No Treemux Server or tmux on %@. Sessions on this server won’t survive disconnects.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上没有 Treemux Server 也没有 tmux，此服务器上的会话在断开后无法保留。"
+          }
+        }
+      }
+    },
+    "Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux Server 让远程终端持续运行，并支持原地重连、屏幕回放和 AI 状态显示。"
+          }
+        }
+      }
+    },
+    "Keep remote sessions alive": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持远程会话"
+          }
+        }
+      }
+    },
+    "Ask once per server about tmux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每台服务器询问一次是否使用 tmux"
+          }
+        }
+      }
+    },
+    "Always use tmux when available": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 tmux 时总是使用"
+          }
+        }
+      }
+    },
+    "SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器上安装了 Treemux Server 时 SSH 面板会自动使用它（原地重连、屏幕回放、AI 状态）；只有 tmux 的服务器使用 Treemux 自己管理的 tmux 会话（-L treemux，忽略你的 tmux 配置）；两者都没有的服务器使用普通 ssh。"
+          }
+        }
+      }
+    },
+    "The session daemon helper is not available.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话守护进程 helper 不可用。"
+          }
+        }
+      }
+    },
+    "Treemux Server installed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux Server 已安装"
+          }
+        }
+      }
+    },
+    "Could not install Treemux Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法安装 Treemux Server"
           }
         }
       }

@@ -86,6 +86,15 @@ targets:
           if [ -n "${CODE_SIGN_IDENTITY:-}" ]; then
             /usr/bin/codesign --force --sign "$CODE_SIGN_IDENTITY" --preserve-metadata=entitlements "$HELPERS/treemux-helper"
           fi
+          # Treemux Server for Linux hosts (`treemux-helper server install` uploads
+          # these): produced by scripts/build-linux-helper.sh --static --arch <a>
+          # --output dist/linux. Optional — without them the installer explains
+          # where to get the binary. Resources, not Helpers: ELF binaries must
+          # not be treated as nested code by codesign.
+          if [ -d "$SRCROOT/dist/linux" ]; then
+            mkdir -p "$CONTENTS/Resources/linux-server"
+            rsync -a "$SRCROOT/dist/linux/" "$CONTENTS/Resources/linux-server/"
+          fi
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/treemux-helper
         outputFiles:

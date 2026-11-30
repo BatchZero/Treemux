@@ -9,7 +9,13 @@
 //  generations can be interleaved safely.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 enum DaemonLog {
@@ -58,7 +64,7 @@ enum DaemonLog {
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
             var offset = 0
             while offset < data.count {
-                let n = Darwin.write(STDERR_FILENO, base + offset, data.count - offset)
+                let n = Sys.write(STDERR_FILENO, base + offset, data.count - offset)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return

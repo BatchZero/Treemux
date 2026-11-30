@@ -48,6 +48,53 @@ struct DaemonSpawnBackend: Codable, Equatable, Hashable, Sendable {
     var environment: [String: String]
     var workingDirectory: String?
     var displayName: String
+
+    /// `DaemonSpawnBackend.transportRelay`: the daemon does not open a PTY but
+    /// runs `relayCommand` — an ssh client whose remote end is
+    /// `treemux-helper attach --relay` speaking the frame protocol on stdio
+    /// (Treemux Server on a remote host, handoff §5 W1). Nil / absent = PTY.
+    var transport: String?
+    /// Full argv of the relay process (relay transport only).
+    var relayCommand: [String]?
+    /// One-shot `ssh <host> treemux-helper kill <id>` used to terminate the
+    /// remote session when the relay link is down (relay transport only).
+    var relayKillCommand: [String]?
+
+    static let transportRelay = "ssh-relay"
+
+    init(
+        executable: String, arguments: [String], environment: [String: String],
+        workingDirectory: String?, displayName: String,
+        transport: String? = nil, relayCommand: [String]? = nil, relayKillCommand: [String]? = nil
+    ) {
+        self.executable = executable
+        self.arguments = arguments
+        self.environment = environment
+        self.workingDirectory = workingDirectory
+        self.displayName = displayName
+        self.transport = transport
+        self.relayCommand = relayCommand
+        self.relayKillCommand = relayKillCommand
+    }
+
+    var isRelay: Bool { transport == Self.transportRelay && relayCommand != nil }
+
+    /// `RemoteRelay.sessionPlaceholder` (`{session}`) in the relay commands is
+    /// replaced by the daemon with the session's UUID, so the local and the
+    /// remote session ids match (KILL through the relay targets its own session).
+    static let relaySessionPlaceholder = "{session}"
+
+    static func substitute(_ command: [String], sessionID: UUID) -> [String] {
+        command.map { $0.replacingOccurrences(of: relaySessionPlaceholder, with: sessionID.uuidString) }
+    }
+
+    func relayCommand(resolving sessionID: UUID) -> [String]? {
+        relayCommand.map { DaemonSpawnBackend.substitute($0, sessionID: sessionID) }
+    }
+
+    func relayKillCommand(resolving sessionID: UUID) -> [String]? {
+        relayKillCommand.map { DaemonSpawnBackend.substitute($0, sessionID: sessionID) }
+    }
 }
 
 /// Where a session is displayed in the GUI.
@@ -112,6 +159,9 @@ enum DaemonEventType: String, Codable, Sendable {
     case programResume
     case foregroundChanged
     case exited
+    /// Relay transport only: the link to the remote server changed
+    /// (`state`: `connecting` / `connected` / `disconnected`).
+    case relayStateChanged
 }
 
 /// `EVENT` — one daemon-side event. Only the fields relevant to `type` are set.
