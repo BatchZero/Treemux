@@ -34,3 +34,31 @@ final class DataURIImageTests: XCTestCase {
         XCTAssertNil(DataURIImage.decode(URL(string: "data:application/pdf;base64,\(html)")))
     }
 }
+
+/// Decoding is memoized per URI, because MarkdownUI asks again on every rebuild.
+final class DataURIImageCacheTests: XCTestCase {
+    private let pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+    func test_repeatedDecodeReturnsTheCachedImage() {
+        let url = URL(string: "data:image/png;base64,\(pngBase64)")!
+        let first = DataURIImage.decode(url)
+        XCTAssertNotNil(first)
+        for _ in 0..<20 {
+            XCTAssertTrue(DataURIImage.decode(url) === first, "the decoded image must be reused")
+        }
+    }
+
+    /// The MIME type is matched case-insensitively (the scheme and the
+    /// `;base64` marker are not, exactly as before the cache).
+    func test_imageTypePrefixIsCaseInsensitive() {
+        let url = URL(string: "data:IMAGE/PNG;base64,\(pngBase64)")
+        XCTAssertNotNil(DataURIImage.decode(url))
+    }
+
+    func test_failedDecodesAreNotCachedAsImages() {
+        let url = URL(string: "data:image/png;base64,!!!notbase64")
+        XCTAssertNil(DataURIImage.decode(url))
+        XCTAssertNil(DataURIImage.decode(url))
+    }
+}
