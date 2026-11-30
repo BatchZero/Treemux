@@ -1,7 +1,7 @@
 # 会话持久化与 AI 感知：交接文档（供后续 Agent 继续）
 
 - 日期：2026-11-30
-- 状态：Phase 0 / 1 / 2 / 3 已合并进 `main`（`891892d`）；本文档是**唯一权威的交接入口**，后续 Agent 请先完整阅读本文件，再读它引用的资料。
+- 状态：Phase 0 / 1 / 2 / 3 已合并进 `main`（`891892d`）；**W3（4e761fc）、W2（d14ab49）、W1（b6e8fdb）也已完成合并**，剩余事项见 §5 各节末尾的"未做"。本文档是**唯一权威的交接入口**，后续 Agent 请先完整阅读本文件，再读它引用的资料。
 - 依据的研究报告：`docs/research/2026-11-30-session-persistence-and-agent-awareness/README.md`（下称"报告"），子调研在 `raw/`。
 - 实现记录：`docs/plans/2026-11-30-agent-awareness-phase0.md`、`docs/plans/2026-11-30-session-daemon-phase1.md`、`docs/plans/2026-11-30-program-resume-remote-phase2.md`。
 - 真机集成脚本：`scripts/tests/treemux_helper_integration.py`。
@@ -191,9 +191,13 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 ## 6. 提交记录（main）
 
 ```
-(本分支) merge: W1 — remote Treemux Server (Linux build, ssh relay, probe/policy, install CLI)
+(本提交) merge: handoff log + W1 verification notes
+b6e8fdb merge: W1 — remote Treemux Server (Linux build, ssh relay, probe/policy, install CLI)
+440b895 feat(sessions): remote Treemux Server — Linux build, ssh relay, probe/policy, install CLI (W1)
 d14ab49 merge: W2 — simplify session close (D2/D3/D4)
+6b2e643 refactor(sessions): simplify session close — D2/D3/D4 (W2)
 4e761fc merge: W3 — attach-client exit diagnostics and self-healing
+27ff308 fix(sessions): attach-client exit diagnostics and self-healing (W3)
 3c074c6 merge: session persistence handoff document
 891892d merge: Phase 2/3 — program resume, remote tmux, activity view, helper CLI
 938d4b4 feat(sessions): program resume (OSC 7577), daemon-side foreground events, activity view, remote tmux persistence, helper CLI
