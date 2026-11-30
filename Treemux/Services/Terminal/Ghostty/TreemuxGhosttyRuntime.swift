@@ -270,44 +270,103 @@ final class TreemuxGhosttyRuntime: NSObject {
         }
     }
 
+    /// Ghostty 1.4 clipboard read entry point. libghostty asks for specific MIME
+    /// representations (Kitty clipboard protocol) and optionally a listing of
+    /// the available types. Only a `.started` result keeps the request state
+    /// alive on the libghostty side, so every other result must NOT complete.
     nonisolated fileprivate static func readClipboard(
         _ userdata: UnsafeMutableRawPointer?,
         location: ghostty_clipboard_e,
-        state: UnsafeMutableRawPointer?
-    ) -> Bool {
+        state: UnsafeMutableRawPointer?,
+        mimes: UnsafePointer<UnsafePointer<CChar>?>?,
+        mimesLen: Int,
+        list: Bool
+    ) -> ghostty_clipboard_read_result_e {
         let controllerAddress = pointerAddress(userdata)
         let stateAddress = pointerAddress(state)
         return onMainSync {
             guard let controller = controller(fromAddress: controllerAddress),
-                  let pasteboard = treemuxGhosttyPasteboard(for: location),
-                  let value = pasteboard.treemuxGhosttyBestString else {
-                return false
+                  let surface = controller.currentSurface,
+                  let pasteboard = treemuxGhosttyPasteboard(for: location) else {
+                return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
             }
 
-            controller.completeClipboardRequest(
-                value,
-                state: pointer(from: stateAddress),
-                confirmed: false
+            // Gather the representation for each requested MIME type that the
+            // pasteboard can serve. Only requested representations are read so
+            // unrelated (potentially large) clipboard contents are never loaded.
+            var contents: [TreemuxGhosttyClipboardPayload] = []
+            var seen = Set<String>()
+            if let mimes {
+                for index in 0..<mimesLen {
+                    guard let pointer = mimes[index] else { continue }
+                    let mime = String(cString: pointer)
+                    guard !seen.contains(mime) else { continue }
+                    seen.insert(mime)
+                    guard let data = pasteboard.treemuxGhosttyData(forMime: mime) else { continue }
+                    contents.append(TreemuxGhosttyClipboardPayload(mimeType: mime, data: data))
+                }
+            }
+
+            // The listing of available types is only gathered when requested.
+            let available = list ? pasteboard.treemuxGhosttyAvailableMimes() : []
+
+            // Nothing to serve and no listing requested: nothing to complete with.
+            if contents.isEmpty && !list {
+                return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
+            }
+
+            treemuxGhosttyCompleteClipboardRequest(
+                surface,
+                contents: contents,
+                available: available,
+                state: pointer(from: stateAddress)
             )
-            return true
+            return GHOSTTY_CLIPBOARD_READ_STARTED
         }
     }
 
+    /// Called by libghostty when a read attempted by `readClipboard` requires
+    /// user confirmation (paste protection, OSC 52 / Kitty permission). The
+    /// payload holds exactly what the user is about to disclose; it must be
+    /// copied because the confirmation is asynchronous.
     nonisolated fileprivate static func confirmReadClipboard(
         _ userdata: UnsafeMutableRawPointer?,
-        string: UnsafePointer<CChar>?,
+        confirm: UnsafePointer<ghostty_clipboard_confirm_s>?,
         state: UnsafeMutableRawPointer?,
         request: ghostty_clipboard_request_e
     ) {
-        guard let string else { return }
-        let text = String(cString: string)
         let controllerAddress = pointerAddress(userdata)
         let stateAddress = pointerAddress(state)
+
+        // Without a payload there is nothing to approve: deny so the pending
+        // request is resolved instead of leaking its state in libghostty.
+        guard let confirm else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let controller = controller(fromAddress: controllerAddress),
+                          let surface = controller.currentSurface else { return }
+                    ghostty_surface_deny_clipboard_request(surface, pointer(from: stateAddress))
+                }
+            }
+            return
+        }
+
+        let payload = confirm.pointee
+        let contents = TreemuxGhosttyClipboardPayload.copy(payload.contents, count: payload.contents_len)
+        var available: [String] = []
+        if let pointers = payload.available {
+            for index in 0..<payload.available_len {
+                guard let pointer = pointers[index] else { continue }
+                available.append(String(cString: pointer))
+            }
+        }
+
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard let controller = controller(fromAddress: controllerAddress) else { return }
                 controller.confirmClipboardRead(
-                    text: text,
+                    contents: contents,
+                    available: available,
                     state: pointer(from: stateAddress),
                     request: request
                 )
@@ -324,11 +383,8 @@ final class TreemuxGhosttyRuntime: NSObject {
     ) {
         guard let content, count > 0 else { return }
 
-        let items = (0..<count).compactMap { index -> TreemuxGhosttyClipboardPayload? in
-            let entry = content[index]
-            guard let mime = entry.mime, let data = entry.data else { return nil }
-            return TreemuxGhosttyClipboardPayload(mimeType: String(cString: mime), text: String(cString: data))
-        }
+        // Since Ghostty 1.4 `data` is length-delimited, not NUL-terminated.
+        let items = TreemuxGhosttyClipboardPayload.copy(content, count: count)
         guard !items.isEmpty else { return }
 
         if confirm {
@@ -429,18 +485,22 @@ nonisolated private func treemuxGhosttyActionCallback(
 nonisolated private func treemuxGhosttyReadClipboardCallback(
     _ userdata: UnsafeMutableRawPointer?,
     _ location: ghostty_clipboard_e,
-    _ state: UnsafeMutableRawPointer?
-) -> Bool {
-    TreemuxGhosttyRuntime.readClipboard(userdata, location: location, state: state)
+    _ state: UnsafeMutableRawPointer?,
+    _ mimes: UnsafePointer<UnsafePointer<CChar>?>?,
+    _ mimesLen: Int,
+    _ list: Bool
+) -> ghostty_clipboard_read_result_e {
+    TreemuxGhosttyRuntime.readClipboard(
+        userdata, location: location, state: state, mimes: mimes, mimesLen: mimesLen, list: list)
 }
 
 nonisolated private func treemuxGhosttyConfirmReadClipboardCallback(
     _ userdata: UnsafeMutableRawPointer?,
-    _ string: UnsafePointer<CChar>?,
+    _ confirm: UnsafePointer<ghostty_clipboard_confirm_s>?,
     _ state: UnsafeMutableRawPointer?,
     _ request: ghostty_clipboard_request_e
 ) {
-    TreemuxGhosttyRuntime.confirmReadClipboard(userdata, string: string, state: state, request: request)
+    TreemuxGhosttyRuntime.confirmReadClipboard(userdata, confirm: confirm, state: state, request: request)
 }
 
 nonisolated private func treemuxGhosttyWriteClipboardCallback(

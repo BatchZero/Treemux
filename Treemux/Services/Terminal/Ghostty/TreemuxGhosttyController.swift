@@ -300,15 +300,32 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
 
     // MARK: - Clipboard
 
-    func completeClipboardRequest(_ text: String, state: UnsafeMutableRawPointer?, confirmed: Bool) {
+    /// Completes a pending clipboard read request. `confirmed`/`remember`
+    /// mirror `ghostty_clipboard_complete_s` (Ghostty 1.4+).
+    func completeClipboardRequest(
+        contents: [TreemuxGhosttyClipboardPayload],
+        available: [String] = [],
+        state: UnsafeMutableRawPointer?,
+        confirmed: Bool = false,
+        remember: Bool = false
+    ) {
         guard let surface = currentSurface else { return }
-        text.withCString { pointer in
-            ghostty_surface_complete_clipboard_request(surface, pointer, state, confirmed)
-        }
+        treemuxGhosttyCompleteClipboardRequest(
+            surface,
+            contents: contents,
+            available: available,
+            state: state,
+            confirmed: confirmed,
+            remember: remember
+        )
     }
 
+    /// Shows the confirmation dialog for a clipboard read. `contents` is a
+    /// copy of exactly what the user is about to disclose, handed over by
+    /// libghostty; the clipboard is never re-read.
     func confirmClipboardRead(
-        text: String,
+        contents: [TreemuxGhosttyClipboardPayload],
+        available: [String],
         state: UnsafeMutableRawPointer?,
         request: ghostty_clipboard_request_e
     ) {
@@ -327,21 +344,23 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
-        alert.accessoryView = TreemuxClipboardPreviewView(text: text)
+        let previewText = contents.first(where: \.isPlainText)?.text ?? contents.first?.text ?? ""
+        alert.accessoryView = TreemuxClipboardPreviewView(text: previewText)
 
         let response = alert.runModal()
+        guard let surface = currentSurface else { return }
         if response == .alertFirstButtonReturn {
-            completeClipboardRequest(text, state: state, confirmed: true)
+            completeClipboardRequest(
+                contents: contents,
+                available: available,
+                state: state,
+                confirmed: true
+            )
         } else {
-            completeClipboardRequest("", state: state, confirmed: false)
+            // Denying must go through the dedicated API: completing with
+            // `confirmed: false` would re-enter this confirmation callback.
+            ghostty_surface_deny_clipboard_request(surface, state)
         }
-    }
-
-    func confirmClipboardWrite(text: String, location: ghostty_clipboard_e) {
-        confirmClipboardWrite(
-            items: [TreemuxGhosttyClipboardPayload(mimeType: "text/plain;charset=utf-8", text: text)],
-            location: location
-        )
     }
 
     func confirmClipboardWrite(items: [TreemuxGhosttyClipboardPayload], location: ghostty_clipboard_e) {
