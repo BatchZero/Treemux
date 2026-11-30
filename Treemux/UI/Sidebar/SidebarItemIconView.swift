@@ -7,10 +7,25 @@ import SwiftUI
 
 // MARK: - Activity Indicator State
 
-/// Two-state activity indicator for sidebar icons.
+/// Activity indicator for sidebar icons.
 enum SidebarIconActivityIndicator: Equatable {
     case none
     case working   // Static dot — terminal sessions are running
+    /// Unviewed agent attention (blocked / error / done). Overrides `.working`
+    /// when both apply; tone drives the badge color.
+    case attention(AgentAttentionKind)
+
+    /// Theme-token color for the attention tone. Rows call this because the
+    /// hosted badge view cannot read `ThemeManager` from the environment.
+    @MainActor
+    func attentionColor(theme: ThemeManager) -> Color {
+        switch self {
+        case .attention(.blocked): return theme.warningColor
+        case .attention(.error): return theme.dangerColor
+        case .attention: return theme.successColor
+        case .none, .working: return .clear
+        }
+    }
 }
 
 // MARK: - Icon View
@@ -27,6 +42,9 @@ struct SidebarItemIconView: View {
     /// Ring color for the activity badge. Threaded from the row (which holds the
     /// theme) because this subtree is NSHostingView-hosted without ThemeManager.
     var activityRingColor: Color = .clear
+    /// Fill for the attention badge (theme warning / danger / success). Also
+    /// threaded from the row; see `activityRingColor`.
+    var attentionColor: Color = .clear
 
     private var palette: SidebarIconPaletteDescriptor {
         icon.palette.descriptor
@@ -52,9 +70,16 @@ struct SidebarItemIconView: View {
                         .strokeBorder(palette.border, lineWidth: 1)
                 )
 
-            if activityIndicator == .working {
+            switch activityIndicator {
+            case .working:
                 SidebarIconActivityBadge(size: size, palette: activityPalette, ringColor: activityRingColor)
                     .offset(x: 2, y: 2)
+            case .attention:
+                SidebarIconActivityBadge(size: size, palette: activityPalette, ringColor: activityRingColor)
+                    .overlay(Circle().fill(attentionColor))
+                    .offset(x: 2, y: 2)
+            case .none:
+                EmptyView()
             }
         }
         .frame(width: size + 2, height: size + 2)

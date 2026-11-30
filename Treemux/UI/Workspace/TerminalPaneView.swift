@@ -118,11 +118,14 @@ struct TerminalPaneView: View {
             .help("Reconnect Pane")
             .accessibilityLabel("Reconnect Pane")
 
+            // Agent / command status: tool icon + state ring, message as tooltip.
+            AgentStatusBadge(activity: session.activity)
+
             // Close button
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(isCloseHovered ? .primary : .secondary)
+                    .foregroundStyle(isCloseHovered ? theme.textPrimary : theme.textSecondary)
                     .frame(width: 16, height: 16)
                     .background(
                         Circle()
@@ -169,9 +172,10 @@ struct TerminalPaneView: View {
                 .background(theme.accentColor.opacity(0.12), in: Capsule())
             }
 
-            Text(session.title)
+            Text(session.displayTitle)
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
+                .help(session.title)
 
             Spacer()
 
@@ -226,16 +230,17 @@ struct TerminalPaneView: View {
         }
     }
 
+    /// Lifecycle dot, mapped onto theme tokens (never hard-coded colors).
     private var statusColor: Color {
         switch session.lifecycle {
         case .running:
-            return .green
+            return theme.successColor
         case .starting:
-            return .yellow
+            return theme.warningColor
         case .exited:
-            return .red
+            return theme.dangerColor
         case .idle:
-            return .gray
+            return theme.textMuted
         }
     }
 

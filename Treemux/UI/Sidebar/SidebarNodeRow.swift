@@ -98,7 +98,8 @@ struct WorkspaceRowContent: View {
                 size: 22,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
-                activityRingColor: theme.sidebarBackground
+                activityRingColor: theme.sidebarBackground,
+                attentionColor: activityIndicator.attentionColor(theme: theme)
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(workspace.name)
@@ -167,7 +168,8 @@ struct WorktreeRowContent: View {
                 usesCircularShape: true,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
-                activityRingColor: theme.sidebarBackground
+                activityRingColor: theme.sidebarBackground,
+                attentionColor: activityIndicator.attentionColor(theme: theme)
             )
             .frame(width: 24, alignment: .leading)
             Text(worktree.branch ?? worktree.path.lastPathComponent)

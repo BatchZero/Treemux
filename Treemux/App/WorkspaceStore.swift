@@ -266,6 +266,31 @@ final class WorkspaceStore {
         loadWorkspaceState()
         ensureBuiltInDefaultTerminal()
         startRemoteWorkspaceRefreshScheduler()
+        AgentActivityCoordinator.shared.store = self
+    }
+
+    // MARK: - Pane Routing (notifications)
+
+    /// Name of the workspace owning the given pane, for notification grouping.
+    func workspaceName(containingPane paneID: UUID) -> String? {
+        workspaces.first { $0.locatePane(paneID) != nil }?.name
+    }
+
+    /// Selects the workspace / worktree / tab that owns `paneID`, then focuses
+    /// the pane. Entry point for notification taps and the activity view.
+    func revealPane(_ paneID: UUID) {
+        guard let workspace = workspaces.first(where: { $0.locatePane(paneID) != nil }),
+              let location = workspace.locatePane(paneID) else { return }
+        if workspace.activeWorktreePath != location.worktreePath {
+            workspace.switchToWorktree(location.worktreePath)
+        }
+        selectedWorkspaceID = workspace.id
+        workspace.selectTab(location.tabID)
+        // The session controller may need a run-loop turn to attach its view
+        // after the tab switch; focus on the next pass so it lands.
+        DispatchQueue.main.async {
+            workspace.controller(forTabID: location.tabID, worktreePath: location.worktreePath).focus(paneID)
+        }
     }
 
     /// Suspends until the launch-time local git inspection has populated each
