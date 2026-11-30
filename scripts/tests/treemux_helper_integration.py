@@ -259,8 +259,14 @@ try:
         mine_a = [s for s in lst_a["sessions"] if s["sessionID"].upper() == sid_r][0]
     assert mine_a["alive"] is False, ("A must report the relayed session dead", mine_a)
     print("relay: kill through the relay ok")
-    # stop daemon B (started on demand) so the test leaves nothing behind
+    # stop daemon B (started on demand) so the test leaves nothing behind:
+    # it only exits on idle, so SIGTERM the exact process by its state dir.
     subprocess.run([HELPER, "kill", sid_r, "--state-dir", STATE2], capture_output=True)
+    pl = subprocess.run(["pgrep", "-f", "server --state-dir " + STATE2], capture_output=True, text=True)
+    for pid in pl.stdout.split():
+        try: os.kill(int(pid), signal.SIGTERM)
+        except ProcessLookupError: pass
+    time.sleep(0.5)
     shutil.rmtree(STATE2, ignore_errors=True)
 
     # 15. idle exit: no sessions, no clients → exits within ~90 s (timer ticks every 30 s)
