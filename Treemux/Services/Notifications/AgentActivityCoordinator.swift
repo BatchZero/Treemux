@@ -51,6 +51,46 @@ final class AgentActivityCoordinator {
         sessionActivityDidChange()
     }
 
+    // MARK: - Activity list
+
+    /// One row of the Activity view.
+    struct Entry: Identifiable, Equatable {
+        var id: UUID { paneID }
+        var paneID: UUID
+        var title: String
+        var workspaceName: String
+        var tool: AgentTool?
+        var status: AgentStatusRecord?
+        var attention: AgentAttentionKind?
+        var bellPending: Bool
+    }
+
+    /// Live panes that are working or need attention, blocked first.
+    func entries() -> [Entry] {
+        let priority: (Entry) -> Int = { entry in
+            switch entry.attention {
+            case .blocked: return 3
+            case .error: return 2
+            case .done, .longCommand: return 1
+            case nil: return entry.status?.state == .working ? 0 : -1
+            }
+        }
+        return sessions.values.compactMap(\.session).compactMap { session -> Entry? in
+            let activity = session.activity
+            guard activity.attentionKind != nil || activity.status?.state == .working else { return nil }
+            return Entry(
+                paneID: session.id,
+                title: session.displayTitle.nilIfEmpty ?? session.backendLabel,
+                workspaceName: store?.workspaceName(containingPane: session.id) ?? "",
+                tool: activity.tool,
+                status: activity.status,
+                attention: activity.attentionKind,
+                bellPending: activity.bellPending
+            )
+        }
+        .sorted { priority($0) > priority($1) }
+    }
+
     // MARK: - Badge
 
     /// Recomputes the Dock badge from every registered session's state.

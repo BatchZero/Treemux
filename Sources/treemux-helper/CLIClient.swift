@@ -150,6 +150,30 @@ final class CLIClient {
         }
     }
 
+    /// Waits up to `timeout` for the next frame of ANY type (events included).
+    /// Throws `ClientError.timeout` when nothing arrives; `.closed` on EOF.
+    func receiveNext(within timeout: TimeInterval) throws -> DaemonFrame {
+        let deadline = Date().addingTimeInterval(timeout)
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let remaining = max(0, deadline.timeIntervalSinceNow)
+            let ready = poll(&descriptor, 1, Int32((remaining * 1000).rounded()))
+            if ready == 0 { throw ClientError.timeout }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw ClientError.closed
+            }
+            let n = recv(fd, &buffer, buffer.count, 0)
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw ClientError.closed
+            }
+            if n == 0 { throw ClientError.closed }
+            return try decoder.feed(Data(buffer[0..<n])).first ?? DaemonFrame(type: .pong, payload: Data())
+        }
+    }
+
     func close() {
         guard fd >= 0 else { return }
         shutdown(fd, SHUT_RDWR)
@@ -196,6 +220,18 @@ enum CLIOutput {
               let object = try? JSONSerialization.jsonObject(with: data),
               let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]),
               let text = String(data: pretty, encoding: .utf8) else {
+            FileHandle.standardOutput.write(Data("{}\n".utf8))
+            return
+        }
+        FileHandle.standardOutput.write(Data((text + "\n").utf8))
+    }
+
+    /// Single-line JSON (sorted keys) for streaming output (`events`).
+    static func printJSONLine<T: Encodable>(_ value: T) {
+        guard let data = try? DaemonMessageCoding.encode(value),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let compact = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys]),
+              let text = String(data: compact, encoding: .utf8) else {
             FileHandle.standardOutput.write(Data("{}\n".utf8))
             return
         }

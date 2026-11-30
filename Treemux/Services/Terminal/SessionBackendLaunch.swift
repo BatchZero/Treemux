@@ -38,7 +38,8 @@ extension SessionBackendConfiguration {
     /// Creates a launch configuration from the backend configuration.
     func makeLaunchConfiguration(
         preferredWorkingDirectory: String,
-        baseEnvironment: [String: String]
+        baseEnvironment: [String: String],
+        remoteTmuxSession: String? = nil
     ) -> TerminalLaunchConfiguration {
         switch self {
         case .localShell(let local):
@@ -68,6 +69,26 @@ extension SessionBackendConfiguration {
             let hasRemoteCommand = configuration.remoteCommand.map {
                 !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             } ?? false
+
+            if let remoteTmuxSession, !hasRemoteCommand {
+                // L2 remote persistence (research report §6.8): the pane runs
+                // inside a treemux-managed tmux session on the server.
+                sshArgs.insert("-t", at: 0)
+                sshArgs.append(RemoteTmuxPolicy.remoteCommand(
+                    sessionName: remoteTmuxSession,
+                    workingDirectory: preferredWorkingDirectory.isEmpty ? nil : preferredWorkingDirectory
+                ))
+                return TerminalLaunchConfiguration(
+                    workingDirectory: NSHomeDirectory(),
+                    environment: baseEnvironment,
+                    command: TerminalCommandDefinition(
+                        executablePath: "/usr/bin/ssh",
+                        arguments: sshArgs,
+                        displayName: configuration.target.displayName
+                    ),
+                    backendConfiguration: self
+                )
+            }
 
             if hasRemoteCommand {
                 // Prefix the user's remote command with tmux set-titles injection.
@@ -187,6 +208,20 @@ extension SessionBackendConfiguration {
 }
 
 // MARK: - SSH argument builder
+
+extension SSHSessionConfig {
+    /// `-p port` / `-i identity` for the target (no destination).
+    var sshIdentityArguments: [String] {
+        var arguments: [String] = []
+        if target.port != 22 {
+            arguments.append(contentsOf: ["-p", String(target.port)])
+        }
+        if let identityFile = target.identityFile, !identityFile.isEmpty {
+            arguments.append(contentsOf: ["-i", identityFile])
+        }
+        return arguments
+    }
+}
 
 private extension SSHSessionConfig {
     func sshArguments() -> [String] {

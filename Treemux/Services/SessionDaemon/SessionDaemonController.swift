@@ -210,6 +210,30 @@ final class SessionDaemonController {
         return spawned.sessionID
     }
 
+    /// Re-creates a dead session from its trust-evaluated resume command
+    /// (`pi --session <uuid>`, …) instead of the plain backend, so an agent
+    /// conversation survives a daemon or machine restart.
+    func spawnResume(
+        _ resume: DaemonResumeRecord,
+        environment: [String: String],
+        binding: DaemonSessionBinding?,
+        rows: Int,
+        cols: Int,
+        fallbackDisplayName: String
+    ) async throws -> UUID {
+        guard let executable = resume.argv.first else { throw DaemonControlError.notConnected }
+        let program = resume.app ?? URL(fileURLWithPath: executable).lastPathComponent
+        let backend = DaemonSpawnBackend(
+            executable: executable,
+            arguments: Array(resume.argv.dropFirst()),
+            environment: environment,
+            workingDirectory: resume.workingDirectory,
+            displayName: program
+        )
+        _ = fallbackDisplayName
+        return try await spawn(backend: backend, binding: binding, rows: rows, cols: cols)
+    }
+
     func kill(_ sessionID: UUID) async {
         guard let client, client.isConnected else { return }
         _ = try? await client.request(

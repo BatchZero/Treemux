@@ -87,6 +87,8 @@ struct MainWindowView: View {
                 }
                 .help("New Terminal (⌘T)")
 
+                AgentActivityToolbarButton()
+
                 Button {
                     store.showSettings = true
                 } label: {
