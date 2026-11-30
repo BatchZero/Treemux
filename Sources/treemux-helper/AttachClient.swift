@@ -14,7 +14,13 @@
 //  - socket closed without `exited` (daemon gone) → exit 1.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 enum AttachClient {
@@ -150,7 +156,7 @@ private final class AttachRunner {
     private func openAttachLog() {
         guard DaemonPaths.ensureServerDirectory(stateDirectory: options.stateDirectory) != nil else { return }
         let path = DaemonPaths.attachLogURL(stateDirectory: options.stateDirectory).path
-        attachLogFD = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        attachLogFD = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode_t(0o600))
     }
 
     /// Appends one line; a missing / unwritable log is never fatal.
@@ -171,7 +177,7 @@ private final class AttachRunner {
         ) + "\n"
         _ = Data(line.utf8).withUnsafeBytes { raw -> Int in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-            return Darwin.write(attachLogFD, base, raw.count)
+            return Sys.write(attachLogFD, base, raw.count)
         }
     }
 
@@ -191,7 +197,7 @@ private final class AttachRunner {
         }
         logAttach("exit", fields)
         if attachLogFD >= 0 {
-            Darwin.close(attachLogFD)
+            Sys.close(attachLogFD)
             attachLogFD = -1
         }
     }
@@ -222,7 +228,7 @@ private final class AttachRunner {
 
     private func currentWindowSize() -> (rows: UInt16, cols: UInt16)? {
         var size = winsize()
-        guard ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0 else { return nil }
+        guard Platform.ioctl(STDIN_FILENO, UInt(TIOCGWINSZ), &size) == 0 else { return nil }
         // A fresh pty may report 0x0 until the host sets it; fall back to a
         // sane default so the attach still starts.
         return (max(size.ws_row, 24), max(size.ws_col, 80))
@@ -231,7 +237,7 @@ private final class AttachRunner {
     // MARK: - Socket
 
     private func connect() throws {
-        socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        socketFD = Platform.unixStreamSocket()
         guard socketFD >= 0 else { throw DaemonControlError.closed }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -240,7 +246,7 @@ private final class AttachRunner {
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
         let length = socklen_t(MemoryLayout<sockaddr_un>.size)
         let connected = withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socketFD, $0, length) == 0 }
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(socketFD, $0, length) == 0 }
         }
         guard connected else { throw DaemonControlError.closed }
     }
@@ -289,7 +295,7 @@ private final class AttachRunner {
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             var offset = 0
             while offset < data.count {
-                let n = Darwin.send(socketFD, base + offset, data.count - offset, 0)
+                let n = Sys.send(socketFD, base + offset, data.count - offset, 0)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false
@@ -352,7 +358,7 @@ private final class AttachRunner {
                     exitReason = .stdinEOF
                     break
                 }
-                if let payload = Data(bytes: stdinBuffer[0..<n]).nilIfNonEmpty {
+                if let payload = Data(stdinBuffer[0..<n]).nilIfNonEmpty {
                     if (try? send(DaemonFrame(type: .input, payload: payload))) == nil {
                         exitReason = .inputSendFailed
                         break
@@ -394,7 +400,7 @@ private final class AttachRunner {
             var pfd = [pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0)]
             _ = poll(&pfd, 1, 100)
         }
-        shutdown(socketFD, SHUT_RDWR)
+        Platform.shutdownBoth(socketFD)
         close(socketFD)
         if sawExit { return exitCode ?? 0 }
         // Contract: a detach requested by the terminal (EOF / signal) is a
@@ -409,7 +415,7 @@ private final class AttachRunner {
         while !pendingOutput.isEmpty {
             let n = pendingOutput.withUnsafeBytes { raw -> Int in
                 guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                return Darwin.write(STDOUT_FILENO, base, pendingOutput.count)
+                return Sys.write(STDOUT_FILENO, base, pendingOutput.count)
             }
             if n > 0 {
                 pendingOutput.removeFirst(n)

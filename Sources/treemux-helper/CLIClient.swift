@@ -9,7 +9,13 @@
 //  or `ERROR`.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 final class CLIClient {
@@ -96,7 +102,7 @@ final class CLIClient {
         let ok = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             while offset < data.count {
-                let n = Darwin.send(fd, base + offset, data.count - offset, 0)
+                let n = Sys.send(fd, base + offset, data.count - offset, 0)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false
@@ -176,31 +182,31 @@ final class CLIClient {
 
     func close() {
         guard fd >= 0 else { return }
-        shutdown(fd, SHUT_RDWR)
-        Darwin.close(fd)
+        Platform.shutdownBoth(fd)
+        Sys.close(fd)
         fd = -1
     }
 
     // MARK: - Socket
 
     private func openSocket() throws -> Int32 {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = Platform.unixStreamSocket()
         guard fd >= 0 else { throw ClientError.connectFailed(options.socketPath, errno) }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(options.socketPath.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
-            Darwin.close(fd)
+            Sys.close(fd)
             throw ClientError.connectFailed(options.socketPath, 0)
         }
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
         let length = socklen_t(MemoryLayout<sockaddr_un>.size)
         let connected = withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, length) == 0 }
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(fd, $0, length) == 0 }
         }
         guard connected else {
             let savedErrno = errno
-            Darwin.close(fd)
+            Sys.close(fd)
             throw ClientError.connectFailed(options.socketPath, savedErrno)
         }
         return fd

@@ -11,7 +11,13 @@
 //  background-session list stays live without polling.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 extension DaemonServer {

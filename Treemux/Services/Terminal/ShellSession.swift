@@ -75,6 +75,9 @@ final class ShellSession: Identifiable {
     /// is recreated with backoff and the pane shows "reconnecting" instead of
     /// "exited".
     private(set) var isReattaching = false
+    /// Relay transport: the daemon's link to the remote Treemux Server is down
+    /// and being re-established (`relayStateChanged` events).
+    private(set) var isRelayReconnecting = false
     /// Why the attach client last exited (`attach.log`), for diagnostics.
     private(set) var lastAttachExitReason: String?
     @ObservationIgnored private var reattachTask: Task<Void, Never>?
@@ -387,13 +390,7 @@ final class ShellSession: Identifiable {
                 return
             }
             if ready {
-                let spec = DaemonSpawnBackend(
-                    executable: directLaunch.command.executablePath,
-                    arguments: directLaunch.command.arguments,
-                    environment: directLaunch.environment,
-                    workingDirectory: directLaunch.workingDirectory.nilIfEmpty,
-                    displayName: directLaunch.command.displayName
-                )
+                let spec = self.daemonBackend(for: directLaunch, launchBackend: launchBackend)
                 if let id = try? await daemon.spawn(
                     backend: spec,
                     binding: self.daemonBindingProvider?(),
@@ -486,6 +483,33 @@ final class ShellSession: Identifiable {
         Task { await SessionDaemonController.shared.kill(sessionID) }
     }
 
+    /// The daemon spawn spec for a pane: the launch command as-is, except SSH
+    /// panes on hosts with a Treemux Server, which run through the relay
+    /// (`RemoteRelay`) when the policy says so.
+    private func daemonBackend(
+        for launch: TerminalLaunchConfiguration,
+        launchBackend: SessionBackendConfiguration
+    ) -> DaemonSpawnBackend {
+        let plain = DaemonSpawnBackend(
+            executable: launch.command.executablePath,
+            arguments: launch.command.arguments,
+            environment: launch.environment,
+            workingDirectory: launch.workingDirectory.nilIfEmpty,
+            displayName: launch.command.displayName
+        )
+        guard case .ssh(let config) = launchBackend,
+              config.remoteCommand.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) != true,
+              let mode = AgentActivityCoordinator.shared.store?.settings.sessions.remotePersistence,
+              let record = RemoteHostStore().record(for: config.target.host),
+              !RemotePersistencePolicy.needsProbe(record),
+              RemotePersistencePolicy.verdict(mode: mode, record: record) == .server else {
+            return plain
+        }
+        // `preferredWorkingDirectory` of an SSH pane is a path on the server.
+        let remoteDirectory = preferredWorkingDirectory == NSHomeDirectory() ? nil : preferredWorkingDirectory
+        return RemoteRelay.backend(config: config, workingDirectory: remoteDirectory) ?? plain
+    }
+
     /// Builds the directly-spawnable launch for `backend`, wrapping SSH panes
     /// in a treemux-managed remote tmux session when the policy says so.
     private func makeDirectLaunch(for backend: SessionBackendConfiguration, baseEnvironment: [String: String]) -> TerminalLaunchConfiguration {
@@ -503,60 +527,126 @@ final class ShellSession: Identifiable {
             return nil
         }
         let mode = AgentActivityCoordinator.shared.store?.settings.sessions.remotePersistence ?? .ask
-        let record = RemoteTmuxStore().record(for: config.target.host)
-        switch RemoteTmuxPolicy.verdict(mode: mode, record: record) {
-        case .plain:
+        let store = RemoteHostStore()
+        let record = store.record(for: config.target.host)
+        if RemotePersistencePolicy.needsProbe(record) {
+            // Unknown (or stale) host: plain ssh now, decide after the probe.
+            probeRemoteHost(target: config.target, identityArguments: config.sshIdentityArguments, mode: mode)
             return nil
-        case .wrap:
-            return RemoteTmuxPolicy.sessionName(paneID: id)
+        }
+        return resolveRemotePersistence(record, target: config.target, identityArguments: config.sshIdentityArguments, mode: mode)
+    }
+
+    /// Applies the decision matrix to a known record: the tmux session name
+    /// to wrap this pane in, or nil for plain ssh / a Server (relay, W1 M2).
+    private func resolveRemotePersistence(
+        _ record: RemoteHostRecord?,
+        target: SSHTarget,
+        identityArguments: [String],
+        mode: RemotePersistenceMode
+    ) -> String? {
+        switch RemotePersistencePolicy.verdict(mode: mode, record: record) {
         case .probe:
-            probeRemoteTmux(target: config.target, identityArguments: config.sshIdentityArguments, mode: mode)
+            probeRemoteHost(target: target, identityArguments: identityArguments, mode: mode)
+            return nil
+        case .plain, .server:
+            return nil
+        case .tmux:
+            return RemoteTmuxPolicy.sessionName(paneID: id)
+        case .ask:
+            promptRemotePersistence(target: target, mode: mode)
+            return nil
+        case .suggestServer:
+            showRemoteServerNotice(target: target)
             return nil
         }
     }
 
     /// Has the user typed into this pane yet (used to avoid restarting a pane
-    /// that is already in use when a remote-tmux probe completes).
+    /// that is already in use when a remote-host probe completes).
     @ObservationIgnored private var hasReceivedUserInput = false
-    @ObservationIgnored private var remoteTmuxProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var remoteHostProbeTask: Task<Void, Never>?
 
-    /// Checks the server for tmux once; depending on the mode, asks the user
-    /// and (if enabled) restarts this still-fresh pane inside tmux.
-    private func probeRemoteTmux(target: SSHTarget, identityArguments: [String], mode: RemotePersistenceMode) {
-        guard remoteTmuxProbeTask == nil else { return }
+    /// One-time, dismissable pane notice ("this server has no Treemux Server").
+    private(set) var remoteServerNotice: RemoteServerNotice?
+
+    func dismissRemoteServerNotice() {
+        remoteServerNotice = nil
+    }
+
+    func installRemoteServer(notice: RemoteServerNotice) {
+        remoteServerNotice = nil
+        guard case .ssh(let config) = backendConfiguration, config.target.host == notice.host else { return }
+        RemoteServerInstaller.shared.install(target: config.target, identityArguments: config.sshIdentityArguments) { [weak self] _ in
+            // The installer re-probes on success; a fresh pane uses the Server.
+            self?.restartIfUntouched()
+        }
+    }
+
+    /// Probes the host once (Server + tmux in one ssh round trip), records the
+    /// answer and applies the verdict: wrap this still-fresh pane in tmux,
+    /// ask the user, or show the one-time Server notice.
+    private func probeRemoteHost(target: SSHTarget, identityArguments: [String], mode: RemotePersistenceMode) {
+        guard remoteHostProbeTask == nil else { return }
         let host = target.host
-        remoteTmuxProbeTask = Task { [weak self] in
-            let available = await RemoteTmuxProbe.hasTmux(target: target, identityArguments: identityArguments)
+        remoteHostProbeTask = Task { [weak self] in
+            let probe = await RemoteHostProbe.probe(target: target, identityArguments: identityArguments)
             guard let self else { return }
-            self.remoteTmuxProbeTask = nil
-            let store = RemoteTmuxStore()
-            var enabled = false
-            store.update(host: host) { record in
-                record.hasTmux = available
-                record.checkedAt = Date()
-                if available {
-                    switch mode {
-                    case .always:
-                        record.prompted = true
-                        record.enabled = true
-                        enabled = true
-                    case .ask where !record.prompted:
-                        enabled = RemoteTmuxPrompt.present(host: target.displayName)
-                        record.prompted = true
-                        record.enabled = enabled
-                    case .ask:
-                        enabled = record.enabled
-                    case .never:
-                        break
-                    }
-                }
-            }
-            if enabled, !self.hasReceivedUserInput, self.hasActiveProcess {
-                // Re-launch this pane inside the managed tmux session; later
-                // panes for this host pick the verdict up directly.
-                self.restart()
+            self.remoteHostProbeTask = nil
+            guard let probe else { return } // unreachable host: nothing to decide
+            let store = RemoteHostStore()
+            var record = store.record(for: host) ?? RemoteHostRecord.legacyNone
+            record = RemoteHostRecord(probe: probe, previous: record)
+            store.update(host: host) { $0 = record }
+            let sessionName = self.resolveRemotePersistence(record, target: target, identityArguments: identityArguments, mode: mode)
+            if sessionName != nil {
+                self.restartIfUntouched()
             }
         }
+    }
+
+    /// The one-time "tmux / install Treemux Server… / don't keep" question.
+    private func promptRemotePersistence(target: SSHTarget, mode: RemotePersistenceMode) {
+        let store = RemoteHostStore()
+        let host = target.host
+        guard store.record(for: host)?.prompted != true else { return }
+        let choice = RemotePersistencePrompt.present(host: target.displayName)
+        var useTmux = false
+        switch choice {
+        case .tmux, .installServer:
+            // Until the Server is installed, tmux keeps the sessions alive.
+            useTmux = true
+            store.update(host: host) { record in
+                record.prompted = true
+                record.choice = .tmux
+            }
+        case .none:
+            store.update(host: host) { record in
+                record.prompted = true
+                // Spelled out: `.none` on an Optional would be nil, not the choice.
+                record.choice = RemoteHostRecord.Choice.none
+            }
+        }
+        if choice == .installServer, case .ssh(let config) = backendConfiguration {
+            RemoteServerInstaller.shared.install(target: config.target, identityArguments: config.sshIdentityArguments) { [weak self] _ in
+                self?.restartIfUntouched()
+            }
+        }
+        if useTmux {
+            restartIfUntouched()
+        }
+    }
+
+    private func showRemoteServerNotice(target: SSHTarget) {
+        RemoteHostStore().update(host: target.host) { $0.noticeShown = true }
+        remoteServerNotice = RemoteServerNotice(host: target.host, displayName: target.displayName)
+    }
+
+    /// Re-launches this pane (still untouched by the user) so a decision made
+    /// after launch (tmux wrapping, Server install) applies right away.
+    private func restartIfUntouched() {
+        guard !hasReceivedUserInput, hasActiveProcess else { return }
+        restart()
     }
 
     /// Points the surface at `treemux-helper attach <sessionID>` and creates it.
@@ -712,6 +802,8 @@ final class ShellSession: Identifiable {
             if snapshot != activity.foregroundProcess {
                 applyActivity(.foregroundProcessChanged(snapshot))
             }
+        case .relayStateChanged:
+            isRelayReconnecting = event.state != "connected"
         case .notify, .bell, .commandFinished, .exited, .programResume:
             break
         }
@@ -799,13 +891,7 @@ final class ShellSession: Identifiable {
                 guard let self else { return }
                 let ready = await daemon.ensureConnected()
                 if ready {
-                    let spec = DaemonSpawnBackend(
-                        executable: direct.command.executablePath,
-                        arguments: direct.command.arguments,
-                        environment: direct.environment,
-                        workingDirectory: direct.workingDirectory.nilIfEmpty,
-                        displayName: direct.command.displayName
-                    )
+                    let spec = self.daemonBackend(for: direct, launchBackend: backend)
                     if let id = try? await daemon.spawn(
                         backend: spec,
                         binding: self.daemonBindingProvider?(),

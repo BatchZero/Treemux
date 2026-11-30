@@ -17,7 +17,13 @@
 //  - Registry persistence: debounced writes on a global utility queue.
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 typealias DaemonConfiguration = DaemonServer.Configuration
@@ -129,13 +135,13 @@ final class DaemonServer {
 
     private func acquireLock() -> LockOutcome {
         let path = DaemonPaths.lockURL(stateDirectory: configuration.stateDirectory).path
-        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else {
             return .failed("cannot open lock file \(path): \(String(cString: strerror(errno)))")
         }
         if flock(fd, LOCK_EX | LOCK_NB) != 0 {
             let savedErrno = errno
-            Darwin.close(fd)
+            Sys.close(fd)
             if savedErrno == EWOULDBLOCK || savedErrno == EAGAIN {
                 return .heldByOther
             }
@@ -145,14 +151,14 @@ final class DaemonServer {
         // Record the owner for debugging.
         _ = ftruncate(fd, 0)
         let owner = "\(getpid()) \(configuration.appVersion)\n"
-        _ = owner.withCString { pointer in Darwin.pwrite(fd, pointer, strlen(pointer), 0) }
+        _ = owner.withCString { pointer in Sys.pwrite(fd, pointer, strlen(pointer), 0) }
         return .acquired
     }
 
     private func releaseLock() {
         guard lockFD >= 0 else { return }
         flock(lockFD, LOCK_UN)
-        Darwin.close(lockFD)
+        Sys.close(lockFD)
         lockFD = -1
     }
 
@@ -163,7 +169,7 @@ final class DaemonServer {
         // Only reached while holding the lock: a leftover socket belongs to a
         // dead generation.
         unlink(url.path)
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = Platform.unixStreamSocket()
         guard fd >= 0 else {
             DaemonLog.error("socket() failed: \(String(cString: strerror(errno)))")
             return false
@@ -175,7 +181,7 @@ final class DaemonServer {
         let bytes = Array(url.path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
             DaemonLog.error("socket path too long: \(url.path)")
-            Darwin.close(fd)
+            Sys.close(fd)
             return false
         }
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
@@ -185,17 +191,17 @@ final class DaemonServer {
         }
         guard bound else {
             DaemonLog.error("bind(\(url.path)) failed: \(String(cString: strerror(errno)))")
-            Darwin.close(fd)
+            Sys.close(fd)
             return false
         }
         guard chmod(url.path, 0o600) == 0 else {
             DaemonLog.error("chmod(\(url.path)) failed: \(String(cString: strerror(errno)))")
-            Darwin.close(fd)
+            Sys.close(fd)
             return false
         }
         guard listen(fd, 16) == 0 else {
             DaemonLog.error("listen() failed: \(String(cString: strerror(errno)))")
-            Darwin.close(fd)
+            Sys.close(fd)
             return false
         }
         listenFD = fd
@@ -223,11 +229,9 @@ final class DaemonServer {
                 continue
             }
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-            var uid: uid_t = 0
-            var gid: gid_t = 0
-            if getpeereid(fd, &uid, &gid) != 0 || uid != getuid() {
-                DaemonLog.error("rejected connection from uid \(uid) (fd \(fd))")
-                Darwin.close(fd)
+            guard let peerUID = Platform.peerUID(fd: fd), peerUID == getuid() else {
+                DaemonLog.error("rejected connection from another user (fd \(fd), uid \(Platform.peerUID(fd: fd).map(String.init) ?? "?"))")
+                Sys.close(fd)
                 continue
             }
             let client = ClientConnection(server: self, fd: fd)
@@ -284,7 +288,7 @@ final class DaemonServer {
             // One read per invocation: the pipe is blocking and its write end
             // stays open, so draining until EOF would never return.
             var buffer = [UInt8](repeating: 0, count: 16)
-            _ = Darwin.read(fds[0], &buffer, buffer.count)
+            _ = Sys.read(fds[0], &buffer, buffer.count)
             let sig = DaemonServer.receivedSignal
             self?.shutdownAndExit(reason: "signal \(sig)")
         }
@@ -298,7 +302,7 @@ final class DaemonServer {
         receivedSignal = sig
         if signalPipeWriteFD >= 0 {
             var byte: UInt8 = 1
-            _ = Darwin.write(signalPipeWriteFD, &byte, 1)
+            _ = Sys.write(signalPipeWriteFD, &byte, 1)
         }
     }
 
@@ -317,7 +321,7 @@ final class DaemonServer {
         registry.persistNow()
         registry.terminateAll()
         if listenFD >= 0 {
-            Darwin.close(listenFD)
+            Sys.close(listenFD)
             listenFD = -1
         }
         for client in currentClients { client.close() }

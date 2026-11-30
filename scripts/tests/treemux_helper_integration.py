@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Integration test for treemux-helper: spawn, attach under a real pty,
+"""Integration test for treemux-helper (macOS and Linux, e.g. via
+scripts/build-linux-helper.sh --test): spawn, attach under a real pty, relay,
 detach (SIGHUP), verify the process survives, re-attach and check replay,
 OSC 7501 probe reply, resize, kill, idle exit.
 
@@ -10,7 +11,7 @@ attach under a real pty, OSC 7501 probe reply, resize, detach (process
 survives), replay, exit-code propagation, kill and idle exit. Takes ~2 min
 (the idle-exit wait dominates).
 """
-import json, os, pty, re, select, signal, subprocess, sys, time, shutil, tempfile
+import glob, json, os, pty, re, select, signal, subprocess, sys, time, shutil, tempfile
 
 HELPER = sys.argv[1]
 STATE = tempfile.mkdtemp(prefix="treemux-it-")
@@ -45,8 +46,13 @@ try:
     p = subprocess.run([HELPER] + server_args(), capture_output=True, text=True, timeout=10)
     assert p.returncode == 3, ("second server should be locked out", p.returncode, p.stderr)
 
-    # 4. spawn a login zsh
-    p = run(["spawn", "--state-dir", STATE, "--exec", "/bin/zsh", "--arg", "--login", "--cwd", "/tmp", "--rows", "24", "--cols", "80"])
+    # 4. spawn a login shell (zsh on macOS, bash in the Linux container); bash
+    #    gets an OSC title through PROMPT_COMMAND so step 8 sees one.
+    shell = shutil.which("zsh") or shutil.which("bash") or "/bin/sh"
+    spawn_args = ["spawn", "--state-dir", STATE, "--exec", shell, "--arg", "--login", "--cwd", "/tmp", "--rows", "24", "--cols", "80"]
+    if shell.endswith("bash"):
+        spawn_args += ["--env", "PROMPT_COMMAND=printf '\\033]0;treemux-it\\007'", "--env", "PS1=$ "]
+    p = run(spawn_args)
     spawned = json.loads(p.stdout)
     sid = spawned["sessionID"]; pid = spawned["pid"]
     print("spawned:", sid, pid)
@@ -57,6 +63,13 @@ try:
         import fcntl, termios, struct
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         proc = subprocess.Popen([HELPER, "attach", sid, "--state-dir", STATE], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+        os.close(slave)
+        return master, proc
+
+    def attach_id(session_id):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        proc = subprocess.Popen([HELPER, "attach", session_id, "--state-dir", STATE], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
         os.close(slave)
         return master, proc
 
@@ -173,7 +186,84 @@ try:
     assert p.returncode != 0, p
     print("unknown session rejected:", p.stderr.strip())
 
-    # 14. idle exit: no sessions, no clients → exits within ~90 s (timer ticks every 30 s)
+    # 14. relay transport (W1 M2) without ssh: daemon A (STATE) runs the helper
+    #     itself as the relay process; it speaks frames with daemon B (STATE2),
+    #     which --relay starts on demand and spawns the session into.
+    import base64, json as _json
+    STATE2 = tempfile.mkdtemp(prefix="treemux-it-relay-"); os.chmod(STATE2, 0o700)
+    SOCKET2 = os.path.join(STATE2, "server", "treemux.sock")
+    sid_r = str(__import__("uuid").uuid4()).upper()
+    remote_backend = {"executable": shell, "arguments": ["-l"], "environment": dict(os.environ), "workingDirectory": "/tmp", "displayName": "relay"}
+    if shell.endswith("bash"):
+        remote_backend["environment"]["PROMPT_COMMAND"] = "printf '\\033]0;relay-it\\007'"
+    spawn_b64 = base64.b64encode(_json.dumps(remote_backend).encode()).decode()
+    relay_cmd = [HELPER, "attach", sid_r, "--relay", "--state-dir", STATE2, "--spawn", spawn_b64]
+    backend = {"executable": "/usr/bin/ssh", "arguments": [], "environment": {}, "workingDirectory": None,
+               "displayName": "relay", "transport": "ssh-relay", "relayCommand": relay_cmd}
+    p = run(["spawn", "--state-dir", STATE, "--backend-json", _json.dumps(backend), "--session", sid_r])
+    spawned = _json.loads(p.stdout)
+    assert spawned["sessionID"].upper() == sid_r, spawned
+    print("relay: spawned through relay:", _json.dumps(spawned))
+    time.sleep(1.0)
+    lst_b = _json.loads(run(["list", "--state-dir", STATE2]).stdout)
+    mine_b = [s for s in lst_b["sessions"] if s["sessionID"].upper() == sid_r][0]
+    assert mine_b["alive"] is True and mine_b["attachedClients"] == 1, ("remote server must list the relay as attached", mine_b)
+    lst_a = _json.loads(run(["list", "--state-dir", STATE]).stdout)
+    mine_a = [s for s in lst_a["sessions"] if s["sessionID"].upper() == sid_r][0]
+    assert mine_a["alive"] is True, mine_a
+    m3, proc3 = attach_id(sid_r)
+    out = read_until(m3, rb"[$] $", timeout=8)          # prompt replayed from the remote
+    os.write(m3, b"echo RELAY_$((10+1))\n")
+    out = read_until(m3, rb"RELAY_11")
+    assert b"RELAY_11" in out, out[-500:]
+    print("relay: output flows A -> GUI")
+    os.write(m3, b"stty size\n")
+    out = read_until(m3, rb"24 80")
+    assert b"24 80" in out, ("RESIZE through the relay", out[-400:])
+    print("relay: resize through the relay ok")
+    # relay link killed (as if ssh died): A reconnects with backoff, B replays
+    relay_pid = mine_a["attachedClients"] and None
+    pl = subprocess.run(["pgrep", "-f", HELPER + " attach " + sid_r + " --relay"], capture_output=True, text=True)
+    relay_pids = [int(x) for x in pl.stdout.split()]
+    assert relay_pids, "relay process not found"
+    for rp in relay_pids: os.kill(rp, signal.SIGKILL)
+    time.sleep(3.5)
+    pl = subprocess.run(["pgrep", "-f", HELPER + " attach " + sid_r + " --relay"], capture_output=True, text=True)
+    assert pl.stdout.split(), "daemon A must restart the relay process"
+    lst_b = _json.loads(run(["list", "--state-dir", STATE2]).stdout)
+    mine_b = [s for s in lst_b["sessions"] if s["sessionID"].upper() == sid_r][0]
+    assert mine_b["attachedClients"] == 1, ("remote sees the reconnected relay", mine_b)
+    os.write(m3, b"echo AFTER_RECONNECT\n")
+    out = read_until(m3, rb"AFTER_RECONNECT", timeout=8)
+    assert b"AFTER_RECONNECT" in out, ("output after relay reconnect", out[-500:])
+    print("relay: reconnect + replay ok")
+    # KILL on A travels through the relay: the remote session exits, A follows
+    run(["kill", sid_r, "--state-dir", STATE])
+    for _ in range(100):
+        lst_b = _json.loads(run(["list", "--state-dir", STATE2]).stdout)
+        mine_b = [s for s in lst_b["sessions"] if s["sessionID"].upper() == sid_r][0]
+        if not mine_b["alive"]: break
+        time.sleep(0.1)
+    assert mine_b["alive"] is False, ("remote session must be terminated", mine_b)
+    try:
+        proc3.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+    os.close(m3)
+    lst_a = _json.loads(run(["list", "--state-dir", STATE]).stdout)
+    mine_a = [s for s in lst_a["sessions"] if s["sessionID"].upper() == sid_r][0]
+    for _ in range(50):
+        if not mine_a["alive"]: break
+        time.sleep(0.1)
+        lst_a = _json.loads(run(["list", "--state-dir", STATE]).stdout)
+        mine_a = [s for s in lst_a["sessions"] if s["sessionID"].upper() == sid_r][0]
+    assert mine_a["alive"] is False, ("A must report the relayed session dead", mine_a)
+    print("relay: kill through the relay ok")
+    # stop daemon B (started on demand) so the test leaves nothing behind
+    subprocess.run([HELPER, "kill", sid_r, "--state-dir", STATE2], capture_output=True)
+    shutil.rmtree(STATE2, ignore_errors=True)
+
+    # 15. idle exit: no sessions, no clients → exits within ~90 s (timer ticks every 30 s)
     t0 = time.time()
     while server.poll() is None and time.time() - t0 < 100:
         time.sleep(1)
@@ -186,4 +276,9 @@ finally:
     log.close()
     print("--- server log tail ---")
     print("".join(open(LOG).readlines()[-15:]))
+    if os.environ.get("TREEMUX_IT_VERBOSE"):
+        print("--- attach.log tail ---")
+        print("".join(open(os.path.join(STATE, "server", "attach.log")).readlines()[-8:]))
+        for f in glob.glob(os.path.join(STATE, "server", "relay-*.log")):
+            print("--- relay log", f, "---"); print(open(f).read()[-1500:])
     shutil.rmtree(STATE, ignore_errors=True)

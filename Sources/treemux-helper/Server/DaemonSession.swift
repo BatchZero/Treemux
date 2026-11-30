@@ -7,6 +7,13 @@
 //  event observation, checkpoint tracking); attach clients get a filtered
 //  replay of the ring and then the live stream.
 //
+//  Relay transport (handoff §5 W1 M2): with `backend.isRelay` there is no PTY;
+//  the "process" is an ssh client whose stdio speaks the frame protocol with a
+//  remote treemux-helper (`RelayLink` / `RelayClient`). The reader thread
+//  decodes frames instead of bytes: OUTPUT is ingested like PTY output, EVENT
+//  frames are forwarded to the GUI, and a dropped link is re-established with
+//  backoff (the remote replays the screen on every attach).
+//
 //  Locking:
 //  - `lock` guards the ring, tokenizers, filters, tracker, metadata, the
 //    pending event queue and the attached client list. It is never held while
@@ -17,7 +24,13 @@
 //    reader thread (EOF) and `terminate()` (SIGKILL after the grace period).
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 final class DaemonSession {
@@ -40,6 +53,8 @@ final class DaemonSession {
     static let replayDrainTimeout: TimeInterval = 10
     static let killGraceSeconds: TimeInterval = 2
     static let titleMaxLength = 1024
+    /// Reconnect delays of a lost relay link (seconds), capped at the last one.
+    static let relayReconnectDelays: [TimeInterval] = [1, 2, 5, 10, 30, 60]
 
     /// Sent before a replay that starts on truncated history (no checkpoint).
     static let clearScreenPrefix = Data("\u{1B}[H\u{1B}[2J".utf8)
@@ -87,6 +102,13 @@ final class DaemonSession {
     // MARK: PTY
 
     private var masterFD: Int32
+    /// Relay transport: the ssh process standing in for the PTY (`ptyLock`).
+    private var relay: RelayLink?
+    private let relayLogURL: URL
+    /// Exit code reported by the remote server's `exited` event (relay only).
+    private var remoteExitCode: Int32?
+    private var reconnectAttempt = 0
+    private var terminateRequested = false
     /// Reader thread wake-up pipe (closed together with the master).
     private var cancelPipe: [Int32] = [-1, -1]
     private var readerThread: Thread?
@@ -111,7 +133,8 @@ final class DaemonSession {
     // MARK: - Init
 
     /// Spawns the process immediately; call `start(hooks:)` to begin reading.
-    init(id: UUID, backend: DaemonSpawnBackend, binding: DaemonSessionBinding?, rows: UInt16, cols: UInt16, logMiB: Int) throws {
+    init(id: UUID, backend: DaemonSpawnBackend, binding: DaemonSessionBinding?, rows: UInt16, cols: UInt16, logMiB: Int, stateDirectory: URL) throws {
+        self.relayLogURL = DaemonPaths.serverDirectory(stateDirectory: stateDirectory).appendingPathComponent("relay-\(id.uuidString).log")
         self.id = id
         self.backend = backend
         self.bindingValue = binding
@@ -123,6 +146,13 @@ final class DaemonSession {
         self.title = backend.displayName.isEmpty ? nil : backend.displayName
         self.ring = RingByteBuffer(capacity: max(1, logMiB) << 20)
         self.resumeToken = ProgramResumeTrust.token()
+        if backend.isRelay {
+            let link = try Self.makeRelayLink(backend: backend, logURL: relayLogURL, sessionID: id)
+            relay = link
+            pid = link.pid
+            masterFD = -1
+            return
+        }
         let spec = ProcessSpawner.Spec(
             executable: backend.executable,
             arguments: backend.arguments,
@@ -331,6 +361,12 @@ final class DaemonSession {
 
     func input(_ data: Data) {
         guard !data.isEmpty, isAlive else { return }
+        if backend.isRelay {
+            if currentRelay()?.send(DaemonFrame(type: .input, payload: data)) != true {
+                DaemonLog.debug("session \(id): relay input dropped (link down)")
+            }
+            return
+        }
         if !writePTY(data) {
             DaemonLog.debug("session \(id): PTY write failed (child gone?)")
         }
@@ -342,11 +378,17 @@ final class DaemonSession {
         self.rows = rows
         self.cols = cols
         lock.unlock()
+        if backend.isRelay {
+            if let message = try? DaemonMessageCoding.encode(ResizeMessage(rows: rows, cols: cols)) {
+                _ = currentRelay()?.send(DaemonFrame(type: .resize, payload: message))
+            }
+            return
+        }
         ptyLock.lock()
         defer { ptyLock.unlock() }
         guard masterFD >= 0 else { return }
         var size = winsize(ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0)
-        _ = ioctl(masterFD, TIOCSWINSZ, &size)
+        _ = Platform.ioctl(masterFD, UInt(TIOCSWINSZ), &size)
     }
 
     func updateMeta(title: String?, workingDirectory: String?) {
@@ -378,6 +420,10 @@ final class DaemonSession {
     /// reader thread's EOF path (or the reap below) completes the bookkeeping.
     func terminate() {
         guard isAlive else { return }
+        if backend.isRelay {
+            terminateRelay()
+            return
+        }
         DaemonLog.info("session \(id): terminating pid \(pid)")
         kill(-pid, SIGHUP)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.killGraceSeconds) { [weak self] in
@@ -394,6 +440,10 @@ final class DaemonSession {
     // MARK: - Reader thread
 
     private func readerLoop() {
+        if backend.isRelay {
+            relayLoop()
+            return
+        }
         var buffer = [UInt8](repeating: 0, count: 65_536)
         let hasCancelPipe = cancelPipe[0] >= 0
         var pollfds = [pollfd(fd: masterFD, events: Int16(POLLIN), revents: 0)]
@@ -409,7 +459,7 @@ final class DaemonSession {
             }
             if hasCancelPipe, pollfds[1].revents != 0 { break }
             if pollfds[0].revents == 0 { continue }
-            let n = Darwin.read(masterFD, &buffer, buffer.count)
+            let n = Sys.read(masterFD, &buffer, buffer.count)
             if n > 0 {
                 ingest(Data(buffer[0..<n]))
                 continue
@@ -424,6 +474,220 @@ final class DaemonSession {
         let code = reapAfterEOF()
         markExited(code: code)
         closeMaster()
+    }
+
+    // MARK: Relay transport
+
+    private static func makeRelayLink(backend: DaemonSpawnBackend, logURL: URL, sessionID: UUID) throws -> RelayLink {
+        guard let command = backend.relayCommand else {
+            throw RelayLink.SpawnError.runFailed("relay backend without a command")
+        }
+        return try RelayLink(spec: RelayLink.Spec(command: DaemonSpawnBackend.substitute(command, sessionID: sessionID), environment: nil, logURL: logURL))
+    }
+
+    private func currentRelay() -> RelayLink? {
+        ptyLock.lock()
+        defer { ptyLock.unlock() }
+        return relay
+    }
+
+    /// Reader loop of the relay transport: frames from the remote server.
+    private func relayLoop() {
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        var decoder = DaemonFrameCodec.Decoder()
+        var pending = Data()
+        guard let link = currentRelay() else {
+            handleRelayExit(of: nil)
+            return
+        }
+        let linkPID = link.pid
+        let linkFD = link.readFD
+        let hasCancelPipe = cancelPipe[0] >= 0
+        var pollfds = [pollfd(fd: linkFD, events: Int16(POLLIN), revents: 0)]
+        if hasCancelPipe {
+            pollfds.append(pollfd(fd: cancelPipe[0], events: Int16(POLLIN), revents: 0))
+        }
+        while true {
+            for index in pollfds.indices { pollfds[index].revents = 0 }
+            let ready = poll(&pollfds, nfds_t(pollfds.count), -1)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if hasCancelPipe, pollfds[1].revents != 0 { break }
+            if pollfds[0].revents == 0 { continue }
+            let n = Sys.read(linkFD, &buffer, buffer.count)
+            if n > 0 {
+                pending.append(contentsOf: buffer[0..<n])
+                do {
+                    let frames = try decoder.feed(pending)
+                    pending.removeAll(keepingCapacity: true)
+                    if handleRelayFrames(frames) == .stop { break }
+                } catch {
+                    DaemonLog.error("session \(id): undecodable frame from the relay: \(error)")
+                    break
+                }
+                continue
+            }
+            if n < 0, errno == EINTR || errno == EAGAIN { continue }
+            break // EOF: the relay process (ssh) exited or the remote closed the link
+        }
+        handleRelayExit(of: link)
+        _ = linkPID
+    }
+
+    private enum RelayOutcome { case `continue`, stop }
+
+    private func handleRelayFrames(_ frames: [DaemonFrame]) -> RelayOutcome {
+        for frame in frames {
+            switch frame.type {
+            case .output:
+                ingest(frame.payload)
+            case .attaching:
+                guard let message = try? DaemonMessageCoding.decode(AttachingMessage.self, from: frame.payload) else { continue }
+                lock.lock()
+                reconnectAttempt = 0
+                let hook = hooks
+                lock.unlock()
+                updateMeta(title: message.meta.title, workingDirectory: message.meta.workingDirectory)
+                DaemonLog.info("session \(id): relay attached (\(message.replayBytes) replay bytes, remote alive=\(message.alive))")
+                hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "connected"), nil)
+            case .event:
+                guard let event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload) else { continue }
+                lock.lock()
+                if event.type == .exited { remoteExitCode = event.exitCode }
+                let hook = hooks
+                lock.unlock()
+                // GUI control clients, and attach clients for `exited` (so the
+                // GUI's attach client exits with the remote's code like a local
+                // session would).
+                hook?.broadcastEvent(event, event.type == .exited ? id : nil)
+            case .error:
+                if let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: frame.payload) {
+                    DaemonLog.error("session \(id): relay error \(message.code): \(message.message)")
+                }
+            default:
+                continue
+            }
+        }
+        return .continue
+    }
+
+    /// The relay process ended. Without a remote `exited` and without a local
+    /// terminate request the remote session is presumed alive: reconnect.
+    private func handleRelayExit(of link: RelayLink?) {
+        lock.lock()
+        let remoteCode = remoteExitCode
+        let requested = terminateRequested
+        let alive = self.alive
+        lock.unlock()
+        if let link { reapProcess(link.pid) }
+        guard alive else { return }
+        if remoteCode == nil, !requested {
+            scheduleRelayReconnect()
+            return
+        }
+        markExited(code: remoteCode ?? 255)
+        closeMaster()
+    }
+
+    private func scheduleRelayReconnect() {
+        lock.lock()
+        guard alive, !terminateRequested else {
+            lock.unlock()
+            return
+        }
+        reconnectAttempt += 1
+        let delay = Self.relayReconnectDelays[min(reconnectAttempt - 1, Self.relayReconnectDelays.count - 1)]
+        let hook = hooks
+        lock.unlock()
+        DaemonLog.info("session \(id): relay link lost; reconnecting in \(Int(delay)) s (attempt \(reconnectAttempt))")
+        hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "disconnected"), nil)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.reconnectRelay()
+        }
+    }
+
+    private func reconnectRelay() {
+        lock.lock()
+        guard alive, !terminateRequested else {
+            lock.unlock()
+            return
+        }
+        let hook = hooks
+        lock.unlock()
+        hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "connecting"), nil)
+        guard let link = try? Self.makeRelayLink(backend: backend, logURL: relayLogURL, sessionID: id) else {
+            DaemonLog.error("session \(id): cannot restart the relay process: \(backend.relayCommand?.first ?? "?")")
+            scheduleRelayReconnect()
+            return
+        }
+        ptyLock.lock()
+        relay = link
+        pid = link.pid
+        ptyLock.unlock()
+        DaemonLog.info("session \(id): relay reconnecting (pid \(link.pid), attempt \(reconnectAttempt))")
+        let thread = Thread { [self] in relayLoop() }
+        thread.name = "treemux-daemon-session-relay"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    /// Terminates the remote session through the relay link (KILL is allowed
+    /// for a relay's own session). With the link down, the one-shot
+    /// `relayKillCommand` (`ssh … treemux-helper kill`) is used instead.
+    private func terminateRelay() {
+        lock.lock()
+        terminateRequested = true
+        lock.unlock()
+        DaemonLog.info("session \(id): terminating remote session via relay")
+        if let link = currentRelay(), link.send(DaemonFrame(type: .kill, payload: (try? DaemonMessageCoding.encode(KillMessage(sessionID: id))) ?? Data())) {
+            // The remote answers PONG, exits the session, sends `exited` and
+            // closes; the reader thread completes the bookkeeping.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.killGraceSeconds + 3) { [weak self] in
+                guard let self, self.isAlive else { return }
+                self.currentRelay()?.terminate(grace: Self.killGraceSeconds)
+                self.lock.lock()
+                let code = self.remoteExitCode
+                self.lock.unlock()
+                self.markExited(code: code ?? 255)
+            }
+            return
+        }
+        guard let command = backend.relayKillCommand else {
+            markExited(code: 255)
+            return
+        }
+        let resolved = DaemonSpawnBackend.substitute(command, sessionID: id)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: resolved.first ?? "")
+        process.arguments = Array(resolved.dropFirst())
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            DaemonLog.error("session \(id): relay kill command failed: \(error)")
+        }
+        markExited(code: 255)
+    }
+
+    /// Reaps one relay generation (blocking, short): `waitpid` with a grace
+    /// period, then SIGKILL. Returns its status code or 255.
+    @discardableResult
+    private func reapProcess(_ processID: pid_t) -> Int32 {
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            var status: Int32 = 0
+            if waitpid(processID, &status, WNOHANG) == processID {
+                return Self.exitCode(fromStatus: status)
+            }
+            usleep(20_000)
+        }
+        kill(processID, SIGKILL)
+        var status: Int32 = 0
+        _ = waitpid(processID, &status, 0)
+        return Self.exitCode(fromStatus: status)
     }
 
     /// EOF on the master normally means the child exited. A child that merely
@@ -503,10 +767,11 @@ final class DaemonSession {
     private func closeMaster() {
         ptyLock.lock()
         if masterFD >= 0 {
-            Darwin.close(masterFD)
+            Sys.close(masterFD)
             masterFD = -1
         }
-        for fd in cancelPipe where fd >= 0 { Darwin.close(fd) }
+        relay = nil
+        for fd in cancelPipe where fd >= 0 { Sys.close(fd) }
         cancelPipe = [-1, -1]
         ptyLock.unlock()
     }
@@ -516,7 +781,7 @@ final class DaemonSession {
         defer { ptyLock.unlock() }
         guard cancelPipe[1] >= 0 else { return }
         var byte: UInt8 = 1
-        _ = Darwin.write(cancelPipe[1], &byte, 1)
+        _ = Sys.write(cancelPipe[1], &byte, 1)
     }
 
     private func attachedClientsSnapshot() -> [ClientConnection] {
@@ -559,15 +824,12 @@ final class DaemonSession {
     /// foreground. Emits a `foregroundChanged` event whenever it changes, so
     /// the GUI identifies the running program without polling.
     private func observeForegroundLocked() -> DaemonEventMessage? {
-        guard masterFDForForeground >= 0 else { return nil }
+        guard !backend.isRelay, masterFDForForeground >= 0 else { return nil }
         let pgid = tcgetpgrp(masterFDForForeground)
         guard pgid > 0, pgid != lastForegroundPID else { return nil }
         lastForegroundPID = pgid
         var name: String?
-        var buffer = [CChar](repeating: 0, count: Int(MAXCOMLEN) + 1)
-        if proc_name(pgid, &buffer, UInt32(buffer.count)) > 0 {
-            name = String(cString: buffer)
-        }
+        name = Platform.processName(pid: pgid)
         return DaemonEventMessage(
             type: .foregroundChanged, timestamp: Date(), sessionID: id,
             foregroundPID: pgid, foregroundName: name
@@ -594,6 +856,8 @@ final class DaemonSession {
                 // never reached for them.
                 outputBuffer.append(token.raw)
             case .probe:
+                // Relay: the remote server answered the probe on its own PTY.
+                guard !backend.isRelay else { continue }
                 // Must reach the program before libghostty's DA1 reply, which
                 // can only travel back through the attach client later.
                 let written = writePTY(ProgramStatusParser.probeReply)
@@ -601,9 +865,12 @@ final class DaemonSession {
             case .offlineEvent:
                 break // never produced in live mode
             case .programStatus(let report):
+                // Relay: the remote tracks status and sends the events.
+                guard !backend.isRelay else { continue }
                 programStatusTracker.apply(report, at: now)
                 emitProgramStatusEvent(report: report, at: now)
             case .programResume(let report):
+                guard !backend.isRelay else { continue }
                 handleResumeReport(report, at: now)
             }
         }
@@ -815,7 +1082,7 @@ final class DaemonSession {
         return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             while offset < data.count {
-                let n = Darwin.write(fd, base + offset, data.count - offset)
+                let n = Sys.write(fd, base + offset, data.count - offset)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false

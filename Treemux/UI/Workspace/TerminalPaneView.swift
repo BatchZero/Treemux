@@ -57,7 +57,9 @@ struct TerminalPaneView: View {
             // Pane header
             paneHeader
 
-            if session.isReattaching {
+            if let notice = session.remoteServerNotice {
+                remoteServerNoticeBar(notice)
+            } else if session.isReattaching || session.isRelayReconnecting {
                 reattachBar
             } else if session.reconnectError != nil {
                 reconnectFailureBar
@@ -220,6 +222,39 @@ struct TerminalPaneView: View {
                 .frame(height: 1)
         }
         .help(session.lastAttachExitReason ?? "")
+    }
+
+    /// One-time, dismissable notice for SSH hosts without Treemux Server or
+    /// tmux (W1). Never a persistent banner.
+    private func remoteServerNoticeBar(_ notice: RemoteServerNotice) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "server.rack")
+                .foregroundStyle(theme.accentColor)
+            Text("No Treemux Server or tmux on \(notice.displayName). Sessions on this server won’t survive disconnects.")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
+            Spacer()
+            Button("Install Treemux Server…") {
+                session.installRemoteServer(notice: notice)
+            }
+            .foregroundStyle(theme.accentColor)
+            .disabled(RemoteServerInstaller.shared.isInstalling)
+            Button("Not Now") {
+                session.dismissRemoteServerNotice()
+            }
+            .foregroundStyle(theme.textSecondary)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(theme.paneHeaderBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.dividerColor)
+                .frame(height: 1)
+        }
+        .help("Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.")
     }
 
     /// Self-healing: the attach client of a live daemon session went away and

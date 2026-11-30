@@ -52,13 +52,13 @@ Treemux.app（GUI）
 
 | 位置 | 内容 |
 |---|---|
-| `Sources/treemux-helper/`（target `treemux-helper`，type tool，随包放进 `Treemux.app/Contents/Helpers/`，`project.yml` 的 `postBuildScripts: Embed treemux-helper`） | `main.swift`（`server` / `attach` / `list` / `kill` / `ping` / `spawn` / `send` / `events` / `wait` / `--version`）、`AttachClient.swift`（libghostty PTY #1 里的字节泵：raw tty、stdout 非阻塞 + 8 MiB 积压上限、SIGWINCH→RESIZE、stdin EOF / SIGHUP→DETACH 绝不杀会话、收到 `exited` 后以会话退出码退出）、`CLIClient.swift`、`Server/DaemonServer*.swift`（单实例 flock、accept 循环、对端 uid 校验、空闲退出、广播）、`Server/DaemonSession.swift`（forkpty + libghostty 同款 termios（cooked + IUTF8）、环形日志、分词、live/observer/checkpoint 三个 `ReplayFilter`、7501 探测先于 DA1 写回 PTY、7577 校验 + 信任规则、子进程 reap 与退出码、每客户端写缓冲上限、`tcgetpgrp`→`foregroundChanged`）、`Server/SessionRegistry.swift`（`sessions.json` 原子写、dead 保留 1 h）、`Server/ClientConnection.swift`、`Server/ProcessSpawner.swift`、`Server/DaemonLog.swift` |
-| `Treemux/Services/SessionDaemon/{Protocol,Replay,ProgramStatus}`（**同时编入 App 与 helper 的共享代码**，只依赖 Foundation / CryptoKit） | `DaemonProtocol.swift`（帧 `[u32 BE len][u8 type][payload]`，上限 1 MiB）、`DaemonMessages.swift`（HELLO / HELLO_ACK / ERROR / SPAWN / SPAWNED / ATTACH / ATTACHING / OUTPUT / REPLAY_END / INPUT / RESIZE / META / EVENT / DETACH / LIST / SESSIONS / KILL / PING / PONG；`DaemonEventMessage` 带 `sessionID`、`pending`、`programStatus`；`SessionSummary` 带 `resume: DaemonResumeRecord?`）、`DaemonPaths.swift`、`ControlSequenceTokenizer.swift`、`ReplayFilter.swift`（`ReplayDecision`: replay / drop / probe / offlineEvent / programStatus / programResume；检查点 alternateScreen / clearScreen / promptStart）、`RingByteBuffer.swift`、`ProgramStatus.swift`（`AgentState` / `AgentBlockedKind` / `ProgramStatusReport` 定义在这里，App 侧 `AgentStatus.swift` 不再重复定义）、`ProgramResume.swift`、`ProgramStatusBridge.swift`、`AttachDiagnostics.swift`（W3：`AttachExitReason` / `AttachLog`，attach.log 格式与解析） |
+| `Sources/treemux-helper/`（target `treemux-helper`，type tool，随包放进 `Treemux.app/Contents/Helpers/`，`project.yml` 的 `postBuildScripts: Embed treemux-helper`；**同一份源码也用 `scripts/build-linux-helper.sh` 在 Docker（`swift:6.3` + Static Linux SDK）里编成 Linux 静态二进制**，暂存目录 `.linux-helper/` + `scripts/linux-helper/Package.swift`） | `main.swift`（`server` / `server install|uninstall <ssh-target>` / `attach` / `attach --relay` / `list` / `kill` / `ping` / `spawn [--backend-json] [--session]` / `send` / `events` / `wait` / `--version`）、`Platform.swift`（Darwin / Glibc / Musl 差异：`Sys.read/write/close/send/connect/pwrite`、`Platform.processName`（macOS `proc_name` / Linux `/proc`）、`Platform.peerUID`（`getpeereid` / `SO_PEERCRED`）、`unixStreamSocket`、`shutdownBoth`、`ioctl`、`spawnDetached`（macOS posix_spawn+SETSID / Linux fork+setsid+execve））、`AttachClient.swift`（libghostty PTY #1 里的字节泵）、`RelayClient.swift`（`attach --relay`：远端，确保 server 运行、按需 SPAWN、stdio↔socket 原始帧转发）、`Server/RelayLink.swift`（本地端：ssh 子进程 + stdio 帧管道，stderr→`server/relay-<id>.log`）、`ServerInstall.swift`（`server install/uninstall`）、`CLIClient.swift`、`Server/DaemonServer*.swift`、`Server/DaemonSession.swift`（PTY 或 relay 传输：`relayLoop` 解帧、EVENT 透传、`exited` 记远端退出码、断线 `scheduleRelayReconnect` 1/2/5/10/30/60 s、`terminateRelay` 经 attach 连接发 KILL 或回退 `relayKillCommand`）、`Server/SessionRegistry.swift`、`Server/ClientConnection.swift`（attach 客户端只能 KILL 自己的会话）、`Server/ProcessSpawner.swift`、`Server/DaemonLog.swift` |
+| `Treemux/Services/SessionDaemon/{Protocol,Replay,ProgramStatus}`（**同时编入 App 与 helper 的共享代码**，只依赖 Foundation / CryptoKit） | `DaemonProtocol.swift`（帧 `[u32 BE len][u8 type][payload]`，上限 1 MiB）、`DaemonMessages.swift`（HELLO / HELLO_ACK / ERROR / SPAWN / SPAWNED / ATTACH / ATTACHING / OUTPUT / REPLAY_END / INPUT / RESIZE / META / EVENT / DETACH / LIST / SESSIONS / KILL / PING / PONG；`DaemonEventMessage` 带 `sessionID`、`pending`、`programStatus`，事件 `relayStateChanged`（`state`: connecting / connected / disconnected）；`DaemonSpawnBackend` 带 `transport: "ssh-relay"`、`relayCommand` / `relayKillCommand`（含 `{session}` 占位，daemon 用会话 id 替换，`relayCommand(resolving:)`）；`SessionSummary` 带 `resume: DaemonResumeRecord?`）、`DaemonPaths.swift`、`ControlSequenceTokenizer.swift`、`ReplayFilter.swift`（`ReplayDecision`: replay / drop / probe / offlineEvent / programStatus / programResume；检查点 alternateScreen / clearScreen / promptStart）、`RingByteBuffer.swift`、`ProgramStatus.swift`（`AgentState` / `AgentBlockedKind` / `ProgramStatusReport` 定义在这里，App 侧 `AgentStatus.swift` 不再重复定义）、`ProgramResume.swift`、`ProgramStatusBridge.swift`、`AttachDiagnostics.swift`（W3：`AttachExitReason` / `AttachLog`，attach.log 格式与解析） |
 | `Treemux/Services/SessionDaemon/`（仅 App） | `DaemonControlClient.swift`（单连接、请求按序匹配、`expecting` 过滤广播帧、10 s 超时）、`DaemonLauncher.swift`（定位 helper、`posix_spawn` 拉起 server、`isRunningUnderTests`）、`SessionDaemonController.swift`（`ensureConnected`（含 2 s 内 LIST 新鲜度）、`spawn` / `spawnResume` / `kill` / `killAllAttachedSync` / `attachPane` / `detachPane` / `backgroundSessions` / `attachLaunchConfiguration`（**必须传 `--state-dir`**）/ `applySettings` / 事件路由） |
 | `Treemux/Services/Activity/`（Phase 0） | `AgentStatus.swift`、`ProgramCatalog.swift`（进程名 / argv / 环境变量 → 工具；单色 SF Symbol 字形表）、`TitleNormalizer.swift`、`ScreenTextHeuristics.swift`、`SessionActivityEngine.swift`（事件含 `promptStarted`；显式信号立即、启发式两次一致 ≥600 ms；7501 之后不再映射 OSC 9;4；长命令只对未识别 agent 的面板） |
 | `Treemux/Services/Process/ForegroundProcessInspector.swift` | `tcgetpgrp` pid → `proc_pidpath` + `KERN_PROCARGS2` argv / 白名单环境变量 |
 | `Treemux/Services/Notifications/` | `UserNotificationService.swift`、`AgentActivityCoordinator.swift`（设置过滤、可见性抑制、限速、Dock 角标、点击路由、`entries()` 活动列表） |
-| `Treemux/Services/SSH/RemoteTmuxPolicy.swift` | 现有 L2：`RemotePersistenceMode`（ask / always / never）、`RemoteTmuxHostRecord`（`remote-tmux.json`）、`RemoteTmuxProbe`（BatchMode ssh `command -v tmux`）、`RemoteTmuxPrompt`、`remoteCommand`（`tmux -L treemux -f /dev/null new -A -s treemux-<pane8> [-c dir] \; set -g status off \; set -g allow-passthrough on \; set -g set-titles on`）。**W1 会把它泛化成"服务端优先、tmux 兜底"的策略。** |
+| `Treemux/Services/SSH/RemotePersistencePolicy.swift`（W1，取代 `RemoteTmuxPolicy.swift`） | `RemotePersistenceMode`（ask / always / never；对 Server 始终自动，只影响 tmux）、`RemoteHostStatus`（一次 ssh 同时探测 `~/.treemux/server/current/treemux-helper --version` 与 `command -v tmux`）、`RemoteHostRecord`（`remote-hosts.json`，首次自动从 `remote-tmux.json` 迁移：`server{present,version}`、`tmux{present}`、`checkedAt`、`prompted`、`choice: tmux|none`、`noticeShown`）、`RemotePersistencePolicy.verdict`（§5 W1 决策矩阵：`.probe/.server/.tmux/.ask/.suggestServer/.plain`；Server 存在 24 h 内不重探）、`RemoteTmuxPolicy`（socket / 会话名 / `remoteCommand`）、`RemoteHostStore`、`RemoteHostProbe`、`RemotePersistencePrompt`（使用 tmux / 安装 Treemux Server… / 不保持会话）、`RemoteServerNotice` + `RemoteServerInstaller`（面板一次性提示条 → 调 `treemux-helper server install`，Linux 二进制从 `Contents/Resources/linux-server/` 取，Xcode 构建时从 `dist/linux/` 拷入）、`RemoteRelay`（构造 relay backend：`ssh -T -o ServerAliveInterval=30 … host ~/.treemux/server/current/treemux-helper attach {session} --relay <base64 spawn>` + kill 命令） |
 | UI | `Treemux/UI/Workspace/AgentStatusBadge.swift`（面板头徽标）、`WorkspaceTabBarView`（工具图标 + 状态点）、`SidebarItemIconView`（`.attention`）、`Treemux/UI/Components/AgentActivityPopover.swift`（工具栏铃铛 → 活动视图）、`TerminalPaneView.reattachBar`（W3："正在重新连接会话…"）。D2 已删除横幅与侧边栏"后台会话"分组 |
 | 设置 | `AppSettings.notifications: NotificationSettings`（按状态通知、长命令阈值、仅不可见、声音、角标、限速）；`AppSettings.sessions: SessionSettings`（`keepSessionsAlive`、`keepRunningOnQuit`、`showQuitHint`、`daemonIdleMinutes`、`replayLogMiB`、`remotePersistence`）；`AppSettings.startup.restoreLastSession`（"空白窗口"，W2 起真正接线）；Settings UI：`SettingsSheet.swift` 的 `SessionSettingsView` / `NotificationSettingsView` |
 | 持久化 | `PaneSnapshot.sessionID`（旧文件缺省 nil）；`TerminalLaunchConfiguration.daemonSessionID`；`WorkspaceModel.persistRequest`（pane 的守护进程 id 变化 → 去抖写盘） |
@@ -78,7 +78,7 @@ Treemux.app（GUI）
 | 环境清理 | T3 剔除 `TMUX*`/`STY`/`ZELLIJ*` | ✅ `ProcessSpawner` |
 | 远程 L1（本地守护进程跑 ssh） | — | ✅ 自动获得（ssh 进程由守护进程持有） |
 | 远程 L2（远端 tmux） | cmux `local-tmux` 模式 | ✅ 可选（ask / always / never），独立 socket `-L treemux`、`-f /dev/null` |
-| **远程 L3（自有常驻服务）** | **Rex Server（`rex server install ssh://host`，`ssh -L` unix socket 转发，Linux 需 `loginctl enable-linger`）/ T3 runtime（自包含 tarball 到 `~/.t3/runtime/versions/<ver>/`，`nohup t3 serve` 只绑 loopback，`ssh -L`，`managed` 标记区分自己拉起的）** | ❌ **未做，见 §5 W1（用户 D5 要求）** |
+| **远程 L3（自有常驻服务）** | **Rex Server（`rex server install ssh://host`，`ssh -L` unix socket 转发，Linux 需 `loginctl enable-linger`）/ T3 runtime（自包含 tarball 到 `~/.t3/runtime/versions/<ver>/`，`nohup t3 serve` 只绑 loopback，`ssh -L`，`managed` 标记区分自己拉起的）** | ✅ **W1：同一份 `treemux-helper` 以 Swift Static Linux SDK 编成 musl 静态二进制（aarch64 / x86_64，74 MB），`server install` 装到 `~/.treemux/server/versions/<v>/` + `current`；本地 daemon 以 `ssh -T host ~/.treemux/server/current/treemux-helper attach --relay` 的 stdio 帧协议 relay（不走端口转发）；断线退避重连；探测 + 决策矩阵 + 一次性询问。见 §5 W1。** |
 | CLI 给 agent 用 | `rex ls/new/run/send/capture/wait/events/api` | ✅ 部分：`list / spawn / send / events / wait / kill / ping`（无 `capture`，需 headless VT） |
 
 ### 2.4 构建与验证
@@ -92,9 +92,10 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 # SwiftLint 插件的 "(2 failures)" 是历史遗留、非致命；看 "BUILD SUCCEEDED" / "TEST SUCCEEDED"
 ```
 
-- 全量单元测试 1175 个全部通过（W2 新增 `SessionCloseSimplificationTests`、删除 `PaneClosePolicyTests`；W3 新增 `AttachDiagnosticsTests`、`ShellSessionReattachTests`；此前新增：`SessionActivityEngineTests`、`TitleNormalizerTests`、`ProgramCatalogTests`、`ScreenTextHeuristicsTests`、`DaemonFrameCodecTests`、`DaemonMessageCodingTests`、`ControlSequenceTokenizerTests`、`ReplayFilterTests`、`RingByteBufferTests`、`ProgramStatusParserTests`、`ProgramResumeTests`、`SessionPersistenceCodingTests`、`RemoteTmuxPolicyTests`）。
+- 全量单元测试 1187 个全部通过（W1 新增 `RemotePersistencePolicyTests`（12，取代 `RemoteTmuxPolicyTests`）、`RemoteRelayTests`（6）；W2 新增 `SessionCloseSimplificationTests`、删除 `PaneClosePolicyTests`；W3 新增 `AttachDiagnosticsTests`、`ShellSessionReattachTests`；此前新增：`SessionActivityEngineTests`、`TitleNormalizerTests`、`ProgramCatalogTests`、`ScreenTextHeuristicsTests`、`DaemonFrameCodecTests`、`DaemonMessageCodingTests`、`ControlSequenceTokenizerTests`、`ReplayFilterTests`、`RingByteBufferTests`、`ProgramStatusParserTests`、`ProgramResumeTests`、`SessionPersistenceCodingTests`、`RemoteTmuxPolicyTests`）。
 - **测试隔离**：单元测试的宿主是真实 App（helper 已嵌入），`DaemonLauncher.isRunningUnderTests` 让测试永远不会连接或拉起用户的守护进程，`ShellSession` 走直接 spawn 路径。
-- 真机集成：`python3 scripts/tests/treemux_helper_integration.py <DerivedData>/Build/Products/Debug/treemux-helper`（私有 state dir；覆盖 spawn / attach / 7501 应答 / resize / detach 存活 / 回放 / 退出码 / kill / 空闲退出）。
+- 真机集成：`python3 scripts/tests/treemux_helper_integration.py <DerivedData>/Build/Products/Debug/treemux-helper`（私有 state dir；覆盖 spawn / attach / 7501 应答 / resize / detach 存活 / 回放 / 退出码 / kill / **relay（无 ssh，第 14 步）** / 空闲退出；`TREEMUX_IT_VERBOSE=1` 打印 attach.log 与 relay 日志）。
+- Linux：`scripts/build-linux-helper.sh --test`（Docker 内构建 + 同一脚本）；`scripts/tests/treemux_relay_ssh_integration.py`（真实 ssh + 容器 sshd，脚本头有准备步骤）。
 - 守护进程日志：`~/.treemux-debug/server/server.log`（attach/detach 细节只有 `--debug` 级别，GUI 拉起时不带 `--debug`）。`treemux-helper list --debug | ping --debug | events --session <id>` 可直接查看。
 - 守护进程空闲退出：无存活会话且无客户端 10 分钟（设置可调）。
 
@@ -132,44 +133,25 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 - attach 客户端意外掉线而守护进程会话仍存活：面板顶部"正在重新连接会话…"，按 1/2/5/30/30 s 退避自动重连（W3）。
 - Cmd-Q：`keepRunningOnQuit` 开且"恢复上次会话"开时，首次弹"N 个会话将继续运行"（用户已看到并选择过"退出"，其 `settings.json` 里 `showQuitHint = false`）；"空白窗口"模式或 `keepRunningOnQuit` 关 → 直接终止全部（D4）。
 - 启动时：守护进程里存活、带 GUI 绑定、创建于本次启动之前、且没有被任何快照引用也没被任何面板附着的会话 → 直接 KILL（W2 泄漏清理；CLI 创建的无 binding 会话不动）。
-- SSH 面板：按 `remotePersistence` 探测远端 tmux 并询问一次（W1 会改为"服务端优先，tmux 兜底"）。
+- SSH 面板：首次连接一台主机时 BatchMode 探测（Server + tmux，一次 ssh）；有 Treemux Server → 自动经 relay 使用（`relayStateChanged` 事件驱动"正在重新连接会话…"）；只有 tmux → 按 `remotePersistence` 询问一次（使用 tmux / 安装 Treemux Server… / 不保持）；都没有 → 一次性可关闭提示条（安装 Treemux Server… / 暂不）+ 普通 ssh。记录在 `~/.treemux(-debug)/remote-hosts.json`（旧 `remote-tmux.json` 自动迁移）。
+- Treemux Server 安装：提示条 / 询问框 → `treemux-helper server install <target>`（上传对应架构静态二进制到 `~/.treemux/server/versions/<v>/`，`current` 软链，systemd user unit 可用则启用并 `loginctl enable-linger`，否则由 relay 按需拉起；完成后弹窗显示输出）。
 - 工具栏铃铛 → 活动视图；面板头工具图标 + 状态环；标签页工具图标 + 状态点；系统通知 + Dock 角标。
 
 ## 5. 未完成任务（按优先级）
 
-### W1（最高）远端常驻服务 "Treemux Server"（对标 Rex Server / T3 runtime）
+### W1 远端常驻服务 "Treemux Server"（对标 Rex Server / T3 runtime）— ✅ M1 / M2 / M3 / M5 完成，M4 完成 CLI + 面板入口（设置页列表待做）
 
 用户原话（D5）："我希望服务端是有我们的服务，类似 Rex 的 Server（https://www.superlogical.com/rex/docs/linux/installation）或者 T3 Code 的服务端一样，可以常驻的能力，而不是只依赖 tmux。我们使用 ssh 连上的时候要识别，如果有我们的常驻服务的话就自动使用。没有的话询问是否使用 tmux，并告知我们有服务端的应用。"
 
-**设计草案（供细化；加 ★ 的是已定要点）**
+**已实现（2026-11-30，分支 `feat/remote-treemux-server`）**
 
-1. ★ **同一份守护进程代码跑在远端 Linux**。`treemux-helper server` 已是完整服务端（PTY、回放、7501/7577、LIST/KILL/CLI）。首选 Swift Static Linux SDK（`swift sdk install` → `swift build --swift-sdk aarch64-swift-linux` / `x86_64-swift-linux`）编译现有源码；若产物过大或移植成本过高，再评估 Zig/Rust 重写服务端（报告建议 3–5 MB）。可移植性工作点：
-   - `proc_name` / `proc_pidpath`（macOS 专有）→ `/proc/<pid>/comm`、`/proc/<pid>/exe`（守护进程只用 `proc_name` 取前台进程名）。
-   - `getpeereid` → `SO_PEERCRED`（Linux）；`flock`、`forkpty`、`tcgetpgrp`、`TIOCSWINSZ`、`poll` 均可用。
-   - `DaemonPaths`：socket 放 `${XDG_RUNTIME_DIR:-~/.treemux/run}/treemux.sock`（0700）；程序安装到 `~/.treemux/server/<version>/treemux-helper`（Rex 的按版本目录做法），`current` 符号链接指向最新。
-   - `Foundation` 的 `Date`/`JSONEncoder` 行为一致即可，协议已经是版本化的（`HELLO.protocolVersion`）。
-2. ★ **常驻方式**：优先 `systemd --user` unit（`Restart=always`、`KillMode=mixed`，参考报告 3.1 T3 的配置）+ `loginctl enable-linger`（否则随登出消失）；无 systemd 时 `nohup setsid`；macOS 远端可用 `launchd` LaunchAgent（可选）。
-3. ★ **SSH 连接时识别**：在 SSH 面板启动前（以及 SSH 工作区首次连接时）做一次 BatchMode 探测（`-o BatchMode=yes -o ConnectTimeout=6`）：远端 socket 是否存在 / `~/.treemux/server/current/treemux-helper --version`；与 tmux 探测（`command -v tmux`）一起缓存到 `~/.treemux/remote-hosts.json`（**取代现有 `remote-tmux.json`**，字段建议：`server: {present, version, checkedAt}`、`tmux: {present}`、`prompted`、`choice: server|tmux|none`）。
-4. ★ **决策矩阵**（新 `RemotePersistencePolicy.verdict`，替换 `RemoteTmuxPolicy.verdict`）：
+1. **M1 Linux 构建**：同一份 helper 源码（无 `public` 改动）→ `scripts/build-linux-helper.sh`：把 `Sources/treemux-helper` + `SessionDaemon/{Protocol,Replay,ProgramStatus}` 暂存到 `.linux-helper/`（单模块 SwiftPM，`scripts/linux-helper/Package.swift`，Linux 下 `swift-crypto` 代替 `CryptoKit`），默认在 Docker 镜像 `treemux-linux-helper`（`scripts/linux-helper/Dockerfile`：`swift:6.3` + **6.3.3 Static Linux SDK（musl）** + python3；SDK 版本必须与工具链小版本一致，6.3 的会报 "compiled module was created by a different version"）里 `swift build -c release`；`--static --arch aarch64|x86_64` 产出静态 ELF（`llvm-objcopy --strip-debug` 后 74 MB：Swift 静态运行时 + Foundation + BoringSSL），`--output dist/linux` 复制为 `treemux-helper-<arch>-linux-static` + `.version`（Xcode 构建时拷进 `Contents/Resources/linux-server/`，放 Helpers 会让 codesign 失败），`--test` 在容器里跑集成脚本。可移植层 `Sources/treemux-helper/Platform.swift`（Darwin / Glibc / Musl）。**验收**：`treemux_helper_integration.py` 在 Linux 容器（glibc 与无 Swift 运行时的纯 Ubuntu + 静态二进制）全部通过。
+2. **M2 Relay**：协议 `DaemonSpawnBackend.transport = "ssh-relay"` + `relayCommand` / `relayKillCommand`（`{session}` 占位由 daemon 用会话 id 替换，本地与远端会话 id 相同）。本地 `DaemonSession` 的 relay 分支：`RelayLink`（ssh 子进程，stdio 跑帧；stderr → `server/relay-<id>.log`）、`relayLoop` 解帧（OUTPUT→`ingest`、EVENT→透传 GUI、ATTACHING→meta、exited→记远端退出码）、不本地应答 7501 探测 / 不本地跟踪状态（远端做）、`terminateRelay` 经 attach 连接发 KILL（服务端允许 attach 客户端 KILL 自己的会话）或回退一次性 `relayKillCommand`。远端 `attach --relay`（`RelayClient`）：确保 server 运行（socket 不通则 `fork+setsid+execve` 拉起 `treemux-helper server`，stdio→`server.log`）、ATTACH → `session_gone` 则换 cli 连接 SPAWN（`--spawn <base64 DaemonSpawnBackend>`，`executable` 为空 = `$SHELL -l`）再 ATTACH、原始帧双向转发、stdin EOF→DETACH。不走 `ssh -L` 端口转发；`ssh -T -o ServerAliveInterval=30`。**验收**：集成脚本第 14 步（helper 自身当 relay 进程，无 ssh）：输出、resize、SIGKILL relay 进程后 1 s 重连 + 回放、经 relay KILL；`scripts/tests/treemux_relay_ssh_integration.py` 用真实 ssh + 带 sshd 的 Ubuntu 容器 + `server install` 装好的 Server 全部通过。
+3. **M3 探测 + 决策矩阵**：`RemotePersistencePolicy.verdict`（见 §2.2），`remote-hosts.json`（自动迁移 `remote-tmux.json`），询问框三按钮，面板一次性提示条（`TerminalPaneView.remoteServerNoticeBar`，非常驻横幅）。`ShellSession.daemonBackend(for:launchBackend:)` 在 `.server` 时构造 relay backend。
+4. **M4 安装 CLI**：`treemux-helper server install <ssh-target> [-i] [-p] [--binaries-dir] [--app-version]`：`uname -m` 选架构 → `ssh … 'cat > path'` 流式上传（不依赖 scp/sftp）→ `~/.treemux/server/versions/<v>/treemux-helper` + `current` 软链 → systemd user unit（`Restart=on-failure`、`KillMode=mixed`，可用则 `enable --now` + `loginctl enable-linger`，不可用则静默回退按需拉起）→ 远端 `--version` 校验；`server uninstall`（`pkill -f 'treemux-helper serve[r]'` 防自杀 + 删目录）。GUI：`RemoteServerInstaller` 调 CLI 并弹窗显示输出，成功后 `restartIfUntouched()` 让未输入过的面板立即用上 Server。**验收**：对带 sshd 的 aarch64 Ubuntu 容器 install / uninstall 成功。**未做**：Settings › 会话 的"远程服务器"列表（主机 / 在线状态 / 版本 / 安装 / 升级 / 卸载）；release 流水线产出 `dist/linux`（`scripts/deploy.sh` 需调用 `build-linux-helper.sh --static` 两个架构）。
+5. **M5 断线重连**：`DaemonSession.scheduleRelayReconnect`（1/2/5/10/30/60 s 封顶，无限重试直到会话退出或被终止；每次 ATTACHING 重置计数），事件 `relayStateChanged` → `ShellSession.isRelayReconnecting` → 面板显示"正在重新连接会话…"。**未做**：版本协商（远端协议落后时提示升级；HELLO 已校验 `protocolVersion`，不匹配时 relay 退出 2，可在 GUI 侧提示）。
 
-   | 远端有 Server | 远端有 tmux | 用户此前选择 | 行为 |
-   |---|---|---|---|
-   | 是 | — | 任意 | **自动走 Treemux Server**（不询问） |
-   | 否 | 是 | 未询问 | **询问**：「此服务器没有 Treemux Server。是否使用 tmux 保持远程会话？安装 Treemux Server 可获得断网重连、原地回放与 AI 状态等完整能力。」按钮：使用 tmux / 安装 Treemux Server… / 不保持 |
-   | 否 | 是 | 已选 tmux | tmux（现有 L2 实现） |
-   | 否 | 否 | — | 提示：可安装 Treemux Server；否则普通 ssh（不保持） |
-   | 否 | — | 已选"不保持" | 普通 ssh |
-
-   设置 › 会话 的 `remotePersistence`（ask / always / never）语义改为对 Server 自动使用、对 tmux 询问。
-5. ★ **Relay 协议（本地守护进程 ↔ 远端 Server）**：本地 `SPAWN` 新增 `backend.transport = "ssh-relay"` 与 `relayCommand`（如 `ssh -tt <host> ~/.treemux/server/current/treemux-helper attach --relay --session <id>`）。`DaemonSession` 在 relay 模式下用 **pipes（不是 pty）** 拉起 ssh 子进程，其 stdio 跑同一套帧协议（`HELLO{client:"relay"}` → 远端 `ATTACH` → 远端回放 `OUTPUT` → 本地转发给 GUI 的 attach 客户端；`INPUT` / `RESIZE` 透传）。远端会话由本地先通过 `ssh <host> treemux-helper spawn --json …`（或 relay 内的 `SPAWN`）创建。断线（ssh 退出）：本地会话进入 `relayDisconnected`（`EVENT`），指数退避自动重连并重新 `ATTACH`（远端回放补齐），面板显示"重连中"。相比 `ssh -L` unix socket 转发（Rex 做法），stdio relay 不需要端口/转发配置、可直接复用现有 `SSHMultiplexing` 的 ControlMaster；两种都可行，由实现者权衡并在设计记录中说明。
-6. ★ **安装 / 升级 / 卸载**：`treemux-helper server install|upgrade|uninstall <ssh target>`（App 内 CLI）：下载对应架构的二进制（GitHub Release，或 `scp` 本机缓存）→ 放到 `~/.treemux/server/<ver>/` → 写 systemd unit / nohup → 启动 → 探测验证 → 输出版本。Settings › 会话 增加"远程服务器"列表（主机、在线状态、版本、安装 / 升级 / 卸载）；首次连接无 Server 的主机时，除询问框外，在面板顶部给可关闭的一次性提示（**不是常驻横幅**）。
-7. **里程碑 / 验收**
-   - M1 Linux 构建通过，`scripts/tests/treemux_helper_integration.py` 在 Linux 上通过（可用 Docker/CI）。
-   - M2 本地守护进程 relay 模式；`attach`/`detach`/回放/`events`/`wait` 全部经 relay 可用。
-   - M3 探测 + 决策矩阵 + 询问框 + `remote-hosts.json`。
-   - M4 安装 / 升级 / 卸载 CLI + Settings UI + zh-Hans。
-   - M5 断线自动重连 + 状态 UI + 版本协商（远端协议落后时提示升级）。
-   - 验收：远端有 Server 时零配置自动使用；断网 / 换网 / 本机重启后远端进程仍在，重开 Treemux 自动重连并回放；远端只有 tmux 时按矩阵询问；`install` 一键完成且无需手改远端文件。
+**设计权衡**：选 stdio relay 而非 `ssh -L` unix socket 转发：零端口 / 转发配置，可直接复用 ControlMaster；代价是本地 daemon 多一种传输（`DaemonSession` 分支约 250 行）。
 
 ### W2 简化"后台会话"（D2 / D3 / D4）— ✅ 已完成
 
@@ -209,7 +191,8 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 ## 6. 提交记录（main）
 
 ```
-(本分支) merge: W2 — simplify session close (D2/D3/D4)
+(本分支) merge: W1 — remote Treemux Server (Linux build, ssh relay, probe/policy, install CLI)
+d14ab49 merge: W2 — simplify session close (D2/D3/D4)
 4e761fc merge: W3 — attach-client exit diagnostics and self-healing
 3c074c6 merge: session persistence handoff document
 891892d merge: Phase 2/3 — program resume, remote tmux, activity view, helper CLI
@@ -221,4 +204,4 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 93146bb merge: session persistence & agent awareness research report
 ```
 
-建议的工作流顺序：W3（已完成，4e761fc）→ W2（已完成）→ W1（远端 Server，按里程碑拆成多个分支）→ W4。每个工作流独立分支 + worktree，合并前跑全量测试与真机集成脚本。
+建议的工作流顺序：W3（已完成，4e761fc）→ W2（已完成）→ W1（已完成 M1–M5 核心；剩余：Settings 远程服务器列表、deploy.sh 产出 Linux 二进制、版本协商提示）→ W4。每个工作流独立分支 + worktree，合并前跑全量测试与真机集成脚本。

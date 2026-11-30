@@ -12,7 +12,13 @@
 //  terminal, so its process group id equals its pid (`kill(-pid, …)`).
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 enum ProcessSpawner {
@@ -152,9 +158,9 @@ enum ProcessSpawner {
             if let cwd = cwdCString {
                 _ = chdir(cwd)
             }
-            execve(argv[0], argv, envp)
+            execve(argv[0]!, argv, envp)
             var execErrno = errno
-            _ = Darwin.write(pipeWrite, &execErrno, MemoryLayout<Int32>.size)
+            _ = Sys.write(pipeWrite, &execErrno, MemoryLayout<Int32>.size)
             _exit(127)
         }
 
@@ -165,7 +171,7 @@ enum ProcessSpawner {
         var execErrno: Int32 = 0
         var received: Int = 0
         repeat {
-            received = Darwin.read(pipeRead, &execErrno, MemoryLayout<Int32>.size)
+            received = Sys.read(pipeRead, &execErrno, MemoryLayout<Int32>.size)
         } while received < 0 && errno == EINTR
         if received > 0 {
             close(masterFD)

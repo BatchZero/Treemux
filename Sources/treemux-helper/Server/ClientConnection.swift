@@ -14,7 +14,13 @@
 //  exits with the session's exit code).
 //
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#else
+import Musl
+#endif
 import Foundation
 
 final class ClientConnection {
@@ -127,7 +133,7 @@ final class ClientConnection {
         if overflow {
             closeRequested = true
             closeReason = "write-buffer-overflow"
-            if fdOpen { shutdown(fd, SHUT_RDWR) }
+            if fdOpen { Platform.shutdownBoth(fd) }
         }
         state.signal()
         let total = bufferedBytes
@@ -147,7 +153,7 @@ final class ClientConnection {
         }
         closeRequested = true
         closeReason = reason
-        if fdOpen { shutdown(fd, SHUT_RDWR) }
+        if fdOpen { Platform.shutdownBoth(fd) }
         state.broadcast()
         state.unlock()
     }
@@ -237,7 +243,7 @@ final class ClientConnection {
             state.broadcast()
         } else {
             closeRequested = true
-            if fdOpen { shutdown(fd, SHUT_RDWR) }
+            if fdOpen { Platform.shutdownBoth(fd) }
             state.broadcast()
         }
         state.unlock()
@@ -275,7 +281,7 @@ final class ClientConnection {
         // Wake the reader (blocked in recv / poll) and tear the socket down.
         state.lock()
         closeRequested = true
-        if fdOpen { shutdown(fd, SHUT_RDWR) }
+        if fdOpen { Platform.shutdownBoth(fd) }
         state.broadcast()
         state.unlock()
         ioThreadDidExit()
@@ -288,7 +294,7 @@ final class ClientConnection {
         ioThreads -= 1
         if ioThreads == 0, fdOpen {
             fdOpen = false
-            Darwin.close(fd)
+            Sys.close(fd)
         }
         state.unlock()
     }
@@ -348,7 +354,15 @@ final class ClientConnection {
 
         case .kill:
             guard requireHandshake() else { return .stop }
-            guard kind != .attach else { return forbidden("attach clients cannot kill") }
+            if kind == .attach {
+                // A relay client (`attach --relay`) terminates its own remote
+                // session through the attach connection so the local daemon
+                // needs no second round trip. Any other session is forbidden.
+                guard let message = try? DaemonMessageCoding.decode(KillMessage.self, from: frame.payload),
+                      let own = sessionID, message.sessionID == own else {
+                    return forbidden("attach clients can only kill their own session")
+                }
+            }
             return handleKill(frame)
 
         case .ping:
@@ -508,7 +522,7 @@ final class ClientConnection {
         return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             while offset < data.count {
-                let n = Darwin.send(fd, base + offset, data.count - offset, 0)
+                let n = Sys.send(fd, base + offset, data.count - offset, 0)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false
