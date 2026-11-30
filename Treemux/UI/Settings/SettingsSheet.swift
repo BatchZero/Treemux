@@ -22,7 +22,7 @@ struct SettingsSheet: View {
     }
 
     enum SettingsSection: String, CaseIterable, Identifiable {
-        case general, terminal, theme, sidebarIcons, ssh, shortcuts, updates
+        case general, terminal, notifications, theme, sidebarIcons, ssh, shortcuts, updates
 
         var id: String { rawValue }
 
@@ -30,6 +30,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "General"
             case .terminal: return "Terminal"
+            case .notifications: return "Notifications"
             case .theme: return "Theme"
             case .sidebarIcons: return "Sidebar Icons"
             case .ssh: return "SSH"
@@ -42,6 +43,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "Language and startup behavior"
             case .terminal: return "Shell, font, and cursor settings"
+            case .notifications: return "Agent activity, long commands, and Dock badge"
             case .theme: return "Color themes and appearance"
             case .sidebarIcons: return "Customize icons for workspaces and worktrees"
             case .ssh: return "SSH config file paths"
@@ -54,6 +56,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "gear"
             case .terminal: return "apple.terminal"
+            case .notifications: return "bell.badge"
             case .theme: return "paintbrush"
             case .sidebarIcons: return "paintpalette"
             case .ssh: return "network"
@@ -148,6 +151,8 @@ struct SettingsSheet: View {
             GeneralSettingsView(settings: $draft)
         case .terminal:
             TerminalSettingsView(settings: $draft)
+        case .notifications:
+            NotificationSettingsView(settings: $draft)
         case .theme:
             ThemeSettingsView(settings: $draft, themeManager: theme)
         case .sidebarIcons:
@@ -319,6 +324,76 @@ private struct TerminalSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Notification Settings
+
+private struct NotificationSettingsView: View {
+    @Binding var settings: AppSettings
+
+    private var anyEnabled: Bool {
+        settings.notifications.notifyOnDone
+            || settings.notifications.notifyOnBlocked
+            || settings.notifications.notifyOnError
+            || settings.notifications.notifyLongCommands
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Notify when a task finishes", isOn: $settings.notifications.notifyOnDone)
+                Toggle("Notify when input or confirmation is required", isOn: $settings.notifications.notifyOnBlocked)
+                Toggle("Notify on errors", isOn: $settings.notifications.notifyOnError)
+            } header: {
+                Text("AI Agent Activity")
+            } footer: {
+                Text("State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Notify when long commands finish", isOn: $settings.notifications.notifyLongCommands)
+                Stepper(
+                    value: $settings.notifications.longCommandThreshold,
+                    in: 1...3600,
+                    step: settings.notifications.longCommandThreshold >= 60 ? 30 : 5
+                ) {
+                    Text("Minimum duration: \(Int(settings.notifications.longCommandThreshold)) s")
+                }
+                .disabled(!settings.notifications.notifyLongCommands)
+            } header: {
+                Text("Shell Commands")
+            } footer: {
+                Text("Applies to plain shell commands. AI tools that report their own state are not notified twice.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Only when the pane is not visible", isOn: $settings.notifications.onlyWhenNotVisible)
+                Toggle("Play a sound", isOn: $settings.notifications.playSound)
+                Toggle("Show unread count on the Dock icon", isOn: $settings.notifications.dockBadge)
+            } header: {
+                Text("Delivery")
+            } footer: {
+                Text("Clicking a notification reveals the pane it came from.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .task {
+            if anyEnabled {
+                await UserNotificationService.shared.requestAuthorizationIfNeeded()
+            }
+        }
+        .onChange(of: settings.notifications) { _, _ in
+            if anyEnabled {
+                Task { await UserNotificationService.shared.requestAuthorizationIfNeeded() }
+            }
+        }
     }
 }
 

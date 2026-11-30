@@ -67,21 +67,21 @@ struct SingleWorkspaceWindowView: View {
         // session controllers (activity dots) and the sibling list that
         // generated icons depend on.
         let _ = workspace.sessionActivityRevision
+        let _ = AgentActivityCoordinator.shared.activityRevision
         let _ = store.workspaces
         NavigationSplitView {
             List(selection: $localSelection) {
                 sidebarRow(
                     SidebarNodeItem(kind: .workspace(workspace)),
                     id: workspace.id,
-                    activity: workspace.hasAnyRunningSessions ? .working : .none
+                    activity: workspace.sidebarActivityIndicator
                 )
 
                 ForEach(visibleWorktrees) { worktree in
                     sidebarRow(
                         SidebarNodeItem(kind: .worktree(workspace, worktree)),
                         id: worktree.id,
-                        activity: workspace.hasRunningSessions(forWorktreePath: worktree.path.path)
-                            ? .working : .none
+                        activity: workspace.sidebarActivityIndicator(forWorktreePath: worktree.path.path)
                     )
                 }
             }

@@ -1,0 +1,129 @@
+//
+//  UserNotificationService.swift
+//  Treemux
+//
+
+import AppKit
+import Foundation
+import UserNotifications
+
+/// Thin wrapper over `UNUserNotificationCenter` plus the Dock tile badge.
+///
+/// All decision-making (which state merits a notification, per-pane rate
+/// limiting, visibility suppression) lives in `AgentActivityCoordinator`;
+/// this type only talks to the system frameworks and routes taps back out.
+@MainActor
+final class UserNotificationService: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = UserNotificationService()
+
+    struct Payload: Equatable {
+        var title: String
+        var body: String?
+        /// Groups notifications belonging to the same workspace in Notification Center.
+        var threadIdentifier: String
+        var userInfo: [String: String]
+        var sound: Bool
+    }
+
+    /// Called on the main actor when the user activates a notification.
+    /// Receives the `userInfo` dictionary of the tapped notification.
+    @ObservationIgnored var onActivate: (([AnyHashable: Any]) -> Void)?
+
+    private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
+    private var activationObserver: NSObjectProtocol?
+
+    private override init() {
+        super.init()
+        UNUserNotificationCenter.current().delegate = self
+        refreshAuthorizationStatus()
+        // Badge lifetime is tied to unviewed attention, not to app state, so
+        // activation only refreshes the status for the settings UI.
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshAuthorizationStatus() }
+        }
+    }
+
+    deinit {
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
+    }
+
+    // MARK: - Authorization
+
+    func refreshAuthorizationStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            let status = settings.authorizationStatus
+            Task { @MainActor [weak self] in
+                self?.authorizationStatus = status
+            }
+        }
+    }
+
+    /// Requests provisional-style authorization the first time the user enables
+    /// notifications in Settings. No-op when already determined.
+    func requestAuthorizationIfNeeded() async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .notDetermined else {
+            authorizationStatus = settings.authorizationStatus
+            return
+        }
+        _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
+        refreshAuthorizationStatus()
+    }
+
+    // MARK: - Posting
+
+    func post(identifier: String, payload: Payload) {
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        if let body = payload.body, !body.isEmpty {
+            content.body = body
+        }
+        content.threadIdentifier = payload.threadIdentifier
+        content.userInfo = payload.userInfo
+        if payload.sound {
+            content.sound = .default
+        }
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { [weak self] error in
+            if error != nil {
+                Task { @MainActor [weak self] in self?.refreshAuthorizationStatus() }
+            }
+        }
+    }
+
+    /// Updates the Dock icon badge. `0` clears it.
+    func setDockBadge(_ count: Int) {
+        let label = count > 0 ? "\(count)" : ""
+        if NSApp.dockTile.badgeLabel == label { return }
+        NSApp.dockTile.badgeLabel = label
+    }
+
+    // MARK: - UNUserNotificationCenterDelegate
+
+    /// Always present banners; the coordinator already decided that the pane
+    /// is not being looked at, so "app is frontmost" is not a reason to hide.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let userInfo = response.notification.request.content.userInfo
+        await MainActor.run {
+            NSApp.activate(ignoringOtherApps: true)
+            self.onActivate?(userInfo)
+        }
+    }
+}

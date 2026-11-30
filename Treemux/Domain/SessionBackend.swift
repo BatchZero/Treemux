@@ -25,15 +25,6 @@ struct SSHSessionConfig: Codable, Hashable {
     let remoteCommand: String?
 }
 
-// MARK: - Agent session configuration
-
-struct AgentSessionConfig: Codable, Hashable {
-    let name: String
-    let launchCommand: String
-    let arguments: [String]
-    let environment: [String: String]
-}
-
 // MARK: - Tmux attach configuration
 
 struct TmuxAttachConfig: Codable, Hashable {
@@ -48,7 +39,6 @@ struct TmuxAttachConfig: Codable, Hashable {
 enum SessionBackendConfiguration: Codable, Hashable {
     case localShell(LocalShellConfig)
     case ssh(SSHSessionConfig)
-    case agent(AgentSessionConfig)
     case tmuxAttach(TmuxAttachConfig)
 
     /// Returns the appropriate default backend for the given SSH target.
@@ -65,7 +55,7 @@ enum SessionBackendConfiguration: Codable, Hashable {
     }
 
     private enum BackendType: String, Codable {
-        case localShell, ssh, agent, tmuxAttach
+        case localShell, ssh, tmuxAttach
     }
 
     func encode(to encoder: Encoder) throws {
@@ -76,9 +66,6 @@ enum SessionBackendConfiguration: Codable, Hashable {
             try config.encode(to: encoder)
         case .ssh(let config):
             try container.encode(BackendType.ssh, forKey: .type)
-            try config.encode(to: encoder)
-        case .agent(let config):
-            try container.encode(BackendType.agent, forKey: .type)
             try config.encode(to: encoder)
         case .tmuxAttach(let config):
             try container.encode(BackendType.tmuxAttach, forKey: .type)
@@ -94,8 +81,6 @@ enum SessionBackendConfiguration: Codable, Hashable {
             self = .localShell(try LocalShellConfig(from: decoder))
         case .ssh:
             self = .ssh(try SSHSessionConfig(from: decoder))
-        case .agent:
-            self = .agent(try AgentSessionConfig(from: decoder))
         case .tmuxAttach:
             self = .tmuxAttach(try TmuxAttachConfig(from: decoder))
         }
@@ -130,7 +115,7 @@ enum ReconnectBackendResolver {
                 isRemote: true,
                 sshTarget: config.target
             ))
-        case .tmuxAttach, .agent:
+        case .tmuxAttach:
             return originalBackend
         }
     }

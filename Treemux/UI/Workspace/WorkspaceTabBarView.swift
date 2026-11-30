@@ -139,6 +139,7 @@ struct WorkspaceTabBarView: View {
                 paneCount: paneCount(for: tab),
                 isDirty: dirtyState(for: tab),
                 dotKind: dotKind(for: tab),
+                toolIcons: Array(workspace.agentTools(forTabID: tab.id).prefix(2)),
                 onSelect: { workspace.selectTab(tab.id) },
                 onClose: { workspace.requestCloseTab(tab.id) },
                 onCloseOthers: { workspace.requestCloseOtherTabs(keeping: tab.id) },
@@ -173,9 +174,17 @@ struct WorkspaceTabBarView: View {
         return workspace.fileBrowserController(forTabID: tab.id)?.isDirty ?? false
     }
 
+    /// Status dot precedence: unviewed attention (blocked / error / done) >
+    /// agent working > plain running session.
     private func dotKind(for tab: WorkspaceTabStateRecord) -> TabActivityDot.Kind? {
+        if let attention = workspace.attentionKind(forTabID: tab.id) {
+            return .attention(attention)
+        }
+        if workspace.hasWorkingAgent(forTabID: tab.id) {
+            return .working
+        }
         let path = workspace.activeWorktreePath
-        return workspace.hasRunningSessions(forWorktreePath: path) ? .idle : nil
+        return workspace.hasRunningSessions(forWorktreePath: path) ? .running : nil
     }
 }
 
@@ -189,6 +198,8 @@ private struct TabButton: View {
     let paneCount: Int
     let isDirty: Bool
     let dotKind: TabActivityDot.Kind?
+    /// AI tools identified in this tab (at most two are shown).
+    let toolIcons: [AgentTool]
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -202,8 +213,12 @@ private struct TabButton: View {
                 // Tab kind icon (folder for file browser, terminal for shell tabs).
                 Image(systemName: tab.kind == .fileBrowser ? "folder" : "terminal")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isSelected ? .primary : .tertiary)
-                // Activity dot appears between kind icon and title when a session is running.
+                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textMuted)
+                // Leading tool glyphs (Claude Code, Codex, pi …) for quick scanning.
+                ForEach(toolIcons, id: \.self) { tool in
+                    AgentToolIcon(tool: tool, size: 10, emphasized: isSelected)
+                }
+                // Status dot: working (accent) or attention (warning / success / danger).
                 if let dotKind {
                     TabActivityDot(kind: dotKind)
                         .padding(.trailing, 2)
@@ -218,7 +233,7 @@ private struct TabButton: View {
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if paneCount > 1 {
@@ -234,7 +249,7 @@ private struct TabButton: View {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.textSecondary)
                             .frame(width: 16, height: 16)
                             .contentShape(Rectangle())
                     }
@@ -268,17 +283,52 @@ private struct TabButton: View {
 
 // MARK: - Activity Dot
 
-/// Small leading-edge dot on a `TabButton` indicating an active session.
+/// Small leading-edge dot on a `TabButton` indicating an active session,
+/// a working agent, or unviewed attention. Colors come from theme tokens.
 private struct TabActivityDot: View {
-    enum Kind: Equatable { case idle }
+    enum Kind: Equatable {
+        /// A terminal session exists but no agent state is known.
+        case running
+        /// An agent is working (static accent dot).
+        case working
+        /// Unviewed blocked / error / done / long-command attention.
+        case attention(AgentAttentionKind)
+    }
 
+    @Environment(ThemeManager.self) private var theme
     let kind: Kind
 
     var body: some View {
         Circle()
-            .fill(Color.orange)
+            .fill(color)
             .frame(width: 6, height: 6)
-            .opacity(0.8)
+            .opacity(kind == .running ? 0.55 : 0.95)
+            .accessibilityLabel(accessibilityText)
+    }
+
+    private var color: Color {
+        switch kind {
+        case .running:
+            return theme.textMuted
+        case .working:
+            return theme.accentColor
+        case .attention(let attention):
+            switch attention {
+            case .blocked: return theme.warningColor
+            case .error: return theme.dangerColor
+            case .done, .longCommand: return theme.successColor
+            }
+        }
+    }
+
+    private var accessibilityText: Text {
+        switch kind {
+        case .running: return Text("Session running")
+        case .working: return Text("Agent working")
+        case .attention(.blocked): return Text("Needs your attention")
+        case .attention(.error): return Text("Agent reported an error")
+        case .attention: return Text("Agent finished")
+        }
     }
 }
 

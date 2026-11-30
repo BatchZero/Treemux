@@ -97,27 +97,6 @@ extension SessionBackendConfiguration {
                 backendConfiguration: self
             )
 
-        case .agent(let configuration):
-            var environment = baseEnvironment
-            for (key, value) in configuration.environment {
-                environment[key] = value
-            }
-            let command = TerminalCommandDefinition(
-                executablePath: configuration.launchCommand,
-                arguments: configuration.arguments,
-                displayName: configuration.name
-            )
-            let prepared = TreemuxGhosttyShellIntegration.prepare(
-                command: command,
-                environment: environment
-            )
-            return TerminalLaunchConfiguration(
-                workingDirectory: preferredWorkingDirectory,
-                environment: prepared.environment,
-                command: prepared.command,
-                backendConfiguration: self
-            )
-
         case .tmuxAttach(let configuration):
             // Build an ssh+tmux or local tmux attach command.
             var arguments: [String] = []
@@ -180,8 +159,6 @@ extension SessionBackendConfiguration {
             return "Local shell"
         case .ssh(let config):
             return config.target.displayName
-        case .agent(let config):
-            return config.name
         case .tmuxAttach(let config):
             return "tmux: \(config.sessionName)"
         }

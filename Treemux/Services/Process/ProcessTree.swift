@@ -74,9 +74,25 @@ enum ProcessTree {
 
     // MARK: - Environment reading
 
+    /// Exec path, argv and environment of a process as recorded by the kernel
+    /// at exec time (`KERN_PROCARGS2`). Note that later `setenv` calls are not
+    /// reflected; this is what the process was launched with.
+    struct ProcessArguments {
+        let execPath: String
+        let arguments: [String]
+        let environment: [String: String]
+    }
+
     /// Reads the environment variables of a process using KERN_PROCARGS2.
     /// Returns nil if the process cannot be read (wrong user, zombie, invalid PID).
     static func processEnvironment(pid: pid_t) -> [String: String]? {
+        processArguments(pid: pid)?.environment
+    }
+
+    /// Reads exec path + argv + environment of a process using KERN_PROCARGS2.
+    /// Returns nil if the process cannot be read (SIP-protected platform
+    /// binaries such as `/bin/zsh` hide their arguments from non-root callers).
+    static func processArguments(pid: pid_t) -> ProcessArguments? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
 
@@ -93,15 +109,22 @@ enum ProcessTree {
 
         var offset = MemoryLayout<Int32>.size
 
-        // Skip exec_path
+        // Read exec_path
+        let execStart = offset
         while offset < size, buffer[offset] != 0 { offset += 1 }
+        let execPath = String(bytes: buffer[execStart..<offset], encoding: .utf8) ?? ""
         // Skip trailing NULLs after exec_path
         while offset < size, buffer[offset] == 0 { offset += 1 }
 
-        // Skip argv[0..argc-1]
+        // Read argv[0..argc-1]
+        var arguments: [String] = []
         var argsSeen: Int32 = 0
         while offset < size, argsSeen < argc {
+            let start = offset
             while offset < size, buffer[offset] != 0 { offset += 1 }
+            if offset > start, let arg = String(bytes: buffer[start..<offset], encoding: .utf8) {
+                arguments.append(arg)
+            }
             offset += 1
             argsSeen += 1
         }
@@ -119,7 +142,18 @@ enum ProcessTree {
             offset += 1
         }
 
-        return env.isEmpty ? nil : env
+        return ProcessArguments(execPath: execPath, arguments: arguments, environment: env)
+    }
+
+    /// Executable path of a live process via `proc_pidpath` (libproc). Works
+    /// even when `KERN_PROCARGS2` is hidden; returns nil for dead / unknown PIDs.
+    static func executablePath(pid: pid_t) -> String? {
+        // PROC_PIDPATHINFO_MAXSIZE == 4 * MAXPATHLEN (the macro is not
+        // imported into Swift, so spell it out).
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(cString: buffer)
     }
 
     // MARK: - Descendant lookup

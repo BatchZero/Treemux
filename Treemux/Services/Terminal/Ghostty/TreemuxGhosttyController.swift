@@ -51,6 +51,13 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     var onUserInput: (() -> Void)?
     var onProcessExit: ((Int32?) -> Void)?
     var onWorkspaceAction: ((TerminalWorkspaceAction) -> Void)?
+    /// Fired on BEL (OSC/control). Always called on the main queue.
+    var onBell: (() -> Void)?
+    /// Shell command finished (OSC 133;D). `exitCode` is nil when the shell did
+    /// not report one; `duration` is the command's wall-clock time.
+    var onCommandFinished: ((Int32?, TimeInterval) -> Void)?
+    /// OSC 9;4 progress report (ConEmu protocol).
+    var onProgressReport: ((ProgressReportState) -> Void)?
 
     var managedPID: Int32? { nil }
     var isManagedSessionRunning: Bool {
@@ -207,6 +214,31 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
 
         case GHOSTTY_ACTION_RING_BELL:
             NSSound.beep()
+            DispatchQueue.main.async { [weak self] in
+                self?.onBell?()
+            }
+            return true
+
+        case GHOSTTY_ACTION_PROGRESS_REPORT:
+            let progress = action.action.progress_report
+            let state: ProgressReportState
+            switch progress.state {
+            case GHOSTTY_PROGRESS_STATE_REMOVE:
+                state = .remove
+            case GHOSTTY_PROGRESS_STATE_SET:
+                state = .set(progress.progress < 0 ? 0 : Double(progress.progress))
+            case GHOSTTY_PROGRESS_STATE_ERROR:
+                state = .error
+            case GHOSTTY_PROGRESS_STATE_INDETERMINATE:
+                state = .indeterminate
+            case GHOSTTY_PROGRESS_STATE_PAUSE:
+                state = .pause
+            default:
+                state = .indeterminate
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.onProgressReport?(state)
+            }
             return true
 
         case GHOSTTY_ACTION_OPEN_URL:
@@ -294,8 +326,71 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     func handleCommandFinished(_ action: ghostty_action_command_finished_s) {
         // Ghostty reports shell command completion separately from shell process
         // exit. Treating this as a process exit causes normal commands such as
-        // `clear` to close panes or tabs unexpectedly.
+        // `clear` to close panes or tabs unexpectedly; it is only an activity
+        // signal (long-command notification, heuristic reset).
         _ = treemuxGhosttyShouldReportProcessExitForCommandFinished(action)
+        let exitCode: Int32? = action.exit_code < 0 ? nil : Int32(action.exit_code)
+        let duration = Double(action.duration) / 1_000_000_000
+        DispatchQueue.main.async { [weak self] in
+            self?.onCommandFinished?(exitCode, duration)
+        }
+    }
+
+    // MARK: - Activity probes
+
+    /// Whether the terminal view is currently attached to an `NSWindow`. Hidden
+    /// tabs / worktrees detach the view from the hierarchy, so this is the
+    /// cheap "is this pane on screen" signal used to gate polling.
+    var isViewAttachedToWindow: Bool { terminalView.window != nil }
+
+    /// True when the view is in a window that is at least partially visible.
+    var isViewVisibleOnScreen: Bool {
+        guard let window = terminalView.window else { return false }
+        return window.occlusionState.contains(.visible)
+    }
+
+    /// PID of the process group currently in the foreground of the PTY
+    /// (`tcgetpgrp` on the master, as implemented by libghostty ≥ 1.4).
+    /// Nil when the surface does not exist or no foreground process exists.
+    var foregroundPID: pid_t? {
+        guard let surface = terminalView.surface else { return nil }
+        let pid = ghostty_surface_foreground_pid(surface)
+        return pid > 0 ? pid_t(pid) : nil
+    }
+
+    /// Snapshot of the foreground process (pid, name, argv, identity markers).
+    func foregroundProcess() -> ForegroundProcessSnapshot? {
+        guard let pid = foregroundPID else { return nil }
+        return ForegroundProcessInspector.snapshot(pid: pid)
+    }
+
+    /// Reads the last `maxLines` non-empty lines of the visible viewport as
+    /// plain text (no attributes). Used by the screen-text heuristics; must be
+    /// called on the main thread with a live surface.
+    func readViewportText(maxLines: Int) -> [String] {
+        guard let surface = terminalView.surface else { return [] }
+        var selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: true
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return [] }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let raw = text.text else { return [] }
+        let length = Int(text.text_len)
+        let content: String
+        if length > 0 {
+            content = String(decoding: UnsafeRawBufferPointer(start: raw, count: length), as: UTF8.self)
+        } else {
+            content = String(cString: raw)
+        }
+        let lines = content
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard lines.count > maxLines else { return lines }
+        return Array(lines.suffix(maxLines))
     }
 
     // MARK: - Clipboard

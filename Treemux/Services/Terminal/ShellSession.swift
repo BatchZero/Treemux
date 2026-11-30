@@ -48,8 +48,20 @@ final class ShellSession: Identifiable {
     /// Detected tmux session name, if the shell is running inside tmux.
     var detectedTmuxSession: String?
 
+    /// Agent / command activity derived from terminal signals (titles, OSC
+    /// notifications, bells, progress, foreground process, screen text). Drives
+    /// the pane badge, tab dots, sidebar attention and system notifications.
+    var activity = SessionActivityState()
+
+    /// Title with status decorations stripped (Claude Code spinner glyphs,
+    /// tmux `set-titles` wrapper) — what tab bars and the sidebar should show.
+    var displayTitle: String {
+        TitleNormalizer.displayTitle(for: title)
+    }
+
     @ObservationIgnored var onWorkspaceAction: ((TerminalWorkspaceAction) -> Void)?
     @ObservationIgnored var onFocus: (() -> Void)?
+    @ObservationIgnored private var activityPollTask: Task<Void, Never>?
 
     private let surfaceController: ManagedTerminalSessionSurfaceController
     @ObservationIgnored private let shellPIDResolver: (String) async -> Int32?
@@ -92,6 +104,7 @@ final class ShellSession: Identifiable {
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
         configureSurfaceCallbacks()
+        AgentActivityCoordinator.shared.register(self)
     }
 
     init(
@@ -119,6 +132,7 @@ final class ShellSession: Identifiable {
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
         configureSurfaceCallbacks()
+        AgentActivityCoordinator.shared.register(self)
     }
 
     private func configureSurfaceCallbacks() {
@@ -132,16 +146,27 @@ final class ShellSession: Identifiable {
             if self.rows != r { self.rows = r }
         }
         surfaceController.onTitleChange = { [weak self] title in
-            guard let self, !title.isEmpty, title != self.title else { return }
-            self.title = title
-            self.detectTmux(fromTitle: title)
+            guard let self, !title.isEmpty else { return }
+            let changed = title != self.title
+            // Same-value assignment would still notify Observation; skip it.
+            if changed {
+                self.title = title
+                self.detectTmux(fromTitle: title)
+            }
+            // Always feed the engine: Claude Code alternates ◐/◑ every 960 ms
+            // while working, so every title event is a fresh observation.
+            self.applyActivity(.titleChanged(title))
         }
         surfaceController.onWorkingDirectoryChange = { [weak self] directory in
             guard let self, directory != self.reportedWorkingDirectory else { return }
             self.reportedWorkingDirectory = directory
         }
         surfaceController.onFocus = { [weak self] in
-            self?.onFocus?()
+            guard let self else { return }
+            self.onFocus?()
+            // Focus is the "user is looking at this pane" moment: refresh the
+            // visibility context immediately instead of waiting for the poll.
+            self.pollActivity(screenText: false)
         }
         surfaceController.onStatusChange = { [weak self] status in
             guard let self, status != self.surfaceStatus else { return }
@@ -156,6 +181,78 @@ final class ShellSession: Identifiable {
             ghosttySurface.onWorkspaceAction = { [weak self] action in
                 self?.onWorkspaceAction?(action)
             }
+            // OSC 9 / OSC 777 desktop notifications (Claude Code, Codex, hooks).
+            ghosttySurface.onDesktopNotification = { [weak self] title, body in
+                self?.applyActivity(.desktopNotification(title: title, body: body))
+            }
+            // Any key press acknowledges attention (done / error / blocked).
+            ghosttySurface.onUserInput = { [weak self] in
+                self?.applyActivity(.userInput)
+            }
+            ghosttySurface.onBell = { [weak self] in
+                self?.applyActivity(.bell)
+            }
+            ghosttySurface.onCommandFinished = { [weak self] exitCode, duration in
+                self?.applyActivity(.commandFinished(exitCode: exitCode, duration: duration))
+            }
+            ghosttySurface.onProgressReport = { [weak self] state in
+                self?.applyActivity(.progressReport(state))
+            }
+        }
+    }
+
+    // MARK: - Activity
+
+    /// Feeds one signal into the activity engine and forwards any attention
+    /// requests (notifications) to the coordinator.
+    func applyActivity(_ event: SessionActivityEvent) {
+        let requests = activity.apply(event)
+        AgentActivityCoordinator.shared.submit(requests, from: self)
+        AgentActivityCoordinator.shared.sessionActivityDidChange()
+    }
+
+    /// Called when the pane was revealed (notification tap): everything the
+    /// user is now looking at counts as seen.
+    func markAttentionViewed() {
+        activity.markViewed(at: Date())
+        AgentActivityCoordinator.shared.sessionActivityDidChange()
+    }
+
+    private func startActivityPolling() {
+        stopActivityPolling()
+        activityPollTask = Task { [weak self] in
+            var tick: UInt64 = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, self.hasActiveProcess else { break }
+                tick &+= 1
+                self.pollActivity(screenText: tick % 2 == 0)
+            }
+        }
+    }
+
+    private func stopActivityPolling() {
+        activityPollTask?.cancel()
+        activityPollTask = nil
+    }
+
+    /// Samples the foreground process (every tick) and, for panes that look
+    /// like an agent, the viewport text (every other tick ≈ 0.5 Hz). Only
+    /// visible panes are polled so hidden tabs cost nothing.
+    private func pollActivity(screenText: Bool) {
+        guard let ghostty = surfaceController as? TreemuxGhosttyController else { return }
+        let visible = ghostty.isViewVisibleOnScreen
+        let active = NSApp.isActive
+        if visible != activity.isPaneVisible || active != activity.isAppActive {
+            applyActivity(.contextChanged(isPaneVisible: visible, isAppActive: active))
+        }
+        guard visible else { return }
+        let foreground = ghostty.foregroundProcess()
+        if foreground != activity.foregroundProcess {
+            applyActivity(.foregroundProcessChanged(foreground))
+        }
+        if screenText, activity.tool != nil || activity.titleTool != nil {
+            applyActivity(.screenText(ghostty.readViewportText(maxLines: 30)))
         }
     }
 
@@ -217,10 +314,12 @@ final class ShellSession: Identifiable {
 
         exitCode = nil
         lifecycle = .starting
+        activity.configuration.longCommandThreshold = AgentActivityCoordinator.shared.store?.settings.notifications.longCommandThreshold ?? activity.configuration.longCommandThreshold
         surfaceController.updateLaunchConfiguration(launchConfiguration)
         surfaceController.startManagedSessionIfNeeded()
         surfaceController.setFocused(isFocusedInWorkspace)
         syncManagedProcessStateAfterLaunch()
+        startActivityPolling()
     }
 
     func restart(in workingDirectory: String? = nil) {
@@ -242,6 +341,7 @@ final class ShellSession: Identifiable {
         surfaceController.restartManagedSession()
         surfaceController.setFocused(isFocusedInWorkspace)
         syncManagedProcessStateAfterLaunch()
+        startActivityPolling()
     }
 
     func reconnect() {
@@ -272,11 +372,13 @@ final class ShellSession: Identifiable {
 
     func terminate() {
         invalidatePIDResolution()
+        stopActivityPolling()
         surfaceController.terminateManagedSession()
         lifecycle = .exited
         pid = nil
         isReconnecting = false
         activeLaunchBackend = nil
+        AgentActivityCoordinator.shared.unregister(id)
     }
 
     // MARK: - Focus
@@ -398,6 +500,7 @@ final class ShellSession: Identifiable {
         reportedWorkingDirectory = nil
         detectedTmuxSession = nil
         surfaceStatus = TerminalSurfaceStatusSnapshot()
+        activity = SessionActivityState()
         exitCode = nil
         pid = nil
         lifecycle = .starting
@@ -410,6 +513,7 @@ final class ShellSession: Identifiable {
             surfaceController.focus()
         }
         syncManagedProcessStateAfterLaunch()
+        startActivityPolling()
     }
 
     private func resolveShellPID() {
@@ -461,6 +565,8 @@ final class ShellSession: Identifiable {
     private func applyProcessExit(_ exitCode: Int32?) {
         let exitedBackend = activeLaunchBackend
         invalidatePIDResolution()
+        stopActivityPolling()
+        applyActivity(.processExited(exitCode: exitCode))
         self.exitCode = exitCode
         lifecycle = .exited
         pid = nil

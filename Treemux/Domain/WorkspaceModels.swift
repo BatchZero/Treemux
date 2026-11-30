@@ -464,6 +464,119 @@ final class WorkspaceModel: Identifiable {
         tabControllers.values.contains { !$0.isEmpty }
     }
 
+    // MARK: - Pane Lookup
+
+    struct PaneLocation: Equatable {
+        let tabID: UUID
+        let worktreePath: String
+    }
+
+    /// Finds the live (instantiated) tab and worktree that own `paneID`.
+    /// Only tabs whose session controller exists are considered; panes that
+    /// only exist in persisted tab records are not routable.
+    func locatePane(_ paneID: UUID) -> PaneLocation? {
+        for (worktreePath, controllers) in tabControllers {
+            for (tabID, ctrl) in controllers where ctrl.session(for: paneID) != nil {
+                return PaneLocation(tabID: tabID, worktreePath: worktreePath)
+            }
+        }
+        return nil
+    }
+
+    /// Highest-priority agent attention among the live sessions of a worktree
+    /// (`blocked` > `error` > `done` > bell), or nil when nothing needs the user.
+    func attentionKind(forWorktreePath path: String) -> AgentAttentionKind? {
+        let priority: (AgentAttentionKind) -> Int = { kind in
+            switch kind {
+            case .blocked: return 3
+            case .error: return 2
+            case .done: return 1
+            case .longCommand: return 0
+            }
+        }
+        return (tabControllers[path] ?? [:]).values
+            .flatMap { $0.sessions.values }
+            .compactMap { $0.activity.attentionKind }
+            .max { priority($0) < priority($1) }
+    }
+
+    /// Tool identities of the live sessions in a worktree, in encounter order.
+    func agentTools(forWorktreePath path: String) -> [AgentTool] {
+        var seen: [AgentTool] = []
+        for session in (tabControllers[path] ?? [:]).values.flatMap({ $0.sessions.values }) {
+            if let tool = session.activity.tool, !seen.contains(tool) {
+                seen.append(tool)
+            }
+        }
+        return seen
+    }
+
+    /// Sidebar indicator for the whole workspace: unviewed attention wins over
+    /// the plain "sessions running" dot.
+    var sidebarActivityIndicator: SidebarIconActivityIndicator {
+        let priority: (AgentAttentionKind) -> Int = { kind in
+            switch kind {
+            case .blocked: return 3
+            case .error: return 2
+            case .done: return 1
+            case .longCommand: return 0
+            }
+        }
+        let attention = tabControllers.values
+            .flatMap { $0.values }
+            .flatMap { $0.sessions.values }
+            .compactMap { $0.activity.attentionKind }
+            .max { priority($0) < priority($1) }
+        if let attention { return .attention(attention) }
+        return hasAnyRunningSessions ? .working : .none
+    }
+
+    /// Sidebar indicator for one worktree (attention > running sessions).
+    func sidebarActivityIndicator(forWorktreePath path: String) -> SidebarIconActivityIndicator {
+        if let attention = attentionKind(forWorktreePath: path) {
+            return .attention(attention)
+        }
+        return hasRunningSessions(forWorktreePath: path) ? .working : .none
+    }
+
+    /// True when any live session in the tab reports an agent in `working`.
+    func hasWorkingAgent(forTabID tabID: UUID?) -> Bool {
+        guard let tabID, let ctrl = tabControllers[activeWorktreePath]?[tabID] else { return false }
+        return ctrl.sessions.values.contains { $0.activity.status?.state == .working }
+    }
+
+    /// Highest-priority attention across the active tab of the active worktree.
+    var activeTabAttentionKind: AgentAttentionKind? {
+        attentionKind(forTabID: activeTabID)
+    }
+
+    func attentionKind(forTabID tabID: UUID?) -> AgentAttentionKind? {
+        guard let tabID, let ctrl = tabControllers[activeWorktreePath]?[tabID] else { return nil }
+        let priority: (AgentAttentionKind) -> Int = { kind in
+            switch kind {
+            case .blocked: return 3
+            case .error: return 2
+            case .done: return 1
+            case .longCommand: return 0
+            }
+        }
+        return ctrl.sessions.values
+            .compactMap { $0.activity.attentionKind }
+            .max { priority($0) < priority($1) }
+    }
+
+    /// Tool identities of the live sessions in a tab, in encounter order.
+    func agentTools(forTabID tabID: UUID?) -> [AgentTool] {
+        guard let tabID, let ctrl = tabControllers[activeWorktreePath]?[tabID] else { return [] }
+        var seen: [AgentTool] = []
+        for paneID in ctrl.layout.paneIDs {
+            if let tool = ctrl.session(for: paneID)?.activity.tool, !seen.contains(tool) {
+                seen.append(tool)
+            }
+        }
+        return seen
+    }
+
     // MARK: - Initialization
 
     init(
@@ -870,7 +983,10 @@ final class WorkspaceModel: Identifiable {
         }
         if let focusedPaneID = ctrl.focusedPaneID,
            let session = ctrl.session(for: focusedPaneID) {
-            let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Normalized so Claude Code's spinner glyphs and tmux's
+            // `session:window:program - "title"` wrapper never reach the tab
+            // bar (or workspace-state.json).
+            let title = session.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty { return title }
             let dir = session.effectiveWorkingDirectory
             let basename = URL(fileURLWithPath: dir).lastPathComponent
@@ -1006,7 +1122,9 @@ final class WorkspaceModel: Identifiable {
     // MARK: - Controller Management
 
     /// Returns or creates a session controller for the given tab and worktree.
-    private func controller(forTabID tabID: UUID, worktreePath: String) -> WorkspaceSessionController {
+    /// Internal (not private) so pane routing from notifications can focus a
+    /// pane after switching tabs without going through the active-tab path.
+    func controller(forTabID tabID: UUID, worktreePath: String) -> WorkspaceSessionController {
         if let existing = tabControllers[worktreePath]?[tabID] {
             return existing
         }

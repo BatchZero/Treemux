@@ -81,7 +81,8 @@ struct RemoteGroupWindowView: View {
     /// revision makes this body observe session lifecycle.
     private func row(for ws: WorkspaceModel) -> SidebarNodeRow {
         let _ = ws.sessionActivityRevision
-        let activity: SidebarIconActivityIndicator = ws.hasAnyRunningSessions ? .working : .none
+        let _ = AgentActivityCoordinator.shared.activityRevision
+        let activity: SidebarIconActivityIndicator = ws.sidebarActivityIndicator
         return SidebarNodeRow(
             node: SidebarNodeItem(kind: .workspace(ws)),
             store: store,
