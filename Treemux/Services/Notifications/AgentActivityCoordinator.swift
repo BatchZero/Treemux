@@ -1,0 +1,185 @@
+//
+//  AgentActivityCoordinator.swift
+//  Treemux
+//
+
+import AppKit
+import Foundation
+import Observation
+
+/// Central hub that turns per-pane attention requests produced by
+/// `SessionActivityEngine` into system notifications, Dock badge updates and
+/// "jump back to the pane" routing when a notification is tapped.
+///
+/// Sessions register themselves so the coordinator can derive the global
+/// unviewed-attention count without owning the session objects.
+@MainActor
+@Observable
+final class AgentActivityCoordinator {
+    static let shared = AgentActivityCoordinator()
+
+    /// Set by `WorkspaceStore.init`; used for settings and pane routing.
+    weak var store: WorkspaceStore?
+
+    private init() {
+        UserNotificationService.shared.onActivate = { [weak self] userInfo in
+            self?.handleActivation(userInfo: userInfo)
+        }
+    }
+
+    /// Number of panes with unviewed attention (blocked / done / error / bell).
+    private(set) var unreadCount = 0
+
+    /// Bumped on every activity mutation of any registered pane. Read by the
+    /// sidebar / tab bar update paths (which do not observe sessions) so a
+    /// status change refreshes dots without structural reloads.
+    private(set) var activityRevision: Int = 0
+
+    @ObservationIgnored private var sessions: [UUID: WeakShellSessionBox] = [:]
+    @ObservationIgnored private var lastNotificationAt: [UUID: Date] = [:]
+
+    // MARK: - Registration
+
+    func register(_ session: ShellSession) {
+        sessions[session.id] = WeakShellSessionBox(session)
+        sessionActivityDidChange()
+    }
+
+    func unregister(_ paneID: UUID) {
+        sessions.removeValue(forKey: paneID)
+        lastNotificationAt.removeValue(forKey: paneID)
+        sessionActivityDidChange()
+    }
+
+    // MARK: - Badge
+
+    /// Recomputes the Dock badge from every registered session's state.
+    /// Called by `ShellSession` after each activity mutation.
+    func sessionActivityDidChange() {
+        activityRevision &+= 1
+        refreshUnreadCount()
+    }
+
+    private func refreshUnreadCount() {
+        let count = sessions.values.compactMap(\.session).filter {
+            $0.activity.hasUnreadAttention || $0.activity.bellPending
+        }.count
+        guard count != unreadCount else { return }
+        unreadCount = count
+        applyDockBadge()
+    }
+
+    func applyDockBadge() {
+        let enabled = store?.settings.notifications.dockBadge ?? true
+        UserNotificationService.shared.setDockBadge(enabled ? unreadCount : 0)
+    }
+
+    // MARK: - Notifications
+
+    /// Applies user settings, visibility suppression and a per-pane rate limit,
+    /// then posts the surviving requests as system notifications.
+    func submit(_ requests: [AgentAttentionRequest], from session: ShellSession) {
+        guard !requests.isEmpty else { return }
+        let settings = (store?.settings.notifications ?? NotificationSettings()).clamped()
+        let activity = session.activity
+
+        for request in requests {
+            guard isEnabled(request.kind, settings: settings) else { continue }
+            if settings.onlyWhenNotVisible, activity.isPaneVisible, activity.isAppActive {
+                continue
+            }
+            let now = Date()
+            if let last = lastNotificationAt[session.id] {
+                let limit = request.kind == .blocked
+                    ? min(settings.perPaneRateLimit, 30)
+                    : settings.perPaneRateLimit
+                if now.timeIntervalSince(last) < limit { continue }
+            }
+            lastNotificationAt[session.id] = now
+
+            let workspaceName = store?.workspaceName(containingPane: session.id) ?? "Treemux"
+            let info: [String: String] = [
+                NotificationRoutingKey.paneID: session.id.uuidString,
+                NotificationRoutingKey.kind: request.kind.rawIdentifier
+            ]
+            let (title, body) = localizedText(for: request, tool: session.activity.tool)
+            let payload = UserNotificationService.Payload(
+                title: title,
+                body: body,
+                threadIdentifier: workspaceName,
+                userInfo: info,
+                sound: settings.playSound
+            )
+            UserNotificationService.shared.post(
+                identifier: "\(session.id.uuidString)-\(request.kind.rawIdentifier)-\(Int(now.timeIntervalSince1970))",
+                payload: payload
+            )
+        }
+    }
+
+    /// Localized notification copy. Program-sent notifications (OSC 9 / 777)
+    /// keep their original text; engine-generated ones are re-formatted here
+    /// so the strings go through the catalog.
+    private func localizedText(for request: AgentAttentionRequest, tool: AgentTool?) -> (title: String, body: String) {
+        switch request.kind {
+        case .longCommand:
+            let code = request.exitCode.map { Int($0) } ?? -1
+            let duration = request.duration ?? 0
+            let body = code >= 0
+                ? String.localizedStringWithFormat(String(localized: "Exit code %lld, duration %.1f s"), code, duration)
+                : String.localizedStringWithFormat(String(localized: "Duration %.1f s"), duration)
+            return (String(localized: "Command finished"), body)
+        case .blocked:
+            let name = tool?.descriptor.displayName ?? String(localized: "Agent")
+            return (request.title.isEmpty ? String.localizedStringWithFormat(String(localized: "%@ needs your attention"), name) : request.title,
+                    request.body ?? "")
+        case .done, .error:
+            return (request.title, request.body ?? "")
+        }
+    }
+
+    private func isEnabled(_ kind: AgentAttentionKind, settings: NotificationSettings) -> Bool {
+        switch kind {
+        case .done: return settings.notifyOnDone
+        case .error: return settings.notifyOnError
+        case .blocked: return settings.notifyOnBlocked
+        case .longCommand: return settings.notifyLongCommands
+        }
+    }
+
+    // MARK: - Routing
+
+    /// Activated from a tapped notification: select the owning workspace, tab
+    /// and worktree, then focus the pane and mark its attention as viewed.
+    func handleActivation(userInfo: [AnyHashable: Any]) {
+        guard let raw = userInfo[NotificationRoutingKey.paneID] as? String,
+              let paneID = UUID(uuidString: raw),
+              let store else { return }
+        store.revealPane(paneID)
+        sessions[paneID]?.session?.markAttentionViewed()
+    }
+}
+
+/// Keys placed in `UNNotificationContent.userInfo` for tap routing.
+enum NotificationRoutingKey {
+    static let paneID = "treemux.paneID"
+    static let kind = "treemux.kind"
+}
+
+/// Weak box so the coordinator never keeps a closed pane's session alive.
+@MainActor
+private final class WeakShellSessionBox {
+    weak var session: ShellSession?
+    init(_ session: ShellSession) { self.session = session }
+}
+
+extension AgentAttentionKind {
+    var rawIdentifier: String {
+        switch self {
+        case .done: return "done"
+        case .error: return "error"
+        case .blocked: return "blocked"
+        case .longCommand: return "long-command"
+        }
+    }
+}

@@ -59,23 +59,6 @@ final class SessionBackendTests: XCTestCase {
         }
     }
 
-    func testAgentConfigCodableRoundTrip() throws {
-        let config = SessionBackendConfiguration.agent(AgentSessionConfig(
-            name: "Claude Code",
-            launchCommand: "claude",
-            arguments: [],
-            environment: [:]
-        ))
-        let data = try JSONEncoder().encode(config)
-        let decoded = try JSONDecoder().decode(SessionBackendConfiguration.self, from: data)
-        if case .agent(let agent) = decoded {
-            XCTAssertEqual(agent.name, "Claude Code")
-            XCTAssertEqual(agent.launchCommand, "claude")
-        } else {
-            XCTFail("Expected agent")
-        }
-    }
-
     // MARK: - Launch configuration tests
 
     private func makeSSHTarget(

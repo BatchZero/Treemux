@@ -49,9 +49,6 @@ targets:
           - Vendor
           - ghostty
           - terminfo
-          - Support/AIHooks
-      - path: Treemux/Support/AIHooks
-        type: folder
     dependencies:
       - target: treemux-helper
         embed: false

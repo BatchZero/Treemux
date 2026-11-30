@@ -49,14 +49,13 @@
   - 本地 Shell（默认 zsh）
   - SSH 远程会话
   - Tmux 会话检测与重新连接
-  - Agent 会话（集成 Claude Code 等 AI 工具）
 
 ### Ghostty 终端引擎
 
 - 基于 Ghostty 2.0+ 的高性能终端渲染
 - Shell 集成支持命令状态检测
 - Tmux 会话自动检测（面板头部显示）
-- AI 工具检测（Claude、Codex 等）
+- **AI 工具感知（零安装）** — 识别面板中运行的 Claude Code / Codex / opencode / pi / Gemini CLI 等，面板头与标签页显示工具图标与状态（工作中 / 等待确认 / 完成 / 出错）；支持系统通知与 Dock 角标，点击通知跳回对应面板
 - 终端标题和工作目录上报
 - 剪贴板集成
 
@@ -289,7 +288,8 @@ Treemux/
 │   │   ├── SFTP/                   #   SFTP 文件浏览
 │   │   ├── Git/                    #   Git 仓库服务
 │   │   ├── Tmux/                   #   Tmux 会话检测
-│   │   ├── AITool/                 #   AI 工具检测
+│   │   ├── Activity/               #   AI 工具识别与状态引擎
+│   │   ├── Notifications/          #   系统通知与 Dock 角标
 │   │   └── Updates/                #   Sparkle 自动更新
 │   ├── UI/                         # SwiftUI 视图层
 │   │   ├── Sidebar/                #   侧边栏组件

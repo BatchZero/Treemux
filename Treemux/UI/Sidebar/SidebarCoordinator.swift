@@ -420,9 +420,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         case .section:
             return .none
         case .workspace(let ws):
-            return ws.hasAnyRunningSessions ? .working : .none
+            return ws.sidebarActivityIndicator
         case .worktree(let ws, let wt):
-            return ws.hasRunningSessions(forWorktreePath: wt.path.path) ? .working : .none
+            return ws.sidebarActivityIndicator(forWorktreePath: wt.path.path)
         }
     }
 
