@@ -269,7 +269,7 @@ Treemux 使用 [GhosttyKit](https://ghostty.org/) 作为底层终端引擎：
 - `TreemuxGhosttyInputSupport` — 键盘输入处理
 - `TreemuxGhosttyClipboardSupport` — 剪贴板集成
 
-GhosttyKit 以预编译的 `.xcframework` 形式集成，通过 C 接口桥接到 Swift。
+GhosttyKit 以预编译的 `.xcframework` 形式集成（当前为 Ghostty 1.4.0），通过 C 接口桥接到 Swift。重新构建与升级流程见 `docs/build_ghostty.md`。
 
 ---
 
@@ -317,7 +317,7 @@ Treemux/
 
 | 依赖 | 版本 | 用途 |
 |------|------|------|
-| [GhosttyKit](https://ghostty.org/) | 2.0+ | 终端渲染引擎（预编译 xcframework） |
+| [GhosttyKit](https://ghostty.org/) | 1.4.0 | 终端渲染引擎（预编译 xcframework，见 `docs/build_ghostty.md`） |
 | [Citadel](https://github.com/orlandos-nl/Citadel) | 0.9.2+ | SSH 客户端库 |
 | [Sparkle](https://github.com/sparkle-project/Sparkle) | 2.7.3 | macOS 自动更新框架 |
 
