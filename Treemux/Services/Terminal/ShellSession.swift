@@ -225,6 +225,7 @@ final class ShellSession: Identifiable {
     /// Feeds one signal into the activity engine and forwards any attention
     /// requests (notifications) to the coordinator.
     func applyActivity(_ event: SessionActivityEvent) {
+        if case .userInput = event { hasReceivedUserInput = true }
         let requests = activity.apply(event)
         AgentActivityCoordinator.shared.submit(requests, from: self)
         AgentActivityCoordinator.shared.sessionActivityDidChange()
@@ -266,9 +267,13 @@ final class ShellSession: Identifiable {
             applyActivity(.contextChanged(isPaneVisible: visible, isAppActive: active))
         }
         guard visible else { return }
-        let foreground = ghostty.foregroundProcess()
-        if foreground != activity.foregroundProcess {
-            applyActivity(.foregroundProcessChanged(foreground))
+        // Daemon-managed panes learn the foreground process from the daemon's
+        // `foregroundChanged` events; only directly spawned panes poll here.
+        if daemonSessionID == nil {
+            let foreground = ghostty.foregroundProcess()
+            if foreground != activity.foregroundProcess {
+                applyActivity(.foregroundProcessChanged(foreground))
+            }
         }
         if screenText, activity.tool != nil || activity.titleTool != nil {
             applyActivity(.screenText(ghostty.readViewportText(maxLines: 30)))
@@ -334,10 +339,7 @@ final class ShellSession: Identifiable {
         activity.configuration.longCommandThreshold = AgentActivityCoordinator.shared.store?.settings.notifications.longCommandThreshold ?? activity.configuration.longCommandThreshold
 
         let daemon = SessionDaemonController.shared
-        let directLaunch = launchBackend.makeLaunchConfiguration(
-            preferredWorkingDirectory: preferredWorkingDirectory,
-            baseEnvironment: baseEnv
-        )
+        let directLaunch = makeDirectLaunch(for: launchBackend, baseEnvironment: baseEnv)
         guard daemon.configuration.enabled else {
             launchConfiguration = directLaunch
             title = directLaunch.command.displayName
@@ -353,6 +355,19 @@ final class ShellSession: Identifiable {
             let ready = await daemon.ensureConnected()
             if ready, let sessionID, daemon.isSessionAlive(sessionID),
                self.attachToDaemonSession(sessionID, baseEnvironment: baseEnv) {
+                return
+            }
+            if ready, let sessionID,
+               let resume = daemon.sessions[sessionID]?.resume,
+               let id = try? await daemon.spawnResume(
+                    resume,
+                    environment: directLaunch.environment,
+                    binding: self.daemonBindingProvider?(),
+                    rows: self.rows,
+                    cols: self.cols,
+                    fallbackDisplayName: directLaunch.command.displayName
+               ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                // The agent resumed itself (OSC 7577) in place of the shell.
                 return
             }
             if ready {
@@ -464,6 +479,79 @@ final class ShellSession: Identifiable {
         SessionDaemonController.shared.detachPane(sessionID)
         daemonSessionID = nil
         Task { await SessionDaemonController.shared.kill(sessionID) }
+    }
+
+    /// Builds the directly-spawnable launch for `backend`, wrapping SSH panes
+    /// in a treemux-managed remote tmux session when the policy says so.
+    private func makeDirectLaunch(for backend: SessionBackendConfiguration, baseEnvironment: [String: String]) -> TerminalLaunchConfiguration {
+        backend.makeLaunchConfiguration(
+            preferredWorkingDirectory: preferredWorkingDirectory,
+            baseEnvironment: baseEnvironment,
+            remoteTmuxSession: remoteTmuxSessionName(for: backend)
+        )
+    }
+
+    /// nil → plain ssh; otherwise the managed tmux session name for this pane.
+    private func remoteTmuxSessionName(for backend: SessionBackendConfiguration) -> String? {
+        guard case .ssh(let config) = backend,
+              config.remoteCommand.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) != true else {
+            return nil
+        }
+        let mode = AgentActivityCoordinator.shared.store?.settings.sessions.remotePersistence ?? .ask
+        let record = RemoteTmuxStore().record(for: config.target.host)
+        switch RemoteTmuxPolicy.verdict(mode: mode, record: record) {
+        case .plain:
+            return nil
+        case .wrap:
+            return RemoteTmuxPolicy.sessionName(paneID: id)
+        case .probe:
+            probeRemoteTmux(target: config.target, identityArguments: config.sshIdentityArguments, mode: mode)
+            return nil
+        }
+    }
+
+    /// Has the user typed into this pane yet (used to avoid restarting a pane
+    /// that is already in use when a remote-tmux probe completes).
+    @ObservationIgnored private var hasReceivedUserInput = false
+    @ObservationIgnored private var remoteTmuxProbeTask: Task<Void, Never>?
+
+    /// Checks the server for tmux once; depending on the mode, asks the user
+    /// and (if enabled) restarts this still-fresh pane inside tmux.
+    private func probeRemoteTmux(target: SSHTarget, identityArguments: [String], mode: RemotePersistenceMode) {
+        guard remoteTmuxProbeTask == nil else { return }
+        let host = target.host
+        remoteTmuxProbeTask = Task { [weak self] in
+            let available = await RemoteTmuxProbe.hasTmux(target: target, identityArguments: identityArguments)
+            guard let self else { return }
+            self.remoteTmuxProbeTask = nil
+            let store = RemoteTmuxStore()
+            var enabled = false
+            store.update(host: host) { record in
+                record.hasTmux = available
+                record.checkedAt = Date()
+                if available {
+                    switch mode {
+                    case .always:
+                        record.prompted = true
+                        record.enabled = true
+                        enabled = true
+                    case .ask where !record.prompted:
+                        enabled = RemoteTmuxPrompt.present(host: target.displayName)
+                        record.prompted = true
+                        record.enabled = enabled
+                    case .ask:
+                        enabled = record.enabled
+                    case .never:
+                        break
+                    }
+                }
+            }
+            if enabled, !self.hasReceivedUserInput, self.hasActiveProcess {
+                // Re-launch this pane inside the managed tmux session; later
+                // panes for this host pick the verdict up directly.
+                self.restart()
+            }
+        }
     }
 
     /// Points the surface at `treemux-helper attach <sessionID>` and creates it.
@@ -600,7 +688,20 @@ final class ShellSession: Identifiable {
             applyActivity(.bell)
         case .commandFinished where pending:
             applyActivity(.commandFinished(exitCode: event.exitCode, duration: event.duration ?? 0))
-        case .notify, .bell, .commandFinished, .exited, .foregroundChanged, .programResume:
+        case .foregroundChanged:
+            // `tcgetpgrp` observed by the daemon; enrich with argv / env markers.
+            guard let pid = event.foregroundPID else { return }
+            let snapshot = ForegroundProcessInspector.snapshot(pid: pid) ?? ForegroundProcessSnapshot(
+                pid: pid,
+                name: event.foregroundName ?? "pid \(pid)",
+                executablePath: "",
+                arguments: [],
+                environmentMarkers: [:]
+            )
+            if snapshot != activity.foregroundProcess {
+                applyActivity(.foregroundProcessChanged(snapshot))
+            }
+        case .notify, .bell, .commandFinished, .exited, .programResume:
             break
         }
     }
@@ -662,10 +763,7 @@ final class ShellSession: Identifiable {
 
         var baseEnvironment = Self.defaultEnvironment()
         baseEnvironment["TREEMUX_PANE_ID"] = id.uuidString
-        launchConfiguration = backend.makeLaunchConfiguration(
-            preferredWorkingDirectory: preferredWorkingDirectory,
-            baseEnvironment: baseEnvironment
-        )
+        launchConfiguration = makeDirectLaunch(for: backend, baseEnvironment: baseEnvironment)
 
         title = launchConfiguration.command.displayName
         reportedWorkingDirectory = nil
@@ -798,6 +896,10 @@ final class ShellSession: Identifiable {
     /// format like "session:0:bash - \"hostname\"".
     private func detectTmux(fromTitle title: String) {
         let lower = title.lowercased()
+
+        // Treemux-managed remote tmux sessions re-attach through their own
+        // launch command; the generic tmux reconnect path must not hijack them.
+        if lower.hasPrefix(RemoteTmuxPolicy.sessionNamePrefix) { return }
 
         // Pattern 1: tmux status bar format "[session-name] ..."
         if lower.hasPrefix("[") {

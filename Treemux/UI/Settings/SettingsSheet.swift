@@ -371,6 +371,18 @@ private struct SessionSettingsView: View {
             }
 
             Section {
+                Picker("Keep remote sessions alive with tmux", selection: $settings.sessions.remotePersistence) {
+                    Text("Ask once per server").tag(RemotePersistenceMode.ask)
+                    Text("Always when tmux is available").tag(RemotePersistenceMode.always)
+                    Text("Never").tag(RemotePersistenceMode.never)
+                }
+            } footer: {
+                Text("SSH panes run inside a treemux-managed tmux session on the server, so they survive network changes, sleep and restarts. Treemux uses its own tmux server (-L treemux) and ignores your tmux configuration. Servers without tmux are left untouched.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 Stepper(value: $settings.sessions.daemonIdleMinutes, in: 1...240) {
                     Text("Background service exits after \(settings.sessions.daemonIdleMinutes) idle minutes")
                 }

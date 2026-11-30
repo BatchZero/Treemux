@@ -60,6 +60,10 @@ final class DaemonSession {
     private(set) var lastActivityAt: Date
     private(set) var programStatusTracker = ProgramStatusTracker()
     private(set) var latestResumeReport: ProgramResumeReport?
+    /// Trust-evaluated resume command derived from `latestResumeReport`.
+    private(set) var resumeRecord: DaemonResumeRecord?
+    /// Foreground process group last observed on the PTY (`tcgetpgrp`).
+    private var lastForegroundPID: pid_t = 0
     private(set) var exitedAt: Date?
 
     private var bindingValue: DaemonSessionBinding?
@@ -192,7 +196,8 @@ final class DaemonSession {
             createdAt: createdAt,
             lastActivityAt: lastActivityAt,
             pendingEventCount: pendingEvents.count,
-            programStatus: programStatusTracker.snapshot()
+            programStatus: programStatusTracker.snapshot(),
+            resume: resumeRecord
         )
     }
 
@@ -207,7 +212,8 @@ final class DaemonSession {
             createdAt: createdAt,
             title: title,
             workingDirectory: workingDirectory,
-            programStatus: programStatusTracker.snapshot()
+            programStatus: programStatusTracker.snapshot(),
+            resume: resumeRecord
         )
     }
 
@@ -521,9 +527,17 @@ final class DaemonSession {
 
     // MARK: - Ingest (reader thread, under `lock`)
 
+    /// Master fd readable under `lock` (nil once the PTY closed).
+    private var masterFDForForeground: Int32 {
+        ptyLock.lock()
+        defer { ptyLock.unlock() }
+        return masterFD
+    }
+
     private func ingest(_ data: Data) {
         let now = Date()
         var metaChanged = false
+        var fgEvent: DaemonEventMessage?
         lock.lock()
         if alive {
             ring.append(data)
@@ -533,10 +547,31 @@ final class DaemonSession {
                 if processLive(token, at: now) { metaChanged = true }
             }
             flushOutputBufferLocked()
+            fgEvent = observeForegroundLocked()
         }
         let hook = hooks
         lock.unlock()
         if metaChanged { hook?.onMetaChanged(self) }
+        if let fgEvent { hook?.broadcastEvent(fgEvent, nil) }
+    }
+
+    /// `tcgetpgrp` on the PTY master: the process group currently in the
+    /// foreground. Emits a `foregroundChanged` event whenever it changes, so
+    /// the GUI identifies the running program without polling.
+    private func observeForegroundLocked() -> DaemonEventMessage? {
+        guard masterFDForForeground >= 0 else { return nil }
+        let pgid = tcgetpgrp(masterFDForForeground)
+        guard pgid > 0, pgid != lastForegroundPID else { return nil }
+        lastForegroundPID = pgid
+        var name: String?
+        var buffer = [CChar](repeating: 0, count: Int(MAXCOMLEN) + 1)
+        if proc_name(pgid, &buffer, UInt32(buffer.count)) > 0 {
+            name = String(cString: buffer)
+        }
+        return DaemonEventMessage(
+            type: .foregroundChanged, timestamp: Date(), sessionID: id,
+            foregroundPID: pgid, foregroundName: name
+        )
     }
 
     /// Live decisions for one token. Returns `true` when title / cwd changed.
@@ -646,12 +681,21 @@ final class DaemonSession {
         }
     }
 
+    /// Records an event nobody may have seen: queued for the next attach
+    /// ("while you were away") when no terminal is attached, and always
+    /// broadcast to control (GUI / CLI) clients so `treemux-helper events` and
+    /// scripts observe command markers, notifications and bells live. The GUI
+    /// ignores live notify / bell / commandFinished (libghostty reports the
+    /// same bytes online) and only acts on the replayed ones.
     private func queueOfflineEvent(type: DaemonEventType, title: String?, body: String?, exitCode: Int32?, at now: Date) {
-        guard attached.isEmpty else { return }
-        pendingEvents.append(DaemonEventMessage(type: type, timestamp: now, sessionID: id, title: title, body: body, exitCode: exitCode))
-        if pendingEvents.count > Self.pendingEventsCap {
-            pendingEvents.removeFirst(pendingEvents.count - Self.pendingEventsCap)
+        let event = DaemonEventMessage(type: type, timestamp: now, sessionID: id, title: title, body: body, exitCode: exitCode)
+        if attached.isEmpty {
+            pendingEvents.append(event)
+            if pendingEvents.count > Self.pendingEventsCap {
+                pendingEvents.removeFirst(pendingEvents.count - Self.pendingEventsCap)
+            }
         }
+        hooks?.broadcastEvent(event, nil)
     }
 
     private func emitProgramStatusEvent(report: ProgramStatusReport?, at now: Date) {
@@ -689,7 +733,23 @@ final class DaemonSession {
         }
         lastResumeTimeByPID[report.pid] = report.time
         latestResumeReport = report.isClear ? nil : report
+        resumeRecord = nil
+        if !report.isClear {
+            // Trust model (research report B.2 / Rex): whitelist + flag
+            // filtering + directory restriction on top of the MAC check.
+            let processCWD = workingDirectory ?? backend.workingDirectory ?? "/"
+            switch ProgramResumeTrust.evaluate(report, rules: ProgramResumeTrust.builtIn, processCWD: processCWD) {
+            case .accepted(let argv, let cwd):
+                let program = report.argv.first.map { path -> String in
+                    String(path.split(separator: "/").last ?? Substring(path))
+                }
+                resumeRecord = DaemonResumeRecord(argv: argv, workingDirectory: cwd, app: program)
+            case .rejected(let reason):
+                DaemonLog.info("session \(id): resume report rejected by trust rules: \(reason)")
+            }
+        }
         guard let hook = hooks else { return }
+        hook.onMetaChanged(self)
         let programPath = report.argv.first ?? ""
         let program = programPath.split(separator: "/").last.map(String.init) ?? programPath
         let arguments = report.argv.dropFirst().joined(separator: " ")

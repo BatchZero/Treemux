@@ -22,6 +22,7 @@ struct SessionRecord: Codable, Equatable, Sendable {
     var title: String?
     var workingDirectory: String?
     var programStatus: ProgramStatusSnapshot?
+    var resume: DaemonResumeRecord?
 }
 
 final class SessionRegistry {
@@ -258,7 +259,8 @@ final class SessionRegistry {
             createdAt: record.createdAt,
             lastActivityAt: record.createdAt,
             pendingEventCount: 0,
-            programStatus: record.programStatus
+            programStatus: record.programStatus,
+            resume: record.resume
         )
     }
 }

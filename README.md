@@ -55,6 +55,9 @@
 - 基于 Ghostty 2.0+ 的高性能终端渲染
 - Shell 集成支持命令状态检测
 - Tmux 会话自动检测（面板头部显示）
+- **会话持久化** — 终端进程由 `treemux-helper server` 守护进程持有：退出 / 崩溃 / 升级 Treemux 后本地终端继续运行，下次启动原样附着（字节回放）；关闭面板可选"保留在后台"，侧边栏"后台会话"分组可重新附着或终止；SSH 会话可选在远端用独立 tmux 会话保持（断网 / 休眠 / 重启不丢）
+- **OSC 7501 / 7577** — 守护进程应答 Claude Code / Codex / pi 等的程序状态探测，零 hook 精确获取 working / blocked / done / error；记录程序上报的恢复命令以便重启后原地恢复 agent 会话
+- **`treemux-helper` CLI** — `list / spawn / send / events / wait / kill / ping`，给人和 agent 驾驭终端用
 - **AI 工具感知（零安装）** — 识别面板中运行的 Claude Code / Codex / opencode / pi / Gemini CLI 等，面板头与标签页显示工具图标与状态（工作中 / 等待确认 / 完成 / 出错）；支持系统通知与 Dock 角标，点击通知跳回对应面板
 - 终端标题和工作目录上报
 - 剪贴板集成

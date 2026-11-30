@@ -3630,6 +3630,126 @@
           }
         }
       }
+    },
+    "Agent Activity": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体活动"
+          }
+        }
+      }
+    },
+    "Nothing needs your attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时没有需要你关注的内容"
+          }
+        }
+      }
+    },
+    "Reveal this pane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定位到此面板"
+          }
+        }
+      }
+    },
+    "Keep remote sessions alive with tmux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 tmux 保持远程会话"
+          }
+        }
+      }
+    },
+    "Ask once per server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每台服务器询问一次"
+          }
+        }
+      }
+    },
+    "Always when tmux is available": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只要有 tmux 就启用"
+          }
+        }
+      }
+    },
+    "Never": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从不"
+          }
+        }
+      }
+    },
+    "SSH panes run inside a treemux-managed tmux session on the server, so they survive network changes, sleep and restarts. Treemux uses its own tmux server (-L treemux) and ignores your tmux configuration. Servers without tmux are left untouched.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH 面板会在服务器上运行于一个由 Treemux 管理的 tmux 会话中，因此可以经受网络切换、休眠与重启。Treemux 使用独立的 tmux 服务（-L treemux）并忽略你自己的 tmux 配置。没有 tmux 的服务器不受影响。"
+          }
+        }
+      }
+    },
+    "Keep sessions on “%@” alive with tmux?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 tmux 保持「%@」上的会话？"
+          }
+        }
+      }
+    },
+    "tmux is available on this server. Treemux can run each SSH pane inside its own tmux session so remote terminals survive network changes, sleep and restarts of Treemux. Treemux uses a separate tmux server and ignores your tmux configuration.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器上有 tmux。Treemux 可以让每个 SSH 面板运行在各自的 tmux 会话中，这样远程终端就能经受网络切换、休眠以及 Treemux 重启。Treemux 会使用独立的 tmux 服务，并忽略你的 tmux 配置。"
+          }
+        }
+      }
+    },
+    "Enable for this server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此服务器上启用"
+          }
+        }
+      }
+    },
+    "Not now": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -182,6 +182,18 @@ struct SessionSummary: Codable, Equatable, Identifiable, Sendable {
     var lastActivityAt: Date
     var pendingEventCount: Int
     var programStatus: ProgramStatusSnapshot?
+    /// Trust-evaluated OSC 7577 resume command (e.g. `pi --session <uuid>`),
+    /// present once the program reported it; used to revive agent sessions
+    /// after the daemon or the machine restarted.
+    var resume: DaemonResumeRecord?
+}
+
+/// A verified program-resume command recorded for a session.
+struct DaemonResumeRecord: Codable, Equatable, Hashable, Sendable {
+    var argv: [String]
+    var workingDirectory: String?
+    /// Program identifier from the trust rule (`pi`, `claude`, …).
+    var app: String?
 }
 
 /// `SESSIONS` — reply to `LIST`.

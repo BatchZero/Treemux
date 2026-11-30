@@ -250,11 +250,13 @@ struct SessionSettings: Codable, Equatable {
     var daemonIdleMinutes: Int = 10
     /// Per-session replay log cap (MiB).
     var replayLogMiB: Int = 16
+    /// Keep SSH panes alive with a treemux-managed remote tmux session.
+    var remotePersistence: RemotePersistenceMode = .ask
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case keepSessionsAlive, keepRunningOnQuit, showQuitHint, closePaneBehavior, daemonIdleMinutes, replayLogMiB
+        case keepSessionsAlive, keepRunningOnQuit, showQuitHint, closePaneBehavior, daemonIdleMinutes, replayLogMiB, remotePersistence
     }
 
     /// Every key is optional on decode so settings files written before the
@@ -267,5 +269,6 @@ struct SessionSettings: Codable, Equatable {
         closePaneBehavior = try c.decodeIfPresent(PaneCloseBehavior.self, forKey: .closePaneBehavior) ?? .ask
         daemonIdleMinutes = try c.decodeIfPresent(Int.self, forKey: .daemonIdleMinutes) ?? 10
         replayLogMiB = try c.decodeIfPresent(Int.self, forKey: .replayLogMiB) ?? 16
+        remotePersistence = try c.decodeIfPresent(RemotePersistenceMode.self, forKey: .remotePersistence) ?? .ask
     }
 }

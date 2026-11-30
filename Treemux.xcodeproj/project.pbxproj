@@ -61,6 +61,7 @@
 		2C0D2D1CDB0C7DDD9C2487E9 /* SessionBackendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE6931E2152155F3F99223FC /* SessionBackendTests.swift */; };
 		2E5F9E3972854C00535CA4D0 /* RemoteDirectoryBrowserViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3579E21F95E49A08C0BE1E5F /* RemoteDirectoryBrowserViewModel.swift */; };
 		2E95D3030037EA348DA55570 /* SidebarInfoBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BECE531477D114732B3DB1E /* SidebarInfoBadge.swift */; };
+		2F32D483CB15CFC70A6938B5 /* RemoteTmuxPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE6A9EB71ED6E59F823F5AA /* RemoteTmuxPolicy.swift */; };
 		2FB91E9FD3738C3BFF66832A /* CompletionPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F5ADEAB2B0B3461EF7ACA4 /* CompletionPopover.swift */; };
 		309F402A9FFCA18BA24D7BD4 /* PersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 656D4A17827E564EDD5A8918 /* PersistenceTests.swift */; };
 		30DB8B7470CCFDE699C74C36 /* MarkdownHighlightScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E470F7764451BF81197641C8 /* MarkdownHighlightScanner.swift */; };
@@ -213,6 +214,7 @@
 		9D77F0745182F61EF2A25E5A /* RingByteBufferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EEA60415627FB77FD55B0C8 /* RingByteBufferTests.swift */; };
 		9DB5A3B694A7A2D4D0248724 /* TreemuxGhosttyRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C126FDBE3B3FC26672AF2F /* TreemuxGhosttyRuntime.swift */; };
 		9E3EDA87C6172DCC23C14AFE /* OpenProjectSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE07A133DAF6C1DB4F89297 /* OpenProjectSheet.swift */; };
+		9EF56A7A8FFD86F802C36FED /* AgentActivityPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A9CDE57C31CB86555664239 /* AgentActivityPopover.swift */; };
 		9FDC3211E658A3C2D037F2DC /* WorkspaceTabBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 353A1A1130509D2930C26D93 /* WorkspaceTabBarView.swift */; };
 		A04CA84B2C50B4E52EC8B119 /* WorkspaceModelTabKindTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39ADDF2DEBC6DA37E13F759D /* WorkspaceModelTabKindTests.swift */; };
 		A0AD5591657B555F176AEFD8 /* ShellSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2290B3E587177F8B10B05395 /* ShellSession.swift */; };
@@ -313,6 +315,7 @@
 		F2CF7F9C663EA278D62A7AB6 /* DaemonPaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BC0F6333510FEA4BAE66B04 /* DaemonPaths.swift */; };
 		F441E93530FAA2FD7E5E4F38 /* EditorHighlightPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 169A224EED50A9EF4A84116F /* EditorHighlightPolicyTests.swift */; };
 		F456345A8C56133D248B5234 /* FileNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03F44873E99A802B3C59BE39 /* FileNode.swift */; };
+		F4F0C76309F205E8795AF7E5 /* RemoteTmuxPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CF21A96C5BCCB2B12F3E757 /* RemoteTmuxPolicyTests.swift */; };
 		F53BBCE71ADC60E6B6F3BAE2 /* WorkspaceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA1C208C2F03C2398D1F9492 /* WorkspaceModels.swift */; };
 		F8311F2DCF98D8E6F1F00EAC /* GhosttyClipboardSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 415BF9B054795EB463C394D3 /* GhosttyClipboardSupportTests.swift */; };
 		F8644091777403C59611547D /* LocalFileBrowserDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3AB47E2F0BA80F74F955AD /* LocalFileBrowserDataSource.swift */; };
@@ -375,6 +378,7 @@
 		17C1C770D0164AFC6938989F /* TabGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabGrouping.swift; sourceTree = "<group>"; };
 		195EA28E9C93EE6E874ED6ED /* SidebarNodeItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarNodeItem.swift; sourceTree = "<group>"; };
 		197D61EE0BE5EC292F2CF1EC /* FileTransferCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferCoordinatorTests.swift; sourceTree = "<group>"; };
+		1A9CDE57C31CB86555664239 /* AgentActivityPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivityPopover.swift; sourceTree = "<group>"; };
 		1B7DA1A998D11E73EDFA515F /* LocalFileTransferEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFileTransferEndpoint.swift; sourceTree = "<group>"; };
 		1B7DBEF3A8FDA651804A6D8A /* TreemuxKeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxKeyboardShortcuts.swift; sourceTree = "<group>"; };
 		1CD08E7B01424EEE84196006 /* DaemonMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonMessages.swift; sourceTree = "<group>"; };
@@ -426,6 +430,7 @@
 		3A8E1473C91C9B68258BF81B /* TitleNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleNormalizer.swift; sourceTree = "<group>"; };
 		3B99E6A1366954D8A221B273 /* TreemuxGhosttyController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxGhosttyController.swift; sourceTree = "<group>"; };
 		3C6F71627903561B3A75A4A3 /* HookDiffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookDiffTests.swift; sourceTree = "<group>"; };
+		3CF21A96C5BCCB2B12F3E757 /* RemoteTmuxPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxPolicyTests.swift; sourceTree = "<group>"; };
 		3E4EF6D7547B58727542BA5A /* StoredShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredShortcut.swift; sourceTree = "<group>"; };
 		3F2AF4BADCEBABA624578341 /* TreemuxGhosttyControllerRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxGhosttyControllerRegistry.swift; sourceTree = "<group>"; };
 		3FA0085E209334A614D18291 /* FileSubTabRecordCodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSubTabRecordCodingTests.swift; sourceTree = "<group>"; };
@@ -483,6 +488,7 @@
 		6A819DB0837783D1D2411CB8 /* ThemeManagerOnAccentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeManagerOnAccentTests.swift; sourceTree = "<group>"; };
 		6AECC7D7718049E6DE71D772 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		6C319BEBFF08316768F7BEBB /* ThemeModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeModelTests.swift; sourceTree = "<group>"; };
+		6CE6A9EB71ED6E59F823F5AA /* RemoteTmuxPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxPolicy.swift; sourceTree = "<group>"; };
 		6DD2CC0A8B9D60B36E1F8105 /* Treemux.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Treemux.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6F5D08DEA1593F9CF50CA11C /* TreemuxTabLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxTabLayoutTests.swift; sourceTree = "<group>"; };
 		6FC62B470DAB68E322CA5904 /* PerfSignpostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfSignpostTests.swift; sourceTree = "<group>"; };
@@ -767,6 +773,7 @@
 				24E94005B4FFD6377BAE5FC1 /* ProgramCatalogTests.swift */,
 				17323C2A70D7BD019D20C148 /* ProgramResumeTests.swift */,
 				4C2E9F7D6893DD05ED7CDD15 /* ProgramStatusParserTests.swift */,
+				3CF21A96C5BCCB2B12F3E757 /* RemoteTmuxPolicyTests.swift */,
 				A3967FB85E61BA8964BA419E /* RenderedDocumentPolicyTests.swift */,
 				1268822711C015C7535F8B2B /* RenderedMarkdownViewTests.swift */,
 				535DE05EF42B7A5C03492BD3 /* ReplayFilterTests.swift */,
@@ -854,6 +861,7 @@
 		2EC73BD19B6D166E6AE17853 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				1A9CDE57C31CB86555664239 /* AgentActivityPopover.swift */,
 				518117560A7497F9926261BF /* BackgroundSessionsBanner.swift */,
 				076410C949B44BB7C357EBF0 /* ButtonStyles.swift */,
 				2F39E1FBD27C95A889EF16AF /* CommandPaletteView.swift */,
@@ -1143,6 +1151,7 @@
 		BE2277342687AB8B24AA9973 /* SSH */ = {
 			isa = PBXGroup;
 			children = (
+				6CE6A9EB71ED6E59F823F5AA /* RemoteTmuxPolicy.swift */,
 				DDABEBA6E29676427AB96F34 /* SSHConfigDocument.swift */,
 				84FF18E9726EDA37A4D07CB5 /* SSHConfigParser.swift */,
 				56CFE929900AA3468AB1BA5B /* SSHConfigService.swift */,
@@ -1462,6 +1471,7 @@
 			files = (
 				FD887F150996252DCF338CEE /* AdaptiveFontSizeCalculator.swift in Sources */,
 				A962359AD31A9C5F78BF268C /* AgentActivityCoordinator.swift in Sources */,
+				9EF56A7A8FFD86F802C36FED /* AgentActivityPopover.swift in Sources */,
 				7B548B17F73F6790C2F6E321 /* AgentStatus.swift in Sources */,
 				DC9ACF54AC3F3266C869DD66 /* AgentStatusBadge.swift in Sources */,
 				6CF8F5C7195367C6516F863C /* AppDelegate.swift in Sources */,
@@ -1552,6 +1562,7 @@
 				0C68CEEF81EFE9218656CC3F /* RemoteFileBrowserDataSource.swift in Sources */,
 				EEB23B61392CE692436572BB /* RemoteGitDiffService.swift in Sources */,
 				41C972AD8196A637F9497546 /* RemoteGroupWindowView.swift in Sources */,
+				2F32D483CB15CFC70A6938B5 /* RemoteTmuxPolicy.swift in Sources */,
 				51E58D5B034D435320BDDDFF /* RenderedDocumentPolicy.swift in Sources */,
 				6FA86679FAF2664E1BEE7EF3 /* RenderedMarkdownView.swift in Sources */,
 				04453A6FDFCAD33EDAAC3DF4 /* ReplayFilter.swift in Sources */,
@@ -1707,6 +1718,7 @@
 				8C15FA942E3A0B3680E5024E /* ProgramCatalogTests.swift in Sources */,
 				91E81D8D1263820DB7EB8B37 /* ProgramResumeTests.swift in Sources */,
 				93B6050718A5779BD3819FF2 /* ProgramStatusParserTests.swift in Sources */,
+				F4F0C76309F205E8795AF7E5 /* RemoteTmuxPolicyTests.swift in Sources */,
 				F25E2B26007C0A46CA6C0AB0 /* RenderedDocumentPolicyTests.swift in Sources */,
 				E92F6879AA1ED4C640482B6B /* RenderedMarkdownViewTests.swift in Sources */,
 				B9337B3182FE85CB8C973A13 /* ReplayFilterTests.swift in Sources */,

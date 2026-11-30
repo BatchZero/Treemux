@@ -70,6 +70,12 @@ final class HelperCLI {
           spawn    [--exec <path>] [--arg <v>]... [--env K=V]... [--cwd <dir>]
                    [--rows R] [--cols C] [--name <displayName>] [...]
                    create a session and print SPAWNED as JSON
+          send     <sessionID> <text> [--newline] [...]
+                   type text into a session (\\n, \\t, \\e, \\xNN escapes are decoded)
+          events   [--session <id>] [--count N] [--timeout S] [...]
+                   print daemon events as JSON lines (program status, exits, ...)
+          wait     <sessionID> --state <idle|working|blocked|done|error> [--timeout S] [...]
+                   block until the session's program reports that state; exit 1 on timeout
           --version | --help
 
         options:
@@ -83,8 +89,9 @@ final class HelperCLI {
     private static let valueOptions: Set<String> = [
         "state-dir", "app-version", "socket", "idle-minutes", "log-mib",
         "exec", "arg", "env", "cwd", "rows", "cols", "name",
+        "session", "count", "timeout", "state",
     ]
-    private static let flagOptions: Set<String> = ["debug", "help", "version"]
+    private static let flagOptions: Set<String> = ["debug", "help", "version", "newline"]
 
     private let environment: [String: String]
     private let stdout = FileHandle.standardOutput
@@ -144,6 +151,20 @@ final class HelperCLI {
             return runPing(parsed, global: global)
         case "spawn":
             return runSpawn(parsed, global: global)
+        case "send":
+            guard rest.count >= 2, let id = UUID(uuidString: rest[0]) else {
+                stderr("treemux-helper: send needs a session ID and text")
+                return 2
+            }
+            return runSend(id, text: rest[1], parsed: parsed, global: global)
+        case "events":
+            return runEvents(parsed, global: global)
+        case "wait":
+            guard let sessionID = rest.first, let id = UUID(uuidString: sessionID) else {
+                stderr("treemux-helper: wait needs a session ID")
+                return 2
+            }
+            return runWait(id, parsed: parsed, global: global)
         default:
             stderr("treemux-helper: unknown command \(command)")
             print(Usage.text)
@@ -280,6 +301,132 @@ final class HelperCLI {
             return 0
         } catch {
             stderr("treemux-helper ping: \(describe(error))")
+            return 1
+        }
+    }
+
+    private func runSend(_ id: UUID, text: String, parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
+        do {
+            let client = try connect(parsed, global: global)
+            defer { client.close() }
+            var payload = Self.decodeEscapes(text)
+            if parsed.has("newline") { payload += Data([0x0A]) }
+            try client.send(DaemonFrame(type: .input, payload: payload))
+            return 0
+        } catch {
+            stderr("treemux-helper send: \(describe(error))")
+            return 1
+        }
+    }
+
+    /// Decodes the usual shell-style escapes so agents can type Enter / ESC.
+    static func decodeEscapes(_ text: String) -> Data {
+        var output = Data()
+        let bytes = Array(text.utf8)
+        var index = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            guard byte == 0x5C, index + 1 < bytes.count else {
+                output.append(byte)
+                index += 1
+                continue
+            }
+            let next = bytes[index + 1]
+            switch next {
+            case 0x6E: output.append(0x0A); index += 2            // \n
+            case 0x72: output.append(0x0D); index += 2            // \r
+            case 0x74: output.append(0x09); index += 2            // \t
+            case 0x65: output.append(0x1B); index += 2            // \e
+            case 0x5C: output.append(0x5C); index += 2            // \\
+            case 0x78:                                           // \xNN
+                if index + 3 < bytes.count,
+                   let value = UInt8(String(decoding: bytes[(index + 2)...(index + 3)], as: UTF8.self), radix: 16) {
+                    output.append(value)
+                    index += 4
+                } else {
+                    output.append(byte)
+                    index += 1
+                }
+            default:
+                output.append(byte)
+                index += 1
+            }
+        }
+        return output
+    }
+
+    private func runEvents(_ parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
+        let filter = parsed.value("session").flatMap(UUID.init(uuidString:))
+        let limit = parsed.value("count").flatMap(Int.init) ?? Int.max
+        let window = parsed.value("timeout").flatMap(Double.init) ?? 3600
+        do {
+            let client = try connect(parsed, global: global)
+            defer { client.close() }
+            var printed = 0
+            let deadline = Date().addingTimeInterval(window)
+            while printed < limit, Date() < deadline {
+                let frame: DaemonFrame
+                do {
+                    frame = try client.receiveNext(within: min(1, max(0.05, deadline.timeIntervalSinceNow)))
+                } catch CLIClient.ClientError.timeout {
+                    continue
+                }
+                guard frame.type == .event,
+                      let event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload) else { continue }
+                if let filter, event.sessionID != filter { continue }
+                CLIOutput.printJSONLine(event)
+                printed += 1
+            }
+            return 0
+        } catch CLIClient.ClientError.timeout {
+            return 0
+        } catch {
+            stderr("treemux-helper events: \(describe(error))")
+            return 1
+        }
+    }
+
+    private func runWait(_ id: UUID, parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
+        guard let stateName = parsed.value("state"), let expected = AgentState(rawValue: stateName) else {
+            stderr("treemux-helper wait: --state must be one of idle|working|blocked|done|error")
+            return 2
+        }
+        let window = parsed.value("timeout").flatMap(Double.init) ?? 3600
+        do {
+            let client = try connect(parsed, global: global)
+            defer { client.close() }
+            // Fast path: the current snapshot already satisfies the wait.
+            let frame = try client.request(DaemonFrame(type: .list, payload: (try? DaemonMessageCoding.encode(ListMessage())) ?? Data()), expecting: [.sessions])
+            if let sessions = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload),
+               let summary = sessions.sessions.first(where: { $0.sessionID == id }),
+               let root = summary.programStatus?.records.first, root.state == expected {
+                CLIOutput.printJSON(summary)
+                return 0
+            }
+            let deadline = Date().addingTimeInterval(window)
+            while Date() < deadline {
+                let frame: DaemonFrame
+                do {
+                    frame = try client.receiveNext(within: min(1, max(0.05, deadline.timeIntervalSinceNow)))
+                } catch CLIClient.ClientError.timeout {
+                    continue
+                }
+                guard frame.type == .event,
+                      let event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload),
+                      event.sessionID == id else { continue }
+                if event.type == .exited {
+                    stderr("treemux-helper wait: session exited (code \(event.exitCode.map(String.init) ?? "?"))")
+                    return 1
+                }
+                if event.type == .programStatus, event.state == expected.rawValue {
+                    CLIOutput.printJSONLine(event)
+                    return 0
+                }
+            }
+            stderr("treemux-helper wait: timed out after \(Int(window)) s waiting for \(expected.rawValue)")
+            return 1
+        } catch {
+            stderr("treemux-helper wait: \(describe(error))")
             return 1
         }
     }
