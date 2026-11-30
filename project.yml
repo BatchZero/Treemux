@@ -53,6 +53,8 @@ targets:
       - path: Treemux/Support/AIHooks
         type: folder
     dependencies:
+      - target: treemux-helper
+        embed: false
       - framework: Treemux/Vendor/GhosttyKit.xcframework
         embed: false
       - package: Citadel
@@ -73,6 +75,24 @@ targets:
           mkdir -p "$RESOURCE_ROOT/ghostty" "$RESOURCE_ROOT/terminfo"
           rsync -a "$SRCROOT/Treemux/ghostty/" "$RESOURCE_ROOT/ghostty/"
           rsync -a "$SRCROOT/Treemux/terminfo/" "$RESOURCE_ROOT/terminfo/"
+      # The session daemon ships inside the app bundle (Contents/Helpers) and
+      # is spawned detached by the GUI on demand. It is rebuilt with the app
+      # and signed with the same identity so notarisation covers it.
+      - name: Embed treemux-helper
+        script: |
+          set -e
+          CONTENTS="$(cd "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/.." && pwd)"
+          HELPERS="$CONTENTS/Helpers"
+          mkdir -p "$HELPERS"
+          cp "$BUILT_PRODUCTS_DIR/treemux-helper" "$HELPERS/treemux-helper"
+          chmod 755 "$HELPERS/treemux-helper"
+          if [ -n "${CODE_SIGN_IDENTITY:-}" ]; then
+            /usr/bin/codesign --force --sign "$CODE_SIGN_IDENTITY" --preserve-metadata=entitlements "$HELPERS/treemux-helper"
+          fi
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/treemux-helper
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(PRODUCT_NAME).app/Contents/Helpers/treemux-helper
     info:
       path: Treemux/Info.plist
       properties:
@@ -99,6 +119,31 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         OTHER_LDFLAGS: ["-lc++", "-framework", "Carbon"]
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]
+
+  # Session daemon: `treemux-helper server` owns the PTYs, `treemux-helper attach`
+  # is the byte pump libghostty runs inside its own PTY. Shares the protocol,
+  # replay-filter and parser sources with the app so both sides agree on the
+  # wire format and the same unit tests cover them.
+  treemux-helper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/treemux-helper
+      - path: Treemux/Services/SessionDaemon/Protocol
+      - path: Treemux/Services/SessionDaemon/Replay
+      - path: Treemux/Services/SessionDaemon/ProgramStatus
+    settings:
+      base:
+        PRODUCT_NAME: treemux-helper
+        PRODUCT_BUNDLE_IDENTIFIER: com.batchzero.treemux.helper
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        # Static Swift runtime: Sparkle replaces the app bundle underneath a
+        # running daemon, so lazy framework loads from the old bundle must
+        # never happen.
+        OTHER_SWIFT_FLAGS: ["-static-stdlib"]
+        LD_RUNPATH_SEARCH_PATHS: [""]
+        SWIFT_EMIT_LOC_STRINGS: NO
 
   TreemuxTests:
     type: bundle.unit-test

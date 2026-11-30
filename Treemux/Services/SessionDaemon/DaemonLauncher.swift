@@ -1,0 +1,102 @@
+//
+//  DaemonLauncher.swift
+//  Treemux
+//
+
+import Darwin
+import Foundation
+
+/// Locates the `treemux-helper` executable inside the app bundle and starts
+/// the daemon (`treemux-helper server`) as a detached background process.
+///
+/// Design notes (research report §6.3): launchd user agents do not offer
+/// socket activation, so "on demand" means the GUI connects first and spawns
+/// the daemon only when the socket does not answer. The child calls `setsid`
+/// through `posix_spawn` attributes so it is never in the GUI's session and
+/// does not die with it; it exits on its own after the configured idle time.
+enum DaemonLauncher {
+    static let helperFileName = "treemux-helper"
+    static let attachArgument = "attach"
+    static let serverArgument = "server"
+
+    enum LaunchError: Error, Equatable {
+        case helperMissing
+        case spawnFailed(Int32)
+        case logUnreadable
+    }
+
+    /// `Treemux.app/Contents/Helpers/treemux-helper`, or an override via the
+    /// `TREEMUX_HELPER_PATH` environment variable for development.
+    static func helperExecutablePath() -> String? {
+        if let override = ProcessInfo.processInfo.environment["TREEMUX_HELPER_PATH"], !override.isEmpty {
+            return override
+        }
+        let url = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers", isDirectory: true)
+            .appendingPathComponent(helperFileName)
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url.path : nil
+    }
+
+    /// Spawns the daemon detached. stdout/stderr go to the server log file.
+    static func spawnServer(
+        stateDirectory: URL,
+        idleMinutes: Int,
+        logMiB: Int,
+        clientVersion: String
+    ) throws {
+        guard let helper = helperExecutablePath() else { throw LaunchError.helperMissing }
+        guard let directory = DaemonPaths.ensureServerDirectory(stateDirectory: stateDirectory) else {
+            throw LaunchError.logUnreadable
+        }
+        let logURL = directory.appendingPathComponent(DaemonPaths.logFileName)
+        let logFD = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        guard logFD >= 0 else { throw LaunchError.logUnreadable }
+        defer { close(logFD) }
+
+        let arguments: [String] = [
+            helper, serverArgument,
+            "--state-dir", stateDirectory.path,
+            "--idle-minutes", String(max(1, idleMinutes)),
+            "--log-mib", String(max(1, logMiB)),
+            "--app-version", clientVersion,
+        ]
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) }
+        argv.append(nil)
+        defer { argv.forEach { free($0) } }
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["TREEMUX_SERVER"] = "1"
+        // The daemon must not inherit a controlling terminal or the GUI's
+        // process group; keep only what it needs to find shells and ssh.
+        let allowedKeys: Set<String> = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"]
+        var envp: [UnsafeMutablePointer<CChar>?] = environment
+            .filter { allowedKeys.contains($0.key) }
+            .map { strdup("\($0.key)=\($0.value)") }
+        envp.append(nil)
+        defer { envp.forEach { free($0) } }
+
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        let flags: Int16 = Int16(POSIX_SPAWN_SETSID) | Int16(POSIX_SPAWN_SETSIGDEF)
+        posix_spawnattr_setflags(&attr, flags)
+        var signals = sigset_t()
+        sigemptyset(&signals)
+        sigaddset(&signals, SIGPIPE)
+        posix_spawnattr_setsigdefault(&attr, &signals)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, logFD, STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&actions, logFD, STDERR_FILENO)
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, mode_t(0))
+
+        var pid: pid_t = 0
+        let result = argv.withUnsafeMutableBufferPointer { argvBuffer in
+            envp.withUnsafeMutableBufferPointer { envBuffer in
+                posix_spawn(&pid, helper, &actions, &attr, argvBuffer.baseAddress, envBuffer.baseAddress)
+            }
+        }
+        guard result == 0 else { throw LaunchError.spawnFailed(result) }
+    }
+}
