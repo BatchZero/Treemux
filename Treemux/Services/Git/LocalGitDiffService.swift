@@ -75,19 +75,25 @@ struct LocalGitDiffService: GitDiffService {
         return out
     }
 
+    /// Upper bound for one git invocation, so a wedged repository can never
+    /// stall the file tree's status refresh for good.
+    private static let commandTimeout: TimeInterval = 60
+
+    /// Runs git and returns its stdout. The exit status is deliberately not
+    /// consulted: callers treat "nothing parseable" as "no changes".
+    ///
+    /// `ShellCommandRunner` drains stdout and stderr while git runs. The
+    /// previous `waitUntilExit()`-then-read handling deadlocked as soon as git
+    /// produced more than one pipe buffer (64 KB, roughly a thousand porcelain
+    /// lines in a dirty tree): git blocked on the full pipe and never exited,
+    /// so the file tree's status and the editor's gutter hunks silently stopped
+    /// updating.
     private func runGit(_ args: [String], in cwd: String) async throws -> String {
-        try await Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            p.arguments = ["git"] + args
-            p.currentDirectoryURL = URL(fileURLWithPath: cwd)
-            let outPipe = Pipe()
-            p.standardOutput = outPipe
-            p.standardError = Pipe()
-            try p.run()
-            p.waitUntilExit()
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
-        }.value
+        try await ShellCommandRunner.run(
+            "/usr/bin/git",
+            arguments: args,
+            workingDirectory: URL(fileURLWithPath: cwd),
+            timeout: Self.commandTimeout
+        ).output
     }
 }
