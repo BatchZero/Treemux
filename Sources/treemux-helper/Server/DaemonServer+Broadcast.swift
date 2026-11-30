@@ -31,7 +31,11 @@ extension DaemonServer {
         let remaining = clients.count
         lastActivity = Date()
         stateLock.unlock()
-        DaemonLog.debug("client disconnected (\(remaining) left)")
+        if client.kind == .attach {
+            DaemonLog.info("client \(client.identity()) disconnected")
+        } else {
+            DaemonLog.debug("client \(client.identity()) disconnected (\(remaining) left)")
+        }
     }
 
     // MARK: - Broadcasts

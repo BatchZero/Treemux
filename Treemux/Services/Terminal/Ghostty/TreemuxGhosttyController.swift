@@ -134,11 +134,13 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     }
 
     func restartManagedSession() {
+        childExitCode = nil
         terminalView.recreateSurface(runtime: TreemuxGhosttyRuntime.shared, launchConfiguration: launchConfiguration)
         terminalView.syncSurfaceMetrics()
     }
 
     func terminateManagedSession() {
+        childExitCode = nil
         terminalView.destroySurface()
     }
 
@@ -174,6 +176,12 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
 
         case GHOSTTY_ACTION_CLOSE_WINDOW:
             dispatchWorkspaceAction(.closePane)
+            return true
+
+        case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
+            // libghostty only reports this with `wait-after-command`; keep the
+            // code anyway so the surface-close path can hand it to the session.
+            childExitCode = Int32(action.action.child_exited.exit_code)
             return true
 
         case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
@@ -312,9 +320,15 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
         }
     }
 
+    /// Exit code reported by `GHOSTTY_ACTION_SHOW_CHILD_EXITED`, if any;
+    /// `close_surface` carries no code of its own.
+    private var childExitCode: Int32?
+
     func handleManagedProcessExit(exitCode: Int32?) {
+        let code = exitCode ?? childExitCode
+        childExitCode = nil
         DispatchQueue.main.async { [weak self] in
-            self?.onProcessExit?(exitCode)
+            self?.onProcessExit?(code)
         }
     }
 

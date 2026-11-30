@@ -68,6 +68,25 @@ final class ShellSession: Identifiable {
     private(set) var daemonSessionID: UUID?
     /// Snapshot's `sessionID` waiting to be re-attached on the first `start()`.
     @ObservationIgnored private var pendingDaemonSessionID: UUID?
+
+    // MARK: Self-healing (attach client of a live session went away)
+
+    /// The attach client exited while the daemon session is alive: the surface
+    /// is recreated with backoff and the pane shows "reconnecting" instead of
+    /// "exited".
+    private(set) var isReattaching = false
+    /// Why the attach client last exited (`attach.log`), for diagnostics.
+    private(set) var lastAttachExitReason: String?
+    @ObservationIgnored private var reattachTask: Task<Void, Never>?
+    @ObservationIgnored private var reattachAttempt = 0
+    @ObservationIgnored private var lastAttachAt: Date?
+    /// Set while the surface is destroyed on purpose while the session lives
+    /// ("keep in background"): the exit that follows must not re-attach.
+    @ObservationIgnored private var suppressReattach = false
+    /// The failure bar's "Retry" re-attaches instead of respawning.
+    @ObservationIgnored private var reattachRetryable = false
+    /// An attach client that stayed up this long resets the backoff.
+    static var reattachStableInterval: TimeInterval = 10
     /// Supplies the workspace / worktree / tab binding for this pane so the
     /// daemon can list detached sessions under their origin. Set by
     /// `WorkspaceSessionController`.
@@ -399,6 +418,7 @@ final class ShellSession: Identifiable {
             preferredWorkingDirectory = workingDirectory
             reportedWorkingDirectory = nil
         }
+        cancelReattach()
         stopActivityPolling()
         teardownDaemonSession()
         activeLaunchBackend = nil
@@ -416,7 +436,15 @@ final class ShellSession: Identifiable {
     }
 
     func retryReconnect() {
-        guard let reconnectBackend, reconnectError != nil else { return }
+        guard reconnectError != nil else { return }
+        if reattachRetryable, let sessionID = daemonSessionID {
+            // The session still lives in the daemon: try the attach again.
+            reattachAttempt = 0
+            reconnectError = nil
+            beginReattach(to: sessionID, attachExitCode: nil)
+            return
+        }
+        guard let reconnectBackend else { return }
         performReconnect(using: reconnectBackend)
     }
 
@@ -436,6 +464,7 @@ final class ShellSession: Identifiable {
     /// Terminates the process behind this pane: kills the daemon session (if
     /// any) and destroys the surface. This is the "close pane" path.
     func terminate() {
+        cancelReattach()
         invalidatePIDResolution()
         stopActivityPolling()
         if let sessionID = daemonSessionID {
@@ -454,6 +483,8 @@ final class ShellSession: Identifiable {
     /// Detaches from the daemon session without killing it ("keep in
     /// background"): the surface is destroyed, the process keeps running.
     func detachKeepingDaemonSession() {
+        cancelReattach()
+        suppressReattach = true
         invalidatePIDResolution()
         stopActivityPolling()
         surfaceController.terminateManagedSession()
@@ -475,6 +506,7 @@ final class ShellSession: Identifiable {
 
     /// Kills the daemon session (if any) in preparation for a restart.
     private func teardownDaemonSession() {
+        cancelReattach()
         guard let sessionID = daemonSessionID else { return }
         SessionDaemonController.shared.detachPane(sessionID)
         daemonSessionID = nil
@@ -561,12 +593,17 @@ final class ShellSession: Identifiable {
             baseEnvironment: baseEnvironment,
             workingDirectory: preferredWorkingDirectory
         ) else { return false }
-        daemonSessionID = sessionID
-        launchConfiguration = launch
-        SessionDaemonController.shared.attachPane(self, to: sessionID)
+        adoptDaemonSession(sessionID)
         beginSurface(with: launch)
         onDaemonSessionChanged?()
         return true
+    }
+
+    /// Marks the pane as attached to `sessionID` (events routed here, LIST
+    /// reconciliation armed). The surface must follow via `beginSurface`.
+    func adoptDaemonSession(_ sessionID: UUID) {
+        daemonSessionID = sessionID
+        SessionDaemonController.shared.attachPane(self, to: sessionID)
     }
 
     /// Set by `restart()`: the existing surface must be destroyed and recreated.
@@ -577,6 +614,7 @@ final class ShellSession: Identifiable {
         launchConfiguration = launch
         exitCode = nil
         lifecycle = .starting
+        if daemonSessionID != nil { lastAttachAt = Date() }
         surfaceController.updateLaunchConfiguration(launch)
         if shouldRecreateSurface {
             shouldRecreateSurface = false
@@ -748,6 +786,7 @@ final class ShellSession: Identifiable {
 
     private func performReconnect(using backend: SessionBackendConfiguration) {
         guard !isReconnecting else { return }
+        cancelReattach()
 
         isReconnecting = true
         reconnectError = nil
@@ -868,7 +907,123 @@ final class ShellSession: Identifiable {
         return nil
     }
 
+    /// libghostty reported that the process behind the surface (for daemon
+    /// panes: the `treemux-helper attach` client) exited. A daemon session that
+    /// is still alive is re-attached with backoff instead of showing "exited".
     private func applyProcessExit(_ exitCode: Int32?) {
+        guard lifecycle != .exited else { return }
+        if let sessionID = daemonSessionID, !suppressReattach {
+            beginReattach(to: sessionID, attachExitCode: exitCode)
+            return
+        }
+        finishProcessExit(exitCode: exitCode, daemonReachable: SessionDaemonController.shared.isAvailable)
+    }
+
+    // MARK: Self-healing
+
+    /// Entry point used by `SessionDaemonController` when a LIST shows nobody
+    /// attached to a session this pane believes it is attached to (the attach
+    /// client vanished without libghostty reporting an exit).
+    func daemonAttachLost() {
+        guard !isReattaching, lifecycle != .exited, !suppressReattach, let sessionID = daemonSessionID else { return }
+        beginReattach(to: sessionID, attachExitCode: nil)
+    }
+
+    /// Checks the daemon, then recreates the surface with `reattachDelays`
+    /// backoff. The pane shows "reconnecting" meanwhile.
+    private func beginReattach(to sessionID: UUID, attachExitCode: Int32?) {
+        if let lastAttachAt, Date().timeIntervalSince(lastAttachAt) > Self.reattachStableInterval {
+            // The previous client was up for a while: a fresh problem, fresh backoff.
+            reattachAttempt = 0
+        }
+        reattachTask?.cancel()
+        invalidatePIDResolution()
+        stopActivityPolling()
+        exitCode = nil
+        pid = nil
+        lifecycle = .starting
+        isReattaching = true
+        reattachRetryable = false
+        reconnectError = nil
+
+        reattachTask = Task { [weak self] in
+            guard let self else { return }
+            let reason = AttachLog.lastExit(of: sessionID, in: SessionDaemonController.shared.attachLogURL)?.fields["reason"]
+            self.lastAttachExitReason = reason
+            SessionDaemonController.log.info("pane \(self.id): attach client of session \(sessionID) went away (code \(attachExitCode.map(String.init) ?? "nil"), reason \(reason ?? "unknown")); attempt \(self.reattachAttempt + 1)")
+            let liveness = await SessionDaemonController.shared.sessionLiveness(sessionID)
+            guard !Task.isCancelled, self.daemonSessionID == sessionID, !self.suppressReattach else { return }
+            let daemonReachable = liveness != .unknown
+            // Unknown (daemon unreachable): the last snapshot decides. The
+            // daemon owns the PTY, so an alive snapshot usually means a
+            // transient control-connection problem; the fresh attach client
+            // then acts as the probe and fails fast if the daemon is gone.
+            let alive: Bool
+            switch liveness {
+            case .alive: alive = true
+            case .exited: alive = false
+            case .unknown: alive = SessionDaemonController.shared.isSessionAlive(sessionID)
+            }
+            guard alive else {
+                // The session ended: a real exit.
+                self.isReattaching = false
+                self.finishProcessExit(exitCode: attachExitCode, daemonReachable: daemonReachable)
+                return
+            }
+            let delays = SessionDaemonController.reattachDelays
+            guard self.reattachAttempt < delays.count else {
+                self.giveUpReattach(retryReattachs: liveness == .alive)
+                return
+            }
+            let delay = delays[self.reattachAttempt]
+            self.reattachAttempt += 1
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, self.daemonSessionID == sessionID, !self.suppressReattach else { return }
+            self.isReattaching = false
+            self.reattach(to: sessionID)
+        }
+    }
+
+    /// Recreates the surface so libghostty spawns a fresh attach client; the
+    /// daemon replays the screen.
+    private func reattach(to sessionID: UUID) {
+        guard let launch = SessionDaemonController.shared.attachLaunchConfiguration(
+            sessionID: sessionID,
+            baseEnvironment: Self.baseEnvironment(paneID: id),
+            workingDirectory: preferredWorkingDirectory
+        ) else {
+            giveUpReattach(retryReattachs: SessionDaemonController.shared.isSessionAlive(sessionID))
+            return
+        }
+        adoptDaemonSession(sessionID)
+        shouldRecreateSurface = true
+        beginSurface(with: launch)
+    }
+
+    /// Every attempt failed: show the failure bar. With a live session "Retry"
+    /// re-attaches and "Start Shell" replaces it; otherwise the bar behaves as
+    /// for any lost daemon (Retry respawns).
+    private func giveUpReattach(retryReattachs: Bool) {
+        isReattaching = false
+        reattachRetryable = retryReattachs && daemonSessionID != nil
+        reconnectBackend = backendConfiguration
+        reconnectError = String(localized: "The connection to this session was lost.")
+        applyActivity(.processExited(exitCode: nil))
+        lifecycle = .exited
+        pid = nil
+        isReconnecting = false
+        activeLaunchBackend = nil
+    }
+
+    private func cancelReattach() {
+        reattachTask?.cancel()
+        reattachTask = nil
+        isReattaching = false
+        reattachAttempt = 0
+        reattachRetryable = false
+    }
+
+    private func finishProcessExit(exitCode: Int32?, daemonReachable: Bool) {
         let exitedBackend = activeLaunchBackend
         invalidatePIDResolution()
         stopActivityPolling()
@@ -881,7 +1036,7 @@ final class ShellSession: Identifiable {
         if case .tmuxAttach = exitedBackend {
             reconnectBackend = exitedBackend
             reconnectError = String(localized: "Unable to reattach to the tmux session.")
-        } else if daemonSessionID != nil, exitCode == 1, !SessionDaemonController.shared.isAvailable {
+        } else if daemonSessionID != nil, !daemonReachable {
             // The attach client exits with 1 when the daemon goes away without
             // an `exited` event; offer a reconnect that re-spawns via a fresh
             // daemon (or directly if it cannot be started).

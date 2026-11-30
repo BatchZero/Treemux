@@ -57,7 +57,9 @@ struct TerminalPaneView: View {
             // Pane header
             paneHeader
 
-            if session.reconnectError != nil {
+            if session.isReattaching {
+                reattachBar
+            } else if session.reconnectError != nil {
                 reconnectFailureBar
             }
 
@@ -217,6 +219,32 @@ struct TerminalPaneView: View {
                 .fill(theme.dividerColor)
                 .frame(height: 1)
         }
+        .help(session.lastAttachExitReason ?? "")
+    }
+
+    /// Self-healing: the attach client of a live daemon session went away and
+    /// the pane is re-attaching with backoff.
+    private var reattachBar: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(theme.accentColor)
+            Text("Reconnecting to session…")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(theme.paneHeaderBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.dividerColor)
+                .frame(height: 1)
+        }
+        .help(session.lastAttachExitReason ?? "")
+        .accessibilityLabel("Reconnecting to session")
     }
 
     // MARK: - Helpers

@@ -45,6 +45,10 @@ final class ClientConnection {
     private var fdOpen = true
     private var storedKind: Kind?
     private var handshakeDone = false
+    /// Peer pid from `HELLO` (the attach client's pid; the GUI's pid).
+    private(set) var peerPID: Int32 = 0
+    /// Why the connection ended (diagnostics; see `identity()`).
+    private var closeReason: String?
 
     /// `nil` until `HELLO`.
     var kind: Kind? {
@@ -122,25 +126,27 @@ final class ClientConnection {
         let overflow = bufferedBytes > writeBufferLimit
         if overflow {
             closeRequested = true
+            closeReason = "write-buffer-overflow"
             if fdOpen { shutdown(fd, SHUT_RDWR) }
         }
         state.signal()
         let total = bufferedBytes
         state.unlock()
         if overflow {
-            DaemonLog.error("client \(describe()) write buffer overflow (\(total) bytes); disconnecting it")
+            DaemonLog.error("client \(identity()) write buffer overflow (\(total) bytes); disconnecting it")
         }
     }
 
     /// Stops immediately: pending output is dropped and the socket is shut down
     /// so both I/O threads wake up. Idempotent.
-    func close() {
+    func close(reason: String = "close") {
         state.lock()
         guard !closeRequested else {
             state.unlock()
             return
         }
         closeRequested = true
+        closeReason = reason
         if fdOpen { shutdown(fd, SHUT_RDWR) }
         state.broadcast()
         state.unlock()
@@ -175,6 +181,7 @@ final class ClientConnection {
     private func readerLoop() {
         var decoder = DaemonFrameCodec.Decoder()
         var buffer = [UInt8](repeating: 0, count: 65_536)
+        var stopReason = "close"
         loop: while true {
             if !handshakeCompleted {
                 var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -182,42 +189,50 @@ final class ClientConnection {
                 if ready == 0 {
                     sendError(code: "handshake_timeout", message: "HELLO not received within 5 s")
                     finish()
+                    stopReason = "handshake-timeout"
                     break
                 }
                 if ready < 0 {
                     if errno == EINTR { continue }
+                    stopReason = "poll-error errno \(errno)"
                     break
                 }
             }
             let n = recv(fd, &buffer, buffer.count, 0)
             if n < 0 {
                 if errno == EINTR || errno == EAGAIN { continue }
+                stopReason = "recv-error errno \(errno)"
                 break
             }
-            if n == 0 { break }
+            if n == 0 {
+                stopReason = "eof"
+                break
+            }
             let frames: [DaemonFrame]
             do {
                 frames = try decoder.feed(Data(buffer[0..<n]))
             } catch {
-                DaemonLog.debug("client \(describe()) sent an undecodable frame: \(error)")
+                DaemonLog.debug("client \(identity()) sent an undecodable frame: \(error)")
                 sendError(code: "bad_frame", message: "undecodable frame stream")
                 finish()
+                stopReason = "bad-frame"
                 break
             }
             for frame in frames {
                 if handle(frame) == .stop { break loop }
             }
         }
-        finishReadSide()
+        finishReadSide(reason: stopReason)
     }
 
     /// Socket EOF or a local close: detach (never terminate), deregister, and
     /// let the writer flush what it can before the fd is released. When a
     /// `finish()` is pending (an ERROR reply that must reach the peer), the
     /// writer owns the shutdown after draining.
-    private func finishReadSide() {
-        let attached = session
+    private func finishReadSide(reason: String) {
         state.lock()
+        if closeReason == nil { closeReason = reason }
+        let attached = session
         if finishRequested && !closeRequested {
             state.broadcast()
         } else {
@@ -312,7 +327,7 @@ final class ClientConnection {
         case .detach:
             guard requireHandshake() else { return .stop }
             session?.detach(self)
-            close()
+            close(reason: "detach-frame")
             return .stop
 
 
@@ -365,6 +380,7 @@ final class ClientConnection {
         }
         state.lock()
         storedKind = kind
+        peerPID = hello.pid
         state.unlock()
         let ack = HelloAckMessage(
             protocolVersion: DaemonProtocol.version,
@@ -444,7 +460,7 @@ final class ClientConnection {
 
     /// Replies with ERROR and closes after the reply has been flushed.
     private func fail(code: String, message: String) -> Outcome {
-        DaemonLog.debug("client \(describe()) rejected: \(code) \(message)")
+        DaemonLog.debug("client \(identity()) rejected: \(code) \(message)")
         sendError(code: code, message: message)
         finish()
         return .stop
@@ -456,7 +472,7 @@ final class ClientConnection {
     }
 
     private func badFrame(_ message: String) -> Outcome {
-        DaemonLog.debug("client \(describe()) bad frame: \(message)")
+        DaemonLog.debug("client \(identity()) bad frame: \(message)")
         sendError(code: "bad_frame", message: message)
         return .continue
     }
@@ -469,13 +485,19 @@ final class ClientConnection {
         (try? DaemonMessageCoding.encode(value)) ?? Data()
     }
 
-    private func describe() -> String {
+    /// Short identity for logs: kind, fd, peer pid and, for attach clients,
+    /// the session; plus why the connection ended once it did.
+    func identity() -> String {
         state.lock()
         let kindName = storedKind?.rawValue ?? "unhandshaked"
         let session = attachedSessionID
+        let peer = peerPID
+        let reason = closeReason
         state.unlock()
-        if let session { return "\(kindName) fd \(fd) session \(session)" }
-        return "\(kindName) fd \(fd)"
+        var text = "\(kindName) fd \(fd) pid \(peer)"
+        if let session { text += " session \(session)" }
+        if let reason { text += " (\(reason))" }
+        return text
     }
 
     // MARK: - Socket helpers

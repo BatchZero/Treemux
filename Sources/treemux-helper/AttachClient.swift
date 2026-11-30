@@ -87,6 +87,17 @@ private final class AttachRunner {
     private var stdinBuffer = [UInt8](repeating: 0, count: 65_536)
     private let writeLock = NSLock()
 
+    // Diagnostics (`<state>/server/attach.log`): why every attach client
+    // started and stopped, so a pane that silently lost its terminal can be
+    // diagnosed after the fact. Nothing here goes to stderr, because stderr
+    // is the terminal itself.
+    private let startedAt = Date()
+    private var attachedAt: Date?
+    private var replayBytes: UInt64 = 0
+    private var attachLogFD: Int32 = -1
+    /// Set on every pump exit path; what `attach.log` records.
+    private var exitReason: AttachExitReason?
+
     // Shared with the signal handlers (async-signal-safe flags only).
     private static var sigwinchFlag: Int32 = 0
     private static var sigtermFlag: Int32 = 0
@@ -98,9 +109,16 @@ private final class AttachRunner {
     func run() -> Int32 {
         signal(SIGPIPE, SIG_IGN)
         installSignalHandlers()
+        openAttachLog()
+        logAttach("start", [
+            "ppid": String(getppid()),
+            "helper": BundleHelperVersion.string,
+            "state": options.stateDirectory.path,
+        ])
 
         guard setRawMode(), let size = currentWindowSize() else {
             stderr("attach: stdin is not a tty")
+            logExit(code: 2, reason: .failed("stdin is not a tty"))
             return 2
         }
 
@@ -117,12 +135,72 @@ private final class AttachRunner {
         } catch {
             stderr("attach: \(error.localizedDescription)")
             restoreTermios()
+            logExit(code: 2, reason: .failed(describe(error)))
             return 2
         }
 
         let result = pump()
         restoreTermios()
+        logExit(code: result, reason: exitReason ?? .failed("pump ended without a reason"))
         return result
+    }
+
+    // MARK: - Attach log
+
+    private func openAttachLog() {
+        guard DaemonPaths.ensureServerDirectory(stateDirectory: options.stateDirectory) != nil else { return }
+        let path = DaemonPaths.attachLogURL(stateDirectory: options.stateDirectory).path
+        attachLogFD = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+    }
+
+    /// Appends one line; a missing / unwritable log is never fatal.
+    private func logAttach(_ event: String, _ fields: [String: String]) {
+        guard attachLogFD >= 0 else { return }
+        var all = fields
+        all["pid"] = String(getpid())
+        if let attachedAt {
+            all["sinceAttach"] = String(format: "%.3f", Date().timeIntervalSince(attachedAt))
+        }
+        all["uptime"] = String(format: "%.3f", Date().timeIntervalSince(startedAt))
+        let line = AttachLog.format(
+            timestamp: Self.timestampFormatter.string(from: Date()),
+            pid: getpid(),
+            sessionID: options.sessionID,
+            event: event,
+            fields: all
+        ) + "\n"
+        _ = Data(line.utf8).withUnsafeBytes { raw -> Int in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+            return Darwin.write(attachLogFD, base, raw.count)
+        }
+    }
+
+    private static let timestampFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private func logExit(code: Int32, reason: AttachExitReason) {
+        var fields = [
+            "code": String(code),
+            "reason": reason.logValue,
+        ]
+        if attachedAt != nil {
+            fields["replay"] = String(replayBytes)
+        }
+        logAttach("exit", fields)
+        if attachLogFD >= 0 {
+            Darwin.close(attachLogFD)
+            attachLogFD = -1
+        }
+    }
+
+    private func describe(_ error: Error) -> String {
+        // `DaemonControlError` has no custom description; `closed`, `timeout`,
+        // `serverError(code:..., message:...)` are informative enough as-is.
+        if error is DaemonControlError { return String(describing: error) }
+        return error.localizedDescription
     }
 
     // MARK: - Terminal I/O
@@ -238,6 +316,7 @@ private final class AttachRunner {
         while true {
             if Self.sigtermFlag != 0 {
                 terminateRequested = true
+                exitReason = .signal(Self.receivedSignal)
                 break
             }
             if Self.sigwinchFlag != 0 {
@@ -256,6 +335,7 @@ private final class AttachRunner {
             let ready = poll(&pollfds, nfds_t(pollfds.count), 250)
             if ready < 0 {
                 if errno == EINTR { continue }
+                exitReason = .pollError(errno)
                 break
             }
             if ready == 0 { continue }
@@ -263,12 +343,18 @@ private final class AttachRunner {
             if pollfds[0].revents != 0 {
                 let n = read(STDIN_FILENO, &stdinBuffer, stdinBuffer.count)
                 if n < 0 {
-                    if errno != EINTR && errno != EAGAIN { break }
-                } else if n == 0 {
-                    // libghostty closed the master: detach, never kill.
+                    if errno == EINTR || errno == EAGAIN { continue }
+                    exitReason = .stdinError(errno)
                     break
-                } else if let payload = Data(bytes: stdinBuffer[0..<n]).nilIfNonEmpty {
+                }
+                if n == 0 {
+                    // libghostty closed the master: detach, never kill.
+                    exitReason = .stdinEOF
+                    break
+                }
+                if let payload = Data(bytes: stdinBuffer[0..<n]).nilIfNonEmpty {
                     if (try? send(DaemonFrame(type: .input, payload: payload))) == nil {
+                        exitReason = .inputSendFailed
                         break
                     }
                 }
@@ -279,11 +365,22 @@ private final class AttachRunner {
                 do {
                     let frames = try readFrames(into: &buffer)
                     if handleFrames(frames) == .stop { break }
+                } catch let error as DaemonControlError {
+                    // Socket closed by the daemon (or a handshake-level failure).
+                    exitReason = (error == .closed) ? .socketClosed : .failed(String(describing: error))
+                    break
                 } catch {
-                    // Socket closed by the daemon.
+                    exitReason = .failed("undecodable frame stream: \(error)")
                     break
                 }
             }
+        }
+
+        if sawExit, exitReason != .sessionGone {
+            // The daemon ended the stream: the exit code is the session's.
+            exitReason = .exited
+        } else if !terminateRequested, exitReason == nil {
+            exitReason = .failed("pump loop ended unexpectedly")
         }
 
         if !terminateRequested && !sawExit {
@@ -300,7 +397,10 @@ private final class AttachRunner {
         shutdown(socketFD, SHUT_RDWR)
         close(socketFD)
         if sawExit { return exitCode ?? 0 }
-        return terminateRequested ? 0 : 1
+        // Contract: a detach requested by the terminal (EOF / signal) is a
+        // clean exit 0; anything else (daemon gone, backlog, errors) is 1.
+        if terminateRequested || exitReason == .stdinEOF { return 0 }
+        return 1
     }
 
     /// Writes as much of `pendingOutput` as stdout accepts right now.
@@ -317,6 +417,7 @@ private final class AttachRunner {
             }
             if n < 0, errno == EINTR { continue }
             if n < 0, errno == EAGAIN || errno == EWOULDBLOCK { return true }
+            exitReason = .writeError(n < 0 ? errno : 0)
             return false
         }
         return true
@@ -328,7 +429,19 @@ private final class AttachRunner {
         for frame in frames {
             switch frame.type {
             case .output:
+                if attachedAt != nil { replayBytes += UInt64(frame.payload.count) }
                 if !writeAll(frame.payload) { return .stop }
+            case .attaching:
+                if let message = try? DaemonMessageCoding.decode(AttachingMessage.self, from: frame.payload) {
+                    attachedAt = Date()
+                    replayBytes = 0
+                    logAttach("attached", [
+                        "replay": String(message.replayBytes),
+                        "alive": String(message.alive),
+                        "rows": String(message.rows),
+                        "cols": String(message.cols),
+                    ])
+                }
             case .event:
                 if let event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload),
                    event.type == .exited {
@@ -341,9 +454,12 @@ private final class AttachRunner {
                     if message.code == "session_gone" || message.code == "unknown_session" {
                         sawExit = true
                         exitCode = 127
+                        exitReason = .sessionGone
+                    } else {
+                        exitReason = .rejected(code: message.code)
                     }
                 }
-            case .attaching, .replayEnd, .pong, .helloAck:
+            case .replayEnd, .pong, .helloAck:
                 continue
             default:
                 continue
@@ -358,6 +474,7 @@ private final class AttachRunner {
         pendingOutput.append(data)
         if pendingOutput.count > Self.maxPendingOutput {
             stderr("attach: output backlog exceeded \(Self.maxPendingOutput) bytes, detaching")
+            exitReason = .backlogOverflow
             return false
         }
         return flushPendingOutput()
@@ -369,10 +486,19 @@ private final class AttachRunner {
 
     // MARK: - Signals
 
+    /// Signal number recorded by the handlers (SIGTERM / SIGHUP both stop the pump).
+    private static var receivedSignal: Int32 = SIGTERM
+
     private func installSignalHandlers() {
         signal(SIGWINCH) { _ in AttachRunner.sigwinchFlag = 1 }
-        signal(SIGTERM) { _ in AttachRunner.sigtermFlag = 1 }
-        signal(SIGHUP) { _ in AttachRunner.sigtermFlag = 1 }
+        signal(SIGTERM) { _ in
+            AttachRunner.receivedSignal = SIGTERM
+            AttachRunner.sigtermFlag = 1
+        }
+        signal(SIGHUP) { _ in
+            AttachRunner.receivedSignal = SIGHUP
+            AttachRunner.sigtermFlag = 1
+        }
     }
 }
 

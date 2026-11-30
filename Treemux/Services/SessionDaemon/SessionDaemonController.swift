@@ -6,6 +6,7 @@
 import Darwin
 import Foundation
 import Observation
+import OSLog
 
 /// GUI-side façade for the session daemon (`treemux-helper server`).
 ///
@@ -17,6 +18,16 @@ import Observation
 @Observable
 final class SessionDaemonController {
     static let shared = SessionDaemonController()
+
+    static let log = Logger(subsystem: "com.batchzero.treemux", category: "sessions")
+
+    /// A pane counts as attached the moment its surface starts the attach
+    /// client; the daemon only lists the client once it handshook and received
+    /// the replay. Lists younger than this never reconcile.
+    static var attachReconcileGrace: TimeInterval = 10
+    /// Re-attach delays after the attach client of a still-alive session went
+    /// away (exponential-ish backoff, then capped).
+    static var reattachDelays: [TimeInterval] = [1, 2, 5, 30, 30]
 
     struct Configuration: Equatable {
         /// Master switch: when false, panes spawn directly through libghostty
@@ -55,6 +66,17 @@ final class SessionDaemonController {
     @ObservationIgnored private var clientVersion: String
     @ObservationIgnored private var panesByDaemonID: [UUID: WeakPaneBox] = [:]
     @ObservationIgnored private var connectTask: Task<Bool, Never>?
+    /// When `attachPane` registered each session (see `attachReconcileGrace`).
+    @ObservationIgnored private var attachedAt: [UUID: Date] = [:]
+    /// Sessions whose lost attach client was already reported to their pane.
+    @ObservationIgnored private var attachLossReported: Set<UUID> = []
+
+    /// `attach.log` of the daemon: exit reasons of the attach clients.
+    var attachLogURL: URL { DaemonPaths.attachLogURL(stateDirectory: stateDirectory) }
+
+    /// Locates the helper for attach launch configurations (tests inject a
+    /// stand-in; production resolves the bundled executable).
+    @ObservationIgnored var helperPathProvider: () -> String? = { DaemonLauncher.helperExecutablePath() }
 
     private init() {
         stateDirectory = treemuxStateDirectoryURL()
@@ -118,7 +140,7 @@ final class SessionDaemonController {
         let socketPath = DaemonPaths.socketURL(stateDirectory: stateDirectory).path
         let client = DaemonControlClient(socketPath: socketPath, clientVersion: clientVersion)
         client.onEvent = { [weak self] event in self?.handleEvent(event) }
-        client.onDisconnect = { [weak self] in self?.handleDisconnect() }
+        client.onDisconnect = { [weak self] in self?.handleControlDisconnect() }
         client.onSessions = { [weak self] sessions in
             self?.lastRefreshAt = Date()
             self?.applySessions(sessions)
@@ -164,10 +186,12 @@ final class SessionDaemonController {
         return true
     }
 
-    private func handleDisconnect() {
+    func handleControlDisconnect() {
+        // The control connection is gone, not the attach clients: the panes keep
+        // their terminals, so `attachedSessionIDs` stays as it is. The next
+        // successful LIST reconciles it against `attachedClients`.
         isAvailable = false
-        attachedSessionIDs.removeAll()
-        recomputeBackgroundSessions()
+        Self.log.info("daemon control connection lost")
         onAvailabilityChanged?()
     }
 
@@ -234,13 +258,32 @@ final class SessionDaemonController {
         return try await spawn(backend: backend, binding: binding, rows: rows, cols: cols)
     }
 
+    /// Terminates a session. Re-establishes the control connection first so a
+    /// dropped connection can never turn "close pane" into an orphan; the
+    /// daemon is the only one who can kill, so an unreachable daemon means the
+    /// session is already gone.
     func kill(_ sessionID: UUID) async {
-        guard let client, client.isConnected else { return }
-        _ = try? await client.request(
-            DaemonFrame(type: .kill, payload: try DaemonMessageCoding.encode(KillMessage(sessionID: sessionID))),
-            expecting: .pong,
-            as: PongMessage.self
-        )
+        guard await ensureConnected() else {
+            Self.log.error("kill(\(sessionID)): daemon unavailable")
+            return
+        }
+        guard let client, client.isConnected else {
+            Self.log.error("kill(\(sessionID)): not connected after ensureConnected")
+            return
+        }
+        do {
+            _ = try await client.request(
+                DaemonFrame(type: .kill, payload: try DaemonMessageCoding.encode(KillMessage(sessionID: sessionID))),
+                expecting: .pong,
+                as: PongMessage.self
+            )
+        } catch {
+            // `unknown_session` is the common benign case (already exited).
+            if let control = error as? DaemonControlError, case .serverError(let code, _) = control, code == "unknown_session" {
+                return
+            }
+            Self.log.error("kill(\(sessionID)) failed: \(self.describe(error))")
+        }
     }
 
     /// Detach a pane from its daemon session without killing it (the attach
@@ -249,6 +292,8 @@ final class SessionDaemonController {
     func detachPane(_ sessionID: UUID) {
         panesByDaemonID.removeValue(forKey: sessionID)
         attachedSessionIDs.remove(sessionID)
+        attachedAt.removeValue(forKey: sessionID)
+        attachLossReported.remove(sessionID)
         recomputeBackgroundSessions()
     }
 
@@ -256,6 +301,8 @@ final class SessionDaemonController {
     func attachPane(_ session: ShellSession, to sessionID: UUID) {
         panesByDaemonID[sessionID] = WeakPaneBox(session)
         attachedSessionIDs.insert(sessionID)
+        attachedAt[sessionID] = Date()
+        attachLossReported.remove(sessionID)
         recomputeBackgroundSessions()
     }
 
@@ -268,13 +315,41 @@ final class SessionDaemonController {
         sessions[sessionID]?.alive ?? false
     }
 
+    /// What the daemon says about a session (see `sessionLiveness(_:)`).
+    enum SessionLiveness: Equatable {
+        /// Listed and alive.
+        case alive
+        /// Listed as dead, or not listed at all.
+        case exited
+        /// The daemon could not be reached; only the last snapshot is known.
+        case unknown
+    }
+
+    /// Test seam for `sessionLiveness(_:)`; nil in production.
+    @ObservationIgnored var sessionLivenessProvider: ((UUID) async -> SessionLiveness)?
+
+    /// Re-lists the daemon's sessions and reports whether `sessionID` is
+    /// alive. `.unknown` when the daemon cannot be reached (the daemon owns
+    /// the PTY, so this normally means the session is gone as well).
+    func sessionLiveness(_ sessionID: UUID) async -> SessionLiveness {
+        if let sessionLivenessProvider { return await sessionLivenessProvider(sessionID) }
+        guard await ensureConnected() else { return .unknown }
+        guard let list = await listSessions() else { return .unknown }
+        return list.first(where: { $0.sessionID == sessionID })?.alive == true ? .alive : .exited
+    }
+
     func binding(for sessionID: UUID) -> DaemonSessionBinding? {
         sessions[sessionID]?.binding
     }
 
     @discardableResult
     func refreshSessions() async -> [SessionSummary] {
-        guard let client, client.isConnected else { return [] }
+        await listSessions() ?? []
+    }
+
+    /// Nil when the daemon is not connected or did not answer.
+    private func listSessions() async -> [SessionSummary]? {
+        guard let client, client.isConnected else { return nil }
         do {
             let list: SessionsMessage = try await client.request(
                 DaemonFrame(type: .list, payload: try DaemonMessageCoding.encode(ListMessage())),
@@ -285,7 +360,7 @@ final class SessionDaemonController {
             applySessions(list.sessions)
             return list.sessions
         } catch {
-            return []
+            return nil
         }
     }
 
@@ -326,6 +401,23 @@ final class SessionDaemonController {
     func applySessions(_ list: [SessionSummary]) {
         sessions = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
         recomputeBackgroundSessions()
+        reconcileAttachedSessions()
+    }
+
+    /// Self-healing: a pane believes it is attached, the daemon says nobody is
+    /// (the attach client died without libghostty noticing, or the surface was
+    /// torn down behind our back). Hand the pane over to its re-attach path.
+    private func reconcileAttachedSessions() {
+        let now = Date()
+        for sessionID in attachedSessionIDs {
+            guard let since = attachedAt[sessionID], now.timeIntervalSince(since) >= Self.attachReconcileGrace,
+                  let summary = sessions[sessionID], summary.alive, summary.attachedClients == 0,
+                  !attachLossReported.contains(sessionID),
+                  let pane = panesByDaemonID[sessionID]?.session else { continue }
+            attachLossReported.insert(sessionID)
+            Self.log.info("attach client of session \(sessionID) is gone while the session is alive; re-attaching pane \(pane.id)")
+            pane.daemonAttachLost()
+        }
     }
 
     func updateSummary(_ summary: SessionSummary) {
@@ -365,7 +457,7 @@ final class SessionDaemonController {
         baseEnvironment: [String: String],
         workingDirectory: String
     ) -> TerminalLaunchConfiguration? {
-        guard let helper = DaemonLauncher.helperExecutablePath() else { return nil }
+        guard let helper = helperPathProvider() else { return nil }
         return TerminalLaunchConfiguration(
             workingDirectory: workingDirectory,
             environment: baseEnvironment,

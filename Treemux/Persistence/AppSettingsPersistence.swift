@@ -20,9 +20,14 @@ func treemuxStateDirectoryName(isDebugBuild: Bool = treemuxPersistenceIsDebugBui
     isDebugBuild ? ".treemux-debug" : ".treemux"
 }
 
-/// Returns the URL for the treemux state directory under the user's home folder.
+/// Returns the URL for the treemux state directory under the user's home
+/// folder. `TREEMUX_STATE_DIR` overrides it (development: reproducing issues
+/// against a private state directory must never touch the user's daemon).
 func treemuxStateDirectoryURL(fileManager: FileManager = .default) -> URL {
-    fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
+    if let override = ProcessInfo.processInfo.environment["TREEMUX_STATE_DIR"], !override.isEmpty {
+        return URL(fileURLWithPath: override, isDirectory: true)
+    }
+    return fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
         treemuxStateDirectoryName(),
         isDirectory: true
     )
