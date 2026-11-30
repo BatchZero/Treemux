@@ -16,6 +16,9 @@ enum DaemonPaths {
     static let lockFileName = "treemux.lock"
     static let registryFileName = "sessions.json"
     static let logFileName = "server.log"
+    /// Exit reasons of `treemux-helper attach` processes (one line per start /
+    /// exit), written by the attach clients themselves.
+    static let attachLogFileName = "attach.log"
     static let serverDirectoryName = "server"
 
     /// State directory used when the helper runs standalone (`treemux-helper server`
@@ -43,6 +46,10 @@ enum DaemonPaths {
 
     static func logURL(stateDirectory: URL) -> URL {
         serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(logFileName)
+    }
+
+    static func attachLogURL(stateDirectory: URL) -> URL {
+        serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(attachLogFileName)
     }
 
     /// Creates the server directory with owner-only permissions. Returns the

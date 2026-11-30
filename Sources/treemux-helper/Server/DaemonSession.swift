@@ -313,7 +313,7 @@ final class DaemonSession {
             client.send(DaemonFrame(type: .event, payload: Self.encoded(exited)))
             client.finish()
         }
-        DaemonLog.debug("session \(id): client attached (\(output.count) replay bytes, \(delivered.count) pending events)")
+        DaemonLog.info("session \(id): client \(client.identity()) attached (\(output.count) replay bytes, \(delivered.count) pending events, \(attached.count) now attached)")
         return message
     }
 
@@ -326,7 +326,7 @@ final class DaemonSession {
         lock.unlock()
         guard count != before else { return }
         client.didDetach()
-        DaemonLog.debug("session \(id): client detached (\(count) attached)")
+        DaemonLog.info("session \(id): client \(client.identity()) detached (\(count) attached, alive=\(alive))")
     }
 
     func input(_ data: Data) {

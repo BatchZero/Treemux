@@ -14,7 +14,7 @@
 - 颜色一律走 `ThemeManager` token（`accentColor` / `successColor` / `warningColor` / `dangerColor` / `textMuted` …），不得写死。
 - 新增源文件后要 `xcodegen generate`（`Treemux.xcodeproj/project.pbxproj` 是提交进仓库的）。
 - 编译完成后告知用户运行：`rm -rf ~/.treemux-debug/ && open ~/Library/Developer/Xcode/DerivedData/Treemux-fbvzemhsknohjwfflqakdhefxzwi/Build/Products/Debug/Treemux.app`（编号 `fbvzemhsknohjwfflqakdhefxzwi` 对应主仓库路径；在 worktree 里编译时 DerivedData 不同，最终合并后要在主目录编译一次）。
-- **不要**在排查问题时 `pkill -f "treemux-helper server"`：这会杀掉用户正在运行的守护进程和它持有的全部会话（2026-11-30 已发生过一次误杀）。需要隔离时用独立的 `--state-dir`。
+- **不要**在排查问题时 `pkill -f "treemux-helper server"`：这会杀掉用户正在运行的守护进程和它持有的全部会话（2026-11-30 已发生过一次误杀）。需要隔离时用独立的 `--state-dir`；要跑隔离的 GUI 用 `TREEMUX_STATE_DIR=/tmp/x/state`（`HOME=` 覆盖对 `FileManager.homeDirectoryForCurrentUser` 无效）。
 
 ## 1. 目标与用户已拍板的决策
 
@@ -53,7 +53,7 @@ Treemux.app（GUI）
 | 位置 | 内容 |
 |---|---|
 | `Sources/treemux-helper/`（target `treemux-helper`，type tool，随包放进 `Treemux.app/Contents/Helpers/`，`project.yml` 的 `postBuildScripts: Embed treemux-helper`） | `main.swift`（`server` / `attach` / `list` / `kill` / `ping` / `spawn` / `send` / `events` / `wait` / `--version`）、`AttachClient.swift`（libghostty PTY #1 里的字节泵：raw tty、stdout 非阻塞 + 8 MiB 积压上限、SIGWINCH→RESIZE、stdin EOF / SIGHUP→DETACH 绝不杀会话、收到 `exited` 后以会话退出码退出）、`CLIClient.swift`、`Server/DaemonServer*.swift`（单实例 flock、accept 循环、对端 uid 校验、空闲退出、广播）、`Server/DaemonSession.swift`（forkpty + libghostty 同款 termios（cooked + IUTF8）、环形日志、分词、live/observer/checkpoint 三个 `ReplayFilter`、7501 探测先于 DA1 写回 PTY、7577 校验 + 信任规则、子进程 reap 与退出码、每客户端写缓冲上限、`tcgetpgrp`→`foregroundChanged`）、`Server/SessionRegistry.swift`（`sessions.json` 原子写、dead 保留 1 h）、`Server/ClientConnection.swift`、`Server/ProcessSpawner.swift`、`Server/DaemonLog.swift` |
-| `Treemux/Services/SessionDaemon/{Protocol,Replay,ProgramStatus}`（**同时编入 App 与 helper 的共享代码**，只依赖 Foundation / CryptoKit） | `DaemonProtocol.swift`（帧 `[u32 BE len][u8 type][payload]`，上限 1 MiB）、`DaemonMessages.swift`（HELLO / HELLO_ACK / ERROR / SPAWN / SPAWNED / ATTACH / ATTACHING / OUTPUT / REPLAY_END / INPUT / RESIZE / META / EVENT / DETACH / LIST / SESSIONS / KILL / PING / PONG；`DaemonEventMessage` 带 `sessionID`、`pending`、`programStatus`；`SessionSummary` 带 `resume: DaemonResumeRecord?`）、`DaemonPaths.swift`、`ControlSequenceTokenizer.swift`、`ReplayFilter.swift`（`ReplayDecision`: replay / drop / probe / offlineEvent / programStatus / programResume；检查点 alternateScreen / clearScreen / promptStart）、`RingByteBuffer.swift`、`ProgramStatus.swift`（`AgentState` / `AgentBlockedKind` / `ProgramStatusReport` 定义在这里，App 侧 `AgentStatus.swift` 不再重复定义）、`ProgramResume.swift`、`ProgramStatusBridge.swift` |
+| `Treemux/Services/SessionDaemon/{Protocol,Replay,ProgramStatus}`（**同时编入 App 与 helper 的共享代码**，只依赖 Foundation / CryptoKit） | `DaemonProtocol.swift`（帧 `[u32 BE len][u8 type][payload]`，上限 1 MiB）、`DaemonMessages.swift`（HELLO / HELLO_ACK / ERROR / SPAWN / SPAWNED / ATTACH / ATTACHING / OUTPUT / REPLAY_END / INPUT / RESIZE / META / EVENT / DETACH / LIST / SESSIONS / KILL / PING / PONG；`DaemonEventMessage` 带 `sessionID`、`pending`、`programStatus`；`SessionSummary` 带 `resume: DaemonResumeRecord?`）、`DaemonPaths.swift`、`ControlSequenceTokenizer.swift`、`ReplayFilter.swift`（`ReplayDecision`: replay / drop / probe / offlineEvent / programStatus / programResume；检查点 alternateScreen / clearScreen / promptStart）、`RingByteBuffer.swift`、`ProgramStatus.swift`（`AgentState` / `AgentBlockedKind` / `ProgramStatusReport` 定义在这里，App 侧 `AgentStatus.swift` 不再重复定义）、`ProgramResume.swift`、`ProgramStatusBridge.swift`、`AttachDiagnostics.swift`（W3：`AttachExitReason` / `AttachLog`，attach.log 格式与解析） |
 | `Treemux/Services/SessionDaemon/`（仅 App） | `DaemonControlClient.swift`（单连接、请求按序匹配、`expecting` 过滤广播帧、10 s 超时）、`DaemonLauncher.swift`（定位 helper、`posix_spawn` 拉起 server、`isRunningUnderTests`）、`SessionDaemonController.swift`（`ensureConnected`（含 2 s 内 LIST 新鲜度）、`spawn` / `spawnResume` / `kill` / `killAllAttachedSync` / `attachPane` / `detachPane` / `backgroundSessions` / `attachLaunchConfiguration`（**必须传 `--state-dir`**）/ `applySettings` / 事件路由） |
 | `Treemux/Services/Activity/`（Phase 0） | `AgentStatus.swift`、`ProgramCatalog.swift`（进程名 / argv / 环境变量 → 工具；单色 SF Symbol 字形表）、`TitleNormalizer.swift`、`ScreenTextHeuristics.swift`、`SessionActivityEngine.swift`（事件含 `promptStarted`；显式信号立即、启发式两次一致 ≥600 ms；7501 之后不再映射 OSC 9;4；长命令只对未识别 agent 的面板） |
 | `Treemux/Services/Process/ForegroundProcessInspector.swift` | `tcgetpgrp` pid → `proc_pidpath` + `KERN_PROCARGS2` argv / 白名单环境变量 |
@@ -93,7 +93,7 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 # SwiftLint 插件的 "(2 failures)" 是历史遗留、非致命；看 "BUILD SUCCEEDED" / "TEST SUCCEEDED"
 ```
 
-- 全量单元测试 1159 个全部通过（新增：`SessionActivityEngineTests`、`TitleNormalizerTests`、`ProgramCatalogTests`、`ScreenTextHeuristicsTests`、`DaemonFrameCodecTests`、`DaemonMessageCodingTests`、`ControlSequenceTokenizerTests`、`ReplayFilterTests`、`RingByteBufferTests`、`ProgramStatusParserTests`、`ProgramResumeTests`、`PaneClosePolicyTests`（D3 后删）、`SessionPersistenceCodingTests`、`RemoteTmuxPolicyTests`）。
+- 全量单元测试 1177 个全部通过（W3 新增 `AttachDiagnosticsTests`、`ShellSessionReattachTests`；此前新增：`SessionActivityEngineTests`、`TitleNormalizerTests`、`ProgramCatalogTests`、`ScreenTextHeuristicsTests`、`DaemonFrameCodecTests`、`DaemonMessageCodingTests`、`ControlSequenceTokenizerTests`、`ReplayFilterTests`、`RingByteBufferTests`、`ProgramStatusParserTests`、`ProgramResumeTests`、`PaneClosePolicyTests`（D3 后删）、`SessionPersistenceCodingTests`、`RemoteTmuxPolicyTests`）。
 - **测试隔离**：单元测试的宿主是真实 App（helper 已嵌入），`DaemonLauncher.isRunningUnderTests` 让测试永远不会连接或拉起用户的守护进程，`ShellSession` 走直接 spawn 路径。
 - 真机集成：`python3 scripts/tests/treemux_helper_integration.py <DerivedData>/Build/Products/Debug/treemux-helper`（私有 state dir；覆盖 spawn / attach / 7501 应答 / resize / detach 存活 / 回放 / 退出码 / kill / 空闲退出）。
 - 守护进程日志：`~/.treemux-debug/server/server.log`（attach/detach 细节只有 `--debug` 级别，GUI 拉起时不带 `--debug`）。`treemux-helper list --debug | ping --debug | events --session <id>` 可直接查看。
@@ -101,20 +101,29 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 
 ## 3. 已知问题（P0）
 
-### 3.1 attach 客户端悄悄退出 → 孤儿会话（根因未定位）
+### 3.1 attach 客户端悄悄退出 → 孤儿会话（根因未定位；已加诊断 + 自愈）
 
 现象（2026-11-30 用户机器）：同一轮 GUI 运行中，用户创建后切走的标签页对应的 5 个会话，进程存活但 `attachedClients = 0`，没有 `treemux-helper attach` 进程；守护进程日志里没有 "terminating"，即未被 KILL。`ShellSession.applyProcessExit` 应已收到退出码（面板会显示"已退出"），但当时没记录。
 
-已排除：libghostty 在 surface 无窗口创建、从窗口摘除、释放容器、重新挂载、窗口关闭、大输出（每行 200 B 全速）等场景下都不会关闭 PTY #1，attach 客户端也不掉（探针已验证，探针代码未提交）。
+已排除：libghostty 在 surface 无窗口创建、从窗口摘除、释放容器、重新挂载、窗口关闭、大输出（每行 200 B 全速）等场景下都不会关闭 PTY #1，attach 客户端也不掉（探针已验证，探针代码未提交）。空闲标签页不可能触发 8 MiB 积压上限，所以剩余可能只有：PTY #1 master 被关闭（`destroySurface` 或 Ghostty 核心 `close()`）、信号、或 socket 关闭。
 
-未排除 / 下一步：
-1. 给 `AttachClient` 加退出原因日志（`<state>/server/attach.log`：`stdin-eof` / `signal(n)` / `socket-closed` / `backlog-overflow` / `write-error errno` / `startup …`），`DaemonSession` 的 attach/detach 提升到 INFO；GUI 侧在 `applyProcessExit` 记录 `exitCode` 与 `daemonSessionID`。
-2. 用独立 `HOME`（`HOME=/tmp/x` 直接执行 `Treemux.app/Contents/MacOS/Treemux`，state dir 随之隔离）复现"创建标签 → 切走"。
-3. 实现自愈（§5 W3），无论根因如何都不再产生孤儿。
+静态分析补充（2026-11-30，W3）：
+- GUI 侧 `onProcessExit` 只由 `close_surface_cb(process_alive: false)` 触发，而且 **exitCode 永远是 nil**（`wait-after-command = false` 时 libghostty 不发 `SHOW_CHILD_EXITED`）。W3 已处理 `GHOSTTY_ACTION_SHOW_CHILD_EXITED`（有则记录），但退出码的主要来源改为 `attach.log`。
+- `SessionDaemonController.kill()` 此前在控制连接断开时**静默跳过**，`closePane → terminate()` 会在没有 "terminating" 日志的情况下留下孤儿 —— 与现象完全一致的一种可能路径。W3 已改为先 `ensureConnected()` 再发 KILL，失败写 os_log。
+- `pkill -f "treemux-helper server"` 之后若 GUI 还在，`rm -rf ~/.treemux-debug` + 重启会拉起第二个 daemon 代际（lock 文件被删），旧代际的会话再也连不上 —— 排查时注意。
+- 复现：**`HOME=/tmp/x` 无效**（`FileManager.homeDirectoryForCurrentUser` 不读 `$HOME`，2026-11-30 实测直接碰到了用户真实状态目录并自动恢复了快照里的 ssh 会话）。请改用 `TREEMUX_STATE_DIR=/tmp/x/state <app>/Contents/MacOS/Treemux`（W3 新增，仅开发用）。osascript / System Events 驱动 GUI 需要辅助功能权限，本机未授权，未能脚本化复现。
+
+**下次复发时这样查**（W3 新增）：
+1. `~/.treemux-debug/server/attach.log`：每个 attach 客户端三行 `start / attached / exit`，`exit` 行带 `code=` 与 `reason=`（`stdin-eof` = PTY #1 被 libghostty 关闭；`signal:N`；`socket-closed`；`backlog-overflow`；`write-error:errno`；`failed:…`），以及 `sinceAttach=` / `replay=`。
+2. `server.log` 现在 INFO 级记录 `client attach fd N pid P session S attached (…)` / `detached (…, alive=…)` / `disconnected`，括号里是 daemon 侧看到的断开原因（`eof` / `detach-frame` / `write-buffer-overflow` / `recv-error errno` / `handshake-timeout`）。
+3. GUI 侧 `log stream --predicate 'subsystem == "com.batchzero.treemux" AND category == "sessions"'`：`pane X: attach client of session S went away (code, reason); attempt N`。
+4. 对照 GUI 侧 `reason` 与 daemon 侧括号：`stdin-eof` + `detach-frame` = attach 客户端自己发现 PTY 关闭后主动 DETACH（问题在 GUI 侧 surface 生命周期）；`socket-closed` + `eof` = socket 先断（问题在守护进程侧或连接）；`signal:15` = 有人发了 SIGTERM。
+
+自愈（W3 已实现，见 §5）：无论根因如何，attach 客户端掉线后都会按 1 s / 2 s / 5 s / 30 s / 30 s 退避重新附着，面板显示"正在重新连接会话…"，不再产生孤儿。
 
 ### 3.2 横幅误报路径
 
-`SessionDaemonController.handleDisconnect()` 会清空 `attachedSessionIDs`，控制连接一断所有会话都被算作"后台"，横幅随之误报（D2 删除横幅后此问题消失，但 `attachedSessionIDs` 的维护仍需正确，W3 的自愈依赖它）。
+`SessionDaemonController.handleControlDisconnect()` 此前会清空 `attachedSessionIDs`，控制连接一断所有会话都被算作"后台"，横幅随之误报。**W3 已修**：控制连接断开不再动 `attachedSessionIDs`，改由 `attachPane` / `detachPane` 与 LIST 的 `attachedClients` 对账（D2 删横幅后此集合仍被自愈依赖）。
 
 ## 4. 当前用户可见行为（改动前）
 
@@ -169,12 +178,18 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 - 启动时防御：若 `restoreLastSession == false` 而守护进程里仍有上一轮的存活会话（比如崩溃后），启动后 `refreshSessions()` 并对**未被任何快照引用**的存活会话发 KILL（避免不可见进程泄漏）。
 - 删除对应测试（`PaneClosePolicyTests`）与 zh-Hans 条目；更新 README / 实现记录。
 
-### W3 attach 客户端自愈 + 退出日志 + 根因（P0）
+### W3 attach 客户端自愈 + 退出日志 + 根因（P0）— ✅ 已完成（根因待现场日志）
 
-- `AttachClient` 退出原因日志（见 §3.1），`DaemonSession` attach/detach INFO 日志。
-- GUI 自愈：`ShellSession.applyProcessExit` 时若 `daemonSessionID != nil` 且 `SessionDaemonController.shared.isSessionAlive(id)`（必要时 `refreshSessions()`）且退出码 ≠ 会话退出码 → 以退避（1 s、2 s、5 s、30 s 上限）`beginSurface` 重新附着（`shouldRecreateSurface = true`），面板显示"重新连接中"而非"已退出"；用户主动关闭（KILL）不触发。
-- `SessionDaemonController.handleDisconnect()` 不再清空 `attachedSessionIDs`（改为由 attach/detach 事件与 LIST 的 `attachedClients` 对账）。
-- 复现并定位 §3.1 根因，修复后补回归测试。
+- ✅ `AttachClient` 退出原因日志 `<state>/server/attach.log`（`start / attached / exit` 三类行；共享类型 `AttachExitReason` / `AttachLog` 在 `Protocol/AttachDiagnostics.swift`，GUI 用 `AttachLog.lastExit(of:in:)` 读最后一条）。stdin EOF 现在按契约退出 0（此前是 1）。
+- ✅ `DaemonSession` attach/detach INFO 日志（带 fd、对端 pid、回放字节数、当前 attached 数、alive）；`ClientConnection` 记录断开原因（`eof` / `detach-frame` / `write-buffer-overflow` / `recv-error` / `handshake-timeout` / `close`），attach 客户端断开时 INFO。
+- ✅ GUI 自愈：`ShellSession.applyProcessExit` → `daemonSessionID != nil` 时进入 `beginReattach`：先 `SessionDaemonController.sessionLiveness()`（alive / exited / unknown），alive（或 unknown 但快照仍 alive）→ 按 `SessionDaemonController.reattachDelays`（默认 1/2/5/30/30 s）退避 `restartManagedSession()` 重新附着，面板顶部 `reattachBar`"正在重新连接会话…"；exited → 走原来的 `finishProcessExit`；全部失败 → 失败条（"与此会话的连接已丢失。"，Retry = 重新附着，Start Shell = 重开）。attach 客户端存活 ≥ 10 s（`reattachStableInterval`）后重置退避。`terminate()` / `restart()` / `performReconnect()` 会取消挂起的重连。
+- ✅ 第二条自愈入口（防止 libghostty 根本不报 `close_surface`）：`SessionDaemonController.applySessions` 对账 —— 面板登记 attached 超过 `attachReconcileGrace`（10 s）而 LIST 显示 `alive && attachedClients == 0` → `pane.daemonAttachLost()` → 同一条重连路径。
+- ✅ `handleControlDisconnect()` 不再清空 `attachedSessionIDs`。
+- ✅ `kill()` 先 `ensureConnected()` 再发 KILL，失败写 os_log（`com.batchzero.treemux` / `sessions`）。
+- ✅ 处理 `GHOSTTY_ACTION_SHOW_CHILD_EXITED`（有则把退出码交给 `onProcessExit`）。
+- ✅ 开发用 `TREEMUX_STATE_DIR` 环境变量覆盖状态目录（隔离复现；`HOME=` 覆盖无效，见 §3.1）。
+- ✅ 测试：`AttachDiagnosticsTests`（8）、`ShellSessionReattachTests`（10：存活→重建 surface、死亡→已退出、放弃→Retry 重连、关闭取消重连、故意 detach 不重连、重复退出忽略、LIST 对账三种、控制连接断开保持 attached）。测试缝：`SessionDaemonController.sessionLivenessProvider` / `helperPathProvider`、`ShellSession.adoptDaemonSession`。
+- ⏳ 根因：未能脚本化复现（无辅助功能权限）。下次复发按 §3.1 的四步查日志。
 
 ### W4 其它（可选 / 低优先级）
 

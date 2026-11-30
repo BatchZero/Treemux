@@ -3750,6 +3750,36 @@
           }
         }
       }
+    },
+    "Reconnecting to session…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新连接会话…"
+          }
+        }
+      }
+    },
+    "Reconnecting to session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新连接会话"
+          }
+        }
+      }
+    },
+    "The connection to this session was lost.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与此会话的连接已丢失。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
