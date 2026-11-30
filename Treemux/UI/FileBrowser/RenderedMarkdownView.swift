@@ -639,6 +639,62 @@ struct MarkdownRenderSyncState {
     }
 }
 
+/// Work that `RenderedMarkdownView.body` depends on but that only changes
+/// with the document or the theme — parsing the Markdown and building the code
+/// highlighter — memoized here for the lifetime of one preview.
+///
+/// In Split mode every scroll frame rewrites the view's sync state and
+/// re-evaluates `body`. Without this cache each evaluation re-parsed the whole
+/// document, and handed MarkdownUI a brand-new highlighter, which SwiftUI
+/// treats as a changed environment value and so re-ran tree-sitter highlighting
+/// for every code block of the document, every frame.
+@MainActor
+final class MarkdownRenderCache {
+    private var parsed: (source: String, content: MarkdownContent)?
+    private var highlighter: (colors: [String: String], font: Font, value: MarkdownCodeSyntaxHighlighter)?
+
+    #if DEBUG
+    /// Test seams: real cmark parses (cache misses) per cache and across the
+    /// process, so tests can assert that re-renders do not re-parse an
+    /// unchanged document.
+    nonisolated(unsafe) private(set) static var debugTotalParseCount = 0
+    private(set) var debugParseCount = 0
+    #endif
+
+    /// The parsed document, re-parsed only when `source` differs from the last
+    /// parse. The comparison is a byte compare of two strings that usually
+    /// share storage; the parse it avoids is far more expensive.
+    func content(for source: String) -> MarkdownContent {
+        if let parsed, parsed.source == source {
+            return parsed.content
+        }
+        #if DEBUG
+        debugParseCount += 1
+        Self.debugTotalParseCount += 1
+        #endif
+        let content = MarkdownContent(source)
+        parsed = (source, content)
+        return content
+    }
+
+    /// A code highlighter for the theme's capture colors. Returning the same
+    /// value while the theme is unchanged keeps the SwiftUI environment value
+    /// stable, so code-block views are not invalidated by unrelated re-renders.
+    /// The highlighter itself keeps the finished results, so a rebuilt Markdown
+    /// subtree (new document revision) re-highlights only blocks that changed.
+    func codeHighlighter(for theme: Theme, font: Font) -> MarkdownCodeSyntaxHighlighter {
+        let colors = CodeHighlightTheme.resolvedHex(ansi: theme.terminal.ansi, ui: theme.ui)
+        if let highlighter, highlighter.colors == colors, highlighter.font == font {
+            return highlighter.value
+        }
+        let value = MarkdownCodeSyntaxHighlighter(
+            captureColors: colors.mapValues { Color(hex: $0) },
+            font: font)
+        highlighter = (colors, font, value)
+        return value
+    }
+}
+
 /// Security-hardened markdown rendering surface (spec §6):
 /// - only `data:` images render (no remote fetch),
 /// - links limited to http/https/mailto and opened in the system browser,
@@ -647,9 +703,15 @@ struct RenderedMarkdownView: View {
     private static let topInset: CGFloat = 16
     private static let settlingDelayNanoseconds: UInt64 = 100_000_000
 
+    #if DEBUG
+    /// Test seam: counts body evaluations (one per scroll-sync state write).
+    nonisolated(unsafe) private(set) static var debugBodyCount = 0
+    #endif
+
     @Environment(ThemeManager.self) private var theme
     let content: String
     let scrollSync: ScrollSync?
+    @State private var renderCache = MarkdownRenderCache()
     @State private var scrollPosition = ScrollPosition()
     @State private var renderSyncState: MarkdownRenderSyncState
     @State private var settlementTask: Task<Void, Never>?
@@ -666,15 +728,15 @@ struct RenderedMarkdownView: View {
     }
 
     var body: some View {
-        ScrollView {
-            Markdown(content)
+        Self.debugBodyCount += 1
+        let activeTheme = theme.activeTheme
+        return ScrollView {
+            Markdown(renderCache.content(for: content))
                 .id(scrollSync?.documentRevision ?? 0)
                 .markdownImageProvider(DataURIImageProvider())
                 .markdownInlineImageProvider(DataURIInlineImageProvider())
-                .markdownCodeSyntaxHighlighter(MarkdownCodeSyntaxHighlighter(
-                    captureColors: CodeHighlightTheme.table(
-                        ansi: theme.activeTheme.terminal.ansi,
-                        ui: theme.activeTheme.ui),
+                .markdownCodeSyntaxHighlighter(renderCache.codeHighlighter(
+                    for: activeTheme,
                     font: DesignFonts.dataLayer(size: 12)))
                 .markdownTextStyle {
                     ForegroundColor(theme.textPrimary)

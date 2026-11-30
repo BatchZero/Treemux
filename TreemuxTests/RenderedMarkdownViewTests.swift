@@ -1264,3 +1264,186 @@ final class RenderedMarkdownViewTests: XCTestCase {
         )
     }
 }
+
+/// Drives the real preview offscreen the way Split mode does, and pins how
+/// much work a scroll frame may redo.
+///
+/// In Split mode every scroll frame rewrites the view's sync state and
+/// re-evaluates `body`. Before the render cache each evaluation re-parsed the
+/// whole document and re-ran tree-sitter for every code block (16 body
+/// evaluations used to cost 320 highlights for a 20-block document).
+@MainActor
+final class RenderedMarkdownPerfTests: XCTestCase {
+    private var window: NSWindow?
+
+    override func tearDown() async throws {
+        window?.close()
+        window = nil
+    }
+
+    private func spin(_ seconds: TimeInterval = 0.1) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// A document shaped like a real README: prose plus `blocks` fenced
+    /// Swift snippets, each with distinct code. `changedBlock` (0-based) gets
+    /// a different type name.
+    static func document(codeBlockCount blocks: Int, changedBlock: Int? = nil) -> String {
+        var parts: [String] = ["# Bench", "", "Intro prose.", ""]
+        for index in 0..<blocks {
+            let name = index == changedBlock ? "Changed" : "Sample\(index)"
+            parts.append("Section \(index)")
+            parts.append("""
+            ```swift
+            struct \(name)<Value: Hashable> {
+                private var storage: [Value] = []
+                mutating func push(_ value: Value) { storage.append(value) }
+                func contains(_ value: Value) -> Bool { storage.contains(value) }
+            }
+            ```
+            """)
+            parts.append("More prose that explains the sample above in detail.")
+            parts.append("")
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    /// Lets a test swap the document, as the viewer's debounce does.
+    private final class PreviewDocument: ObservableObject {
+        @Published var text: String
+        init(_ text: String) { self.text = text }
+    }
+
+    private struct PreviewHost: View {
+        @ObservedObject var document: PreviewDocument
+        let sync: ScrollSync
+        var body: some View {
+            RenderedMarkdownView(content: document.text, scrollSync: sync)
+        }
+    }
+
+    private struct Hosted {
+        let document: PreviewDocument
+        let sync: ScrollSync
+        let theme: ThemeManager
+    }
+
+    private func host(_ content: String) -> Hosted {
+        let document = PreviewDocument(content)
+        let sync = ScrollSync(lineCount: MarkdownDocumentMetrics.logicalLineCount(in: content))
+        let theme = ThemeManager()
+        let root = PreviewHost(document: document, sync: sync)
+            .environment(theme)
+        let hosted = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 600, height: 400),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        hosted.isReleasedWhenClosed = false
+        hosted.contentView = NSHostingView(rootView: root)
+        hosted.orderFrontRegardless()
+        window = hosted
+        spin(0.5)
+        return Hosted(document: document, sync: sync, theme: theme)
+    }
+
+    /// Simulates `count` editor-driven scroll frames.
+    private func scrollEditor(by frames: Int, sync: ScrollSync) {
+        for frame in 0..<frames {
+            sync.publish(sourceLine: CGFloat(frame + 1), from: .source)
+            spin(0.05)
+        }
+    }
+
+    /// Scroll frames must re-run `body` (that is how the view applies a new
+    /// target offset) but must not re-parse the document or re-highlight any
+    /// code block: nothing they depend on changed.
+    func testScrollFramesNeitherReparseNorRehighlight() {
+        let hosted = host(Self.document(codeBlockCount: 20))
+        spin(0.2)
+        let bodies0 = RenderedMarkdownView.debugBodyCount
+        let highlights0 = TreeSitterCodeHighlighter.debugAttributedCallCount
+        let parses0 = MarkdownRenderCache.debugTotalParseCount
+
+        let started = Date()
+        scrollEditor(by: 10, sync: hosted.sync)
+        print(String(format: "PERF scroll frames=10 elapsed=%.3fs", Date().timeIntervalSince(started)))
+
+        XCTAssertGreaterThanOrEqual(
+            RenderedMarkdownView.debugBodyCount - bodies0, 10,
+            "each frame must reach `body`, or the test proves nothing")
+        XCTAssertEqual(
+            MarkdownRenderCache.debugTotalParseCount - parses0, 0,
+            "10 scroll frames must not re-parse the document")
+        XCTAssertEqual(
+            TreeSitterCodeHighlighter.debugAttributedCallCount - highlights0, 0,
+            "10 scroll frames must not run tree-sitter again")
+    }
+
+    /// The parse memo belongs to one preview: an unchanged document is never
+    /// re-parsed, a changed one is parsed exactly once.
+    func testRenderCacheParsesOnlyWhenDocumentChanges() {
+        let cache = MarkdownRenderCache()
+        let first = cache.content(for: "# One\n\n```swift\nlet a = 1\n```")
+        XCTAssertEqual(cache.debugParseCount, 1)
+        for _ in 0..<16 {
+            XCTAssertEqual(cache.content(for: "# One\n\n```swift\nlet a = 1\n```"), first)
+        }
+        XCTAssertEqual(cache.debugParseCount, 1, "unchanged source must be served from the cache")
+
+        let second = cache.content(for: "# Two")
+        XCTAssertEqual(cache.debugParseCount, 2)
+        XCTAssertEqual(second.renderPlainText(), "Two")
+        XCTAssertNotEqual(first, second)
+    }
+
+    /// The code highlighter is rebuilt only when the theme's colors change, so
+    /// SwiftUI's environment value stays identical across unrelated re-renders.
+    func testRenderCacheRebuildsHighlighterOnlyForNewThemeColors() {
+        let cache = MarkdownRenderCache()
+        let theme = ThemeManager()
+        let dark = cache.codeHighlighter(for: theme.activeTheme, font: .body)
+        for _ in 0..<16 {
+            XCTAssertEqual(cache.codeHighlighter(for: theme.activeTheme, font: .body), dark)
+        }
+
+        theme.setActiveTheme("treemux-light")
+        let light = cache.codeHighlighter(for: theme.activeTheme, font: .body)
+        XCTAssertNotEqual(light, dark, "new capture colors must produce a new highlighter")
+        XCTAssertEqual(cache.codeHighlighter(for: theme.activeTheme, font: .body), light)
+    }
+
+    /// A new document revision rebuilds MarkdownUI's whole subtree (the `.id`
+    /// changes), so every code block asks to be highlighted again. Only the
+    /// block whose text changed may actually run tree-sitter.
+    func testDocumentRevisionRehighlightsOnlyChangedBlocks() {
+        let hosted = host(Self.document(codeBlockCount: 20))
+        spin(0.2)
+        let highlights0 = TreeSitterCodeHighlighter.debugAttributedCallCount
+
+        let edited = Self.document(codeBlockCount: 20, changedBlock: 10)
+        hosted.document.text = edited
+        hosted.sync.updateDocument(lineCount: MarkdownDocumentMetrics.logicalLineCount(in: edited))
+        spin(0.5)
+
+        XCTAssertEqual(
+            TreeSitterCodeHighlighter.debugAttributedCallCount - highlights0, 1,
+            "one changed code block must cost exactly one highlight pass")
+    }
+
+    /// A theme switch changes every capture color, so every block must be
+    /// re-highlighted with the new palette — the cache must not hide it.
+    func testThemeChangeRehighlightsWithNewColors() {
+        let hosted = host(Self.document(codeBlockCount: 5))
+        spin(0.2)
+        let highlights0 = TreeSitterCodeHighlighter.debugAttributedCallCount
+
+        hosted.theme.setActiveTheme("treemux-light")
+        spin(0.5)
+
+        XCTAssertEqual(
+            TreeSitterCodeHighlighter.debugAttributedCallCount - highlights0, 5,
+            "a new theme must re-highlight every code block")
+    }
+}
