@@ -113,8 +113,9 @@ final class WordCompletionDelegate: CodeSuggestionDelegate {
         }
         guard prefixInfo.prefix.count >= Self.minPrefixLength else { return nil }
 
-        // Read the published snapshot directly on the main thread — O(N) over an
-        // in-memory dictionary, no actor await, no semaphore, no blocking wait.
+        // Query the published index directly on the main thread — a binary
+        // search into the pre-ranked vocabulary, O(log N + matches), with no
+        // actor await, no semaphore, no blocking wait.
         let words = wordIndex.snapshot.suggestions(prefix: prefixInfo.prefix,
                                                    limit: Self.suggestionLimit)
         guard !words.isEmpty else { return nil }

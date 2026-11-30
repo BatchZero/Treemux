@@ -76,3 +76,32 @@ final class BufferWordIndexTests: XCTestCase {
         XCTAssertEqual(index.snapshot.suggestions(prefix: "count", limit: 10), [])
     }
 }
+
+/// The ranked index is rebuilt only when the vocabulary changes.
+final class BufferWordIndexReindexTests: XCTestCase {
+    func test_unchangedVocabularyKeepsThePublishedIndex() async {
+        let index = BufferWordIndex()
+        let id = UUID()
+        await index.update(bufferID: id, contents: "alpha beta")
+        let first = await index.indexIdentity()
+
+        // Re-indexing text with the same words in different counts (the
+        // debounce firing after an edit that added no identifier) must not
+        // rebuild or republish.
+        await index.update(bufferID: id, contents: "beta alpha alpha beta")
+        let afterNoop = await index.indexIdentity()
+        XCTAssertEqual(afterNoop, first)
+        XCTAssertEqual(index.snapshot.suggestions(prefix: "al"), ["alpha"])
+
+        await index.update(bufferID: id, contents: "alpha delta")
+        let afterChange = await index.indexIdentity()
+        XCTAssertNotEqual(afterChange, first)
+        XCTAssertEqual(index.snapshot.suggestions(prefix: "de"), ["delta"])
+        XCTAssertEqual(index.snapshot.suggestions(prefix: "be"), [])
+
+        await index.remove(bufferID: id)
+        let afterRemove = await index.indexIdentity()
+        XCTAssertNotEqual(afterRemove, afterChange)
+        XCTAssertEqual(index.snapshot.suggestions(prefix: "al"), [])
+    }
+}
