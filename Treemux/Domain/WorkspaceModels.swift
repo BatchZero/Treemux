@@ -638,7 +638,9 @@ final class WorkspaceModel: Identifiable {
     }
 
     /// Creates a runtime model from a persisted record.
-    convenience init(from record: WorkspaceRecord) {
+    /// `restoreTabs: false` ("Blank Window" startup) keeps the workspace but
+    /// starts every worktree with a fresh default tab instead of its saved tabs.
+    convenience init(from record: WorkspaceRecord, restoreTabs: Bool = true) {
         self.init(
             id: record.id,
             name: record.name,
@@ -652,7 +654,31 @@ final class WorkspaceModel: Identifiable {
             worktreeIconOverrides: record.worktreeIconOverrides ?? [:],
             isBuiltInDefaultTerminal: record.isBuiltInDefaultTerminal
         )
-        restoreTabState(from: record.worktreeStates)
+        if restoreTabs {
+            restoreTabState(from: record.worktreeStates)
+        }
+    }
+
+    /// Daemon session IDs referenced by any pane snapshot of any worktree
+    /// (active tabs included). Everything else alive in the daemon was leaked
+    /// by a previous GUI run and is terminated on launch (see
+    /// `SessionDaemonController.terminateLeakedSessions`).
+    func referencedDaemonSessionIDs() -> Set<UUID> {
+        saveAllTabStates()
+        var ids = Set<UUID>()
+        for tab in tabs {
+            for pane in tab.panes {
+                if let id = pane.sessionID { ids.insert(id) }
+            }
+        }
+        for state in worktreeTabStates.values {
+            for tab in state.tabs {
+                for pane in tab.panes {
+                    if let id = pane.sessionID { ids.insert(id) }
+                }
+            }
+        }
+        return ids
     }
 
     // MARK: - Tab Operations
@@ -829,74 +855,17 @@ final class WorkspaceModel: Identifiable {
                 }
             }
 
-            // Terminal tabs: daemon-owned processes may be kept alive in the
-            // background instead of terminated (user preference / prompt).
-            if let ctrl = tabControllers[activeWorktreePath]?[tabID] {
-                switch ctrl.closeDecision(behavior: closePaneBehavior) {
-                case .terminate:
-                    closeTab(tabID)
-                case .keepInBackground:
-                    closeTab(tabID, detaching: true)
-                case .ask:
-                    let running = ctrl.panesNeedingCloseConfirmation.count
-                    switch PaneClosePrompt.present(runningCount: running, isTab: true) {
-                    case .terminate: closeTab(tabID)
-                    case .keepInBackground: closeTab(tabID, detaching: true)
-                    case .cancel: cancelRequestedTabClose(); return
-                    }
-                }
-            } else {
-                closeTab(tabID)
-            }
+            // Terminal tabs: closing terminates every pane's session (D3).
+            closeTab(tabID)
         }
 
         isProcessingTabCloseRequest = false
     }
 
-    /// Close behavior applied to daemon-owned panes; fed from settings by the store.
-    var closePaneBehavior: PaneCloseBehavior = .ask
     /// Asks the store to persist workspace state (debounced). Wired by the
     /// store; used when a pane's daemon session id changes so a crash or force
     /// quit cannot lose the binding needed to re-attach on the next launch.
     @ObservationIgnored var persistRequest: (() -> Void)?
-
-    /// Closes a single pane with the close policy applied (prompt when a program
-    /// is running and the preference is "ask"). Returns `true` when this was the
-    /// last pane and the caller should close the tab via `requestCloseTab`.
-    @discardableResult
-    func requestClosePane(_ paneID: UUID) -> Bool {
-        sessionController?.requestClosePane(paneID) ?? false
-    }
-
-    /// Opens a new tab whose single pane attaches to the background daemon
-    /// session `summary`. Only sessions bound to this workspace are accepted.
-    /// Returns false when the binding points elsewhere.
-    @discardableResult
-    func attachBackgroundSession(_ summary: SessionSummary) -> Bool {
-        guard let binding = summary.binding, binding.workspaceID == id else { return false }
-        if binding.worktreePath != activeWorktreePath {
-            switchToWorktree(binding.worktreePath)
-        }
-        saveActiveTabState()
-        let paneID = UUID()
-        let pane = PaneSnapshot(
-            id: paneID,
-            backend: .daemonCommand(summary.backend),
-            workingDirectory: summary.workingDirectory ?? binding.worktreePath,
-            sessionID: summary.sessionID
-        )
-        let title = (summary.title ?? "").nilIfEmpty ?? summary.backend.displayName
-        let newTab = WorkspaceTabStateRecord(
-            title: title,
-            kind: .terminal,
-            layout: .pane(PaneLeaf(paneID: paneID)),
-            panes: [pane],
-            focusedPaneID: paneID
-        )
-        tabs.append(newTab)
-        activeTabID = newTab.id
-        return true
-    }
 
     /// Cancels the current prompt and abandons the rest of a multi-tab close.
     func cancelRequestedTabClose() {
@@ -996,15 +965,15 @@ final class WorkspaceModel: Identifiable {
         }
     }
 
-    /// Closes a tab and cleans up its controller. If it was active, selects an adjacent tab.
-    /// `detaching` leaves daemon-owned processes running in the background.
-    func closeTab(_ tabID: UUID, detaching: Bool = false) {
+    /// Closes a tab, terminating its sessions, and cleans up its controller.
+    /// If it was active, selects an adjacent tab.
+    func closeTab(_ tabID: UUID) {
         saveActiveTabState()
         guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
 
         let path = activeWorktreePath
         if let ctrl = tabControllers[path]?[tabID] {
-            ctrl.terminateAll(detaching: detaching)
+            ctrl.terminateAll()
             tabControllers[path]?.removeValue(forKey: tabID)
             sessionActivityRevision += 1
         }
@@ -1250,7 +1219,6 @@ final class WorkspaceModel: Identifiable {
                 paneID: paneID
             )
         }
-        ctrl.closeBehaviorProvider = { [weak self] in self?.closePaneBehavior ?? .ask }
         ctrl.onDaemonSessionChanged = { [weak self] in self?.persistRequest?() }
 
         if tabControllers[worktreePath] == nil {

@@ -32,20 +32,17 @@ final class SessionPersistenceCodingTests: XCTestCase {
         let id = UUID()
         let snapshot = PaneSnapshot(
             id: UUID(),
-            backend: .daemonCommand(DaemonSpawnBackend(
-                executable: "/bin/zsh", arguments: ["--login"], environment: ["TERM": "xterm-ghostty"],
-                workingDirectory: "/tmp", displayName: "zsh"
-            )),
+            backend: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: ["--login"])),
             workingDirectory: "/tmp",
             sessionID: id
         )
         let data = try JSONEncoder().encode(snapshot)
         let decoded = try JSONDecoder().decode(PaneSnapshot.self, from: data)
         XCTAssertEqual(decoded.sessionID, id)
-        if case .daemonCommand(let backend) = decoded.backend {
-            XCTAssertEqual(backend.executable, "/bin/zsh")
+        if case .localShell(let config) = decoded.backend {
+            XCTAssertEqual(config.shellPath, "/bin/zsh")
         } else {
-            XCTFail("Expected daemonCommand backend")
+            XCTFail("Expected local shell backend")
         }
     }
 
@@ -54,7 +51,6 @@ final class SessionPersistenceCodingTests: XCTestCase {
         let settings = try JSONDecoder().decode(SessionSettings.self, from: json)
         XCTAssertFalse(settings.keepSessionsAlive)
         XCTAssertTrue(settings.keepRunningOnQuit)
-        XCTAssertEqual(settings.closePaneBehavior, .ask)
         XCTAssertEqual(settings.daemonIdleMinutes, 10)
         XCTAssertEqual(settings.replayLogMiB, 16)
     }
@@ -66,15 +62,4 @@ final class SessionPersistenceCodingTests: XCTestCase {
         XCTAssertTrue(settings.notifications.notifyOnDone)
     }
 
-    func testDaemonCommandLaunchConfigurationUsesRecordedEnvironment() {
-        let backend = SessionBackendConfiguration.daemonCommand(DaemonSpawnBackend(
-            executable: "/usr/bin/ssh", arguments: ["-t", "host"], environment: ["TERM": "xterm-ghostty"],
-            workingDirectory: "/Users/me", displayName: "host"
-        ))
-        let launch = backend.makeLaunchConfiguration(preferredWorkingDirectory: "/ignored", baseEnvironment: ["TERM": "xterm-256color"])
-        XCTAssertEqual(launch.command.executablePath, "/usr/bin/ssh")
-        XCTAssertEqual(launch.environment["TERM"], "xterm-ghostty")
-        XCTAssertEqual(launch.workingDirectory, "/Users/me")
-        XCTAssertEqual(backend.displayName, "host")
-    }
 }

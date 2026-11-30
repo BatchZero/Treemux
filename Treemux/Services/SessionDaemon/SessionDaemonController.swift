@@ -21,6 +21,10 @@ final class SessionDaemonController {
 
     static let log = Logger(subsystem: "com.batchzero.treemux", category: "sessions")
 
+    /// Launch time of this GUI process: daemon sessions created before it are
+    /// candidates for the leaked-session sweep, later ones belong to it.
+    private static let launchedAt = Date()
+
     /// A pane counts as attached the moment its surface starts the attach
     /// client; the daemon only lists the client once it handshook and received
     /// the replay. Lists younger than this never reconcile.
@@ -44,22 +48,8 @@ final class SessionDaemonController {
     private(set) var sessions: [UUID: SessionSummary] = [:]
     /// Daemon-managed sessions currently attached to a live pane.
     private(set) var attachedSessionIDs: Set<UUID> = []
-    /// Alive sessions not attached to any pane — the "Background sessions" group.
-    private(set) var backgroundSessions: [SessionSummary] = []
 
-    var onBackgroundSessionsChanged: (() -> Void)?
     var onAvailabilityChanged: (() -> Void)?
-
-    /// Session IDs whose startup banner the user dismissed.
-    @ObservationIgnored private var dismissedBannerIDs: Set<UUID> = []
-
-    func isBannerDismissed(_ sessionID: UUID) -> Bool {
-        dismissedBannerIDs.contains(sessionID)
-    }
-
-    func dismissBanner(_ sessionID: UUID) {
-        dismissedBannerIDs.insert(sessionID)
-    }
 
     @ObservationIgnored private var client: DaemonControlClient?
     @ObservationIgnored private var stateDirectory: URL
@@ -109,8 +99,10 @@ final class SessionDaemonController {
     /// being fresh, so an established connection older than this re-lists.
     private(set) var lastRefreshAt = Date.distantPast
 
+    /// `launchIfNeeded: false` never starts a daemon; the caller only wants the
+    /// sessions of one that is already running.
     @discardableResult
-    func ensureConnected() async -> Bool {
+    func ensureConnected(launchIfNeeded: Bool = true) async -> Bool {
         guard configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return false }
         if let client, client.isConnected {
             if Date().timeIntervalSince(lastRefreshAt) > 2 {
@@ -119,6 +111,7 @@ final class SessionDaemonController {
             return true
         }
         if let connectTask { return await connectTask.value }
+        if !launchIfNeeded, !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory) { return false }
         let task = Task<Bool, Never> { [weak self] in
             guard let self else { return false }
             return await self.connectWithLaunch()
@@ -294,7 +287,6 @@ final class SessionDaemonController {
         attachedSessionIDs.remove(sessionID)
         attachedAt.removeValue(forKey: sessionID)
         attachLossReported.remove(sessionID)
-        recomputeBackgroundSessions()
     }
 
     /// Registers a pane as attached to `sessionID` so events can be routed.
@@ -303,7 +295,6 @@ final class SessionDaemonController {
         attachedSessionIDs.insert(sessionID)
         attachedAt[sessionID] = Date()
         attachLossReported.remove(sessionID)
-        recomputeBackgroundSessions()
     }
 
     func isSessionKnown(_ sessionID: UUID) -> Bool {
@@ -340,6 +331,39 @@ final class SessionDaemonController {
 
     func binding(for sessionID: UUID) -> DaemonSessionBinding? {
         sessions[sessionID]?.binding
+    }
+
+    /// The leaked subset of `list`: alive, GUI-bound, older than this launch,
+    /// referenced by no snapshot and attached to no pane of this GUI.
+    static func leakedSessions(
+        in list: [SessionSummary],
+        referenced: Set<UUID>,
+        attached: Set<UUID>,
+        launchedAt: Date
+    ) -> [SessionSummary] {
+        list.filter { summary in
+            summary.alive
+                && summary.binding != nil
+                && summary.createdAt < launchedAt
+                && !referenced.contains(summary.sessionID)
+                && !attached.contains(summary.sessionID)
+        }
+    }
+
+    /// Terminates alive, GUI-bound daemon sessions that no pane snapshot
+    /// references (`referenced`), were created before this GUI launched and
+    /// are not attached to a pane of this GUI either. Such sessions are the
+    /// residue of a crash or a lost KILL and would otherwise be invisible and
+    /// immortal. Does nothing when no daemon is running.
+    func terminateLeakedSessions(referenced: Set<UUID>) async {
+        guard await ensureConnected(launchIfNeeded: false) else { return }
+        guard let list = await listSessions() else { return }
+        let leaked = Self.leakedSessions(in: list, referenced: referenced, attached: attachedSessionIDs, launchedAt: Self.launchedAt)
+        guard !leaked.isEmpty else { return }
+        Self.log.info("terminating \(leaked.count) leaked daemon session(s): \(leaked.map { $0.sessionID.uuidString }.joined(separator: ", "))")
+        for summary in leaked {
+            await kill(summary.sessionID)
+        }
     }
 
     @discardableResult
@@ -387,20 +411,8 @@ final class SessionDaemonController {
         ))
     }
 
-    /// Re-attaches a background session: finds the bound workspace, opens a
-    /// tab there and selects it. Returns false when the binding is unknown.
-    @discardableResult
-    func attachBackgroundSession(_ summary: SessionSummary, in store: WorkspaceStore) -> Bool {
-        guard let binding = summary.binding,
-              let workspace = store.workspaces.first(where: { $0.id == binding.workspaceID }),
-              workspace.attachBackgroundSession(summary) else { return false }
-        store.selectWorkspace(workspace.id)
-        return true
-    }
-
     func applySessions(_ list: [SessionSummary]) {
         sessions = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
-        recomputeBackgroundSessions()
         reconcileAttachedSessions()
     }
 
@@ -422,7 +434,6 @@ final class SessionDaemonController {
 
     func updateSummary(_ summary: SessionSummary) {
         sessions[summary.sessionID] = summary
-        recomputeBackgroundSessions()
     }
 
     /// Publishes title / cwd learned by libghostty so LIST and the sidebar
@@ -432,15 +443,6 @@ final class SessionDaemonController {
             MetaMessage(sessionID: sessionID, title: title, workingDirectory: workingDirectory)
         )) ?? Data()
         client?.send(DaemonFrame(type: .meta, payload: payload))
-    }
-
-    private func recomputeBackgroundSessions() {
-        let next = sessions.values
-            .filter { $0.alive && !attachedSessionIDs.contains($0.sessionID) }
-            .sorted { $0.lastActivityAt > $1.lastActivityAt }
-        guard next.map(\.sessionID) != backgroundSessions.map(\.sessionID) else { return }
-        backgroundSessions = next
-        onBackgroundSessionsChanged?()
     }
 
     // MARK: - Launch configuration for attach clients
@@ -491,7 +493,6 @@ final class SessionDaemonController {
                 break
             }
             sessions[sessionID] = summary
-            recomputeBackgroundSessions()
         }
     }
 }

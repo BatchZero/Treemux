@@ -85,7 +85,7 @@ struct WorkspaceSessionDetailView: View {
             sessionController: controller,
             node: controller.layout,
             onClosePane: { paneID in
-                let wasLast = controller.requestClosePane(paneID)
+                let wasLast = controller.closePane(paneID)
                 if wasLast {
                     onCloseTab()
                 }

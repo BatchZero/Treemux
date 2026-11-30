@@ -40,11 +40,6 @@ enum SessionBackendConfiguration: Codable, Hashable {
     case localShell(LocalShellConfig)
     case ssh(SSHSessionConfig)
     case tmuxAttach(TmuxAttachConfig)
-    /// A raw command originally spawned through the session daemon (typically a
-    /// background session that was re-attached into a new tab). Carries the
-    /// exact executable / argv / environment so the pane can be recreated.
-    case daemonCommand(DaemonSpawnBackend)
-
     /// Returns the appropriate default backend for the given SSH target.
     /// SSH target present → SSH session; nil → local shell.
     static func defaultBackend(for sshTarget: SSHTarget?) -> SessionBackendConfiguration {
@@ -59,7 +54,7 @@ enum SessionBackendConfiguration: Codable, Hashable {
     }
 
     private enum BackendType: String, Codable {
-        case localShell, ssh, tmuxAttach, daemonCommand
+        case localShell, ssh, tmuxAttach
     }
 
     func encode(to encoder: Encoder) throws {
@@ -74,9 +69,6 @@ enum SessionBackendConfiguration: Codable, Hashable {
         case .tmuxAttach(let config):
             try container.encode(BackendType.tmuxAttach, forKey: .type)
             try config.encode(to: encoder)
-        case .daemonCommand(let backend):
-            try container.encode(BackendType.daemonCommand, forKey: .type)
-            try backend.encode(to: encoder)
         }
     }
 
@@ -90,8 +82,6 @@ enum SessionBackendConfiguration: Codable, Hashable {
             self = .ssh(try SSHSessionConfig(from: decoder))
         case .tmuxAttach:
             self = .tmuxAttach(try TmuxAttachConfig(from: decoder))
-        case .daemonCommand:
-            self = .daemonCommand(try DaemonSpawnBackend(from: decoder))
         }
     }
 }
@@ -124,7 +114,7 @@ enum ReconnectBackendResolver {
                 isRemote: true,
                 sshTarget: config.target
             ))
-        case .tmuxAttach, .daemonCommand:
+        case .tmuxAttach:
             return originalBackend
         }
     }

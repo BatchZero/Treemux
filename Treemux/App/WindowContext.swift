@@ -176,7 +176,7 @@ final class WindowCommandContext {
         case .closePane:
             return performWithSessionController { controller in
                 guard let focused = controller.focusedPaneID else { return }
-                _ = controller.requestClosePane(focused)
+                _ = controller.closePane(focused)
             }
         case .focusNextPane:
             return performWithSessionController { $0.focusNext() }

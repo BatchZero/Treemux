@@ -208,19 +208,6 @@ final class ShellSessionReattachTests: XCTestCase {
         XCTAssertFalse(SessionDaemonController.shared.attachedSessionIDs.contains(id))
     }
 
-    func testIntentionalDetachDoesNotReattach() async {
-        let id = adoptDaemonSession(alive: true)
-
-        session.detachKeepingDaemonSession()
-        surface.onProcessExit?(0)
-        try? await Task.sleep(nanoseconds: 150_000_000)
-
-        XCTAssertFalse(session.isReattaching)
-        XCTAssertEqual(session.lifecycle, .exited)
-        XCTAssertFalse(surface.calls.contains("restart"))
-        _ = id
-    }
-
     func testDoubleExitReportIsIgnored() async {
         _ = adoptDaemonSession(alive: false)
         surface.onProcessExit?(0)

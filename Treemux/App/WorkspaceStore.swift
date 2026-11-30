@@ -77,12 +77,26 @@ final class WorkspaceStore {
     /// keeps its debounce but drops `.dropFirst()`.
     var settingsPublisher: AnyPublisher<AppSettings, Never> { settingsSubject.eraseToAnyPublisher() }
 
-    /// Pushes the configured pane-close behavior onto every workspace model and
-    /// wires their state-persistence hook.
-    func applyCloseBehaviorToWorkspaces() {
-        let behavior = settings.sessions.closePaneBehavior
+    /// Daemon session IDs referenced by any pane snapshot of any workspace.
+    var referencedDaemonSessionIDs: Set<UUID> {
+        workspaces.reduce(into: Set<UUID>()) { $0.formUnion($1.referencedDaemonSessionIDs()) }
+    }
+
+    /// Sessions a previous GUI run left alive without any snapshot pointing at
+    /// them are invisible (there is no "background sessions" UI) and would
+    /// keep the daemon alive forever: terminate them once at launch. Only a
+    /// daemon that is already running is consulted; CLI-created sessions (no
+    /// binding) and sessions created after this launch are left alone.
+    private func terminateLeakedDaemonSessions() {
+        let referenced = referencedDaemonSessionIDs
+        Task {
+            await SessionDaemonController.shared.terminateLeakedSessions(referenced: referenced)
+        }
+    }
+
+    /// Wires every workspace model's state-persistence hook.
+    func wireWorkspacePersistence() {
         for workspace in workspaces {
-            workspace.closePaneBehavior = behavior
             workspace.persistRequest = { [weak self] in self?.saveWorkspaceState() }
         }
     }
@@ -98,7 +112,7 @@ final class WorkspaceStore {
         }
         if sessionsChanged {
             SessionDaemonController.shared.applySettings(newSettings.sessions)
-            applyCloseBehaviorToWorkspaces()
+            wireWorkspacePersistence()
         }
         if toggledOff && selectedWorkspaceID == WorkspaceModel.builtInDefaultTerminalID {
             // Switch to the first non-builtin workspace if any exists. If none, leave selection alone —
@@ -381,7 +395,7 @@ final class WorkspaceStore {
             mutated = true
         }
 
-        applyCloseBehaviorToWorkspaces()
+        wireWorkspacePersistence()
         if mutated {
             saveWorkspaceState()
         }
@@ -422,7 +436,7 @@ final class WorkspaceStore {
             repositoryRoot: path
         )
         workspaces.append(workspace)
-        applyCloseBehaviorToWorkspaces()
+        wireWorkspacePersistence()
         selectedWorkspaceID = workspace.id
         saveWorkspaceState()
         Task {
@@ -450,7 +464,7 @@ final class WorkspaceStore {
             sshTarget: target
         )
         workspaces.append(workspace)
-        applyCloseBehaviorToWorkspaces()
+        wireWorkspacePersistence()
         selectedWorkspaceID = workspace.id
         saveWorkspaceState()
         Task {
@@ -862,9 +876,12 @@ final class WorkspaceStore {
         collapsedSections = Set(state.collapsedSections ?? [])
         remoteGroupOrder = state.remoteGroupOrder
         detachedNodes = Set(state.detachedNodes ?? [])
-        workspaces = state.workspaces.map { WorkspaceModel(from: $0) }
-        applyCloseBehaviorToWorkspaces()
+        workspaces = state.workspaces.map {
+            WorkspaceModel(from: $0, restoreTabs: settings.startup.restoreLastSession)
+        }
+        wireWorkspacePersistence()
         startWatchingAll()
+        terminateLeakedDaemonSessions()
 
         // Populate local worktrees and branch info from git on launch. Remote
         // workspaces normally stay with the periodic refresh scheduler, but a

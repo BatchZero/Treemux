@@ -80,7 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let settings = store.settings.sessions
         let live = daemon.attachedAliveCount
-        guard settings.keepRunningOnQuit else {
+        // Without a restored layout there is nothing to re-attach to on the
+        // next launch, so "blank window" mode never keeps processes alive.
+        guard settings.keepRunningOnQuit, store.settings.startup.restoreLastSession else {
             daemon.killAllAttachedSync()
             return .terminateNow
         }
@@ -90,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .informational
         alert.messageText = String.localizedStringWithFormat(
             String(localized: "%lld session(s) will keep running in the background."), live)
-        alert.informativeText = String(localized: "Terminal processes are owned by the Treemux session daemon and survive quitting. Re-attach to them from the Background Sessions group in the sidebar, or here on the next launch. This message is shown once.")
+        alert.informativeText = String(localized: "Terminal processes are owned by the Treemux session daemon and survive quitting. They are still running in their panes when Treemux starts again. This message is shown once.")
         alert.addButton(withTitle: String(localized: "Quit"))
         let terminateAll = alert.addButton(withTitle: String(localized: "Quit and Terminate All"))
         terminateAll.hasDestructiveAction = true

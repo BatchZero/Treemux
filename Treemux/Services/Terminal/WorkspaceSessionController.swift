@@ -27,9 +27,6 @@ final class WorkspaceSessionController {
     /// pane, so daemon sessions created here can be listed under their origin.
     /// Set by `WorkspaceModel.controller(forTabID:worktreePath:)`.
     @ObservationIgnored var daemonBindingProvider: ((UUID) -> DaemonSessionBinding?)?
-    /// Close behavior for pane-level requests routed through the controller
-    /// (keyboard shortcuts). Falls back to "ask".
-    @ObservationIgnored var closeBehaviorProvider: (() -> PaneCloseBehavior)?
     /// Fired when a pane's daemon session id changes so the tab snapshot
     /// (which persists that id) is written to disk.
     @ObservationIgnored var onDaemonSessionChanged: (() -> Void)?
@@ -148,9 +145,8 @@ final class WorkspaceSessionController {
     /// Closes the given pane, terminating its session and collapsing the layout.
     /// Returns `true` if this was the last pane (caller should close the tab
     /// via `Workspace.closeTab`, which handles session termination).
-    /// `detaching` keeps a daemon-owned process alive in the background.
     @discardableResult
-    func closePane(_ paneID: UUID, detaching: Bool = false) -> Bool {
+    func closePane(_ paneID: UUID) -> Bool {
         let allIDs = layout.paneIDs
         if allIDs.count <= 1 {
             // Last pane — signal the caller to close the tab instead.
@@ -158,11 +154,7 @@ final class WorkspaceSessionController {
             return true
         }
 
-        if detaching, let session = sessions[paneID], session.daemonSessionID != nil {
-            session.detachKeepingDaemonSession()
-        } else {
-            sessions[paneID]?.terminate()
-        }
+        sessions[paneID]?.terminate()
         sessions.removeValue(forKey: paneID)
         layout.removePane(paneID)
 
@@ -270,57 +262,12 @@ final class WorkspaceSessionController {
         }
     }
 
-    // MARK: - Close semantics (daemon sessions)
-
-    /// Panes whose foreground program is not the plain shell.
-    var panesNeedingCloseConfirmation: [ShellSession] {
-        sessions.values.filter(\.needsCloseConfirmation)
-    }
-
-    /// Closes a single pane with the close policy applied (prompt when a program
-    /// is running and the preference is "ask"). Returns `true` when this was the
-    /// last pane and the caller should close the tab.
-    @discardableResult
-    func requestClosePane(_ paneID: UUID) -> Bool {
-        guard let session = session(for: paneID) else { return closePane(paneID) }
-        let behavior = closeBehaviorProvider?() ?? .ask
-        let decision = PaneClosePolicy.decision(
-            needsConfirmation: session.needsCloseConfirmation,
-            daemonManaged: session.daemonSessionID != nil,
-            behavior: behavior
-        )
-        switch decision {
-        case .terminate:
-            return closePane(paneID)
-        case .keepInBackground:
-            return closePane(paneID, detaching: true)
-        case .ask:
-            switch PaneClosePrompt.present(runningCount: 1, isTab: false) {
-            case .terminate: return closePane(paneID)
-            case .keepInBackground: return closePane(paneID, detaching: true)
-            case .cancel: return false
-            }
-        }
-    }
-
-    /// Resolves the close decision for every pane using the user's preference.
-    func closeDecision(behavior: PaneCloseBehavior) -> PaneCloseDecision {
-        PaneClosePolicy.decision(
-            panes: sessions.values.map { ($0.needsCloseConfirmation, $0.daemonSessionID != nil) },
-            behavior: behavior
-        )
-    }
-
     // MARK: - Termination
 
-    /// Terminates all sessions (`detaching` keeps daemon-owned processes alive).
-    func terminateAll(detaching: Bool = false) {
+    /// Terminates every session of this tab.
+    func terminateAll() {
         for session in sessions.values {
-            if detaching, session.daemonSessionID != nil {
-                session.detachKeepingDaemonSession()
-            } else {
-                session.terminate()
-            }
+            session.terminate()
         }
         sessions.removeAll()
     }
@@ -351,7 +298,7 @@ final class WorkspaceSessionController {
             toggleZoom()
         case .closePane:
             // A last pane is never closed from here; the tab close path owns it.
-            _ = requestClosePane(paneID)
+            _ = closePane(paneID)
         }
     }
 }

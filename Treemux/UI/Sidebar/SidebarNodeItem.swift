@@ -32,11 +32,6 @@ final class SidebarNodeItem: NSObject {
         case section(SidebarSection)
         case workspace(WorkspaceModel)
         case worktree(WorkspaceModel, WorktreeModel)
-        /// Header of the "Background Sessions" group: daemon sessions that are
-        /// alive but not attached to any pane.
-        case backgroundSessions
-        /// One live background session.
-        case backgroundSession(SessionSummary)
     }
 
     let kind: Kind
@@ -52,8 +47,6 @@ final class SidebarNodeItem: NSObject {
         case .section(let section): return "section:\(section.persistenceKey)"
         case .workspace(let ws): return ws.id.uuidString
         case .worktree(_, let wt): return wt.id.uuidString
-        case .backgroundSessions: return "section:background-sessions"
-        case .backgroundSession(let summary): return "background:\(summary.sessionID.uuidString)"
         }
     }
 
@@ -62,7 +55,6 @@ final class SidebarNodeItem: NSObject {
         case .section: return nil
         case .workspace(let ws): return ws
         case .worktree(let ws, _): return ws
-        case .backgroundSessions, .backgroundSession: return nil
         }
     }
 
@@ -71,13 +63,7 @@ final class SidebarNodeItem: NSObject {
         case .section: return nil
         case .workspace: return nil
         case .worktree(_, let wt): return wt
-        case .backgroundSessions, .backgroundSession: return nil
         }
-    }
-
-    var backgroundSession: SessionSummary? {
-        if case .backgroundSession(let summary) = kind { return summary }
-        return nil
     }
 
     var isExpandable: Bool { !children.isEmpty }

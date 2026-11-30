@@ -58,11 +58,10 @@ Treemux.app（GUI）
 | `Treemux/Services/Activity/`（Phase 0） | `AgentStatus.swift`、`ProgramCatalog.swift`（进程名 / argv / 环境变量 → 工具；单色 SF Symbol 字形表）、`TitleNormalizer.swift`、`ScreenTextHeuristics.swift`、`SessionActivityEngine.swift`（事件含 `promptStarted`；显式信号立即、启发式两次一致 ≥600 ms；7501 之后不再映射 OSC 9;4；长命令只对未识别 agent 的面板） |
 | `Treemux/Services/Process/ForegroundProcessInspector.swift` | `tcgetpgrp` pid → `proc_pidpath` + `KERN_PROCARGS2` argv / 白名单环境变量 |
 | `Treemux/Services/Notifications/` | `UserNotificationService.swift`、`AgentActivityCoordinator.swift`（设置过滤、可见性抑制、限速、Dock 角标、点击路由、`entries()` 活动列表） |
-| `Treemux/Services/Terminal/PaneClosePolicy.swift` | **D3 要删除**：`PaneClosePolicy` / `PaneClosePrompt` |
 | `Treemux/Services/SSH/RemoteTmuxPolicy.swift` | 现有 L2：`RemotePersistenceMode`（ask / always / never）、`RemoteTmuxHostRecord`（`remote-tmux.json`）、`RemoteTmuxProbe`（BatchMode ssh `command -v tmux`）、`RemoteTmuxPrompt`、`remoteCommand`（`tmux -L treemux -f /dev/null new -A -s treemux-<pane8> [-c dir] \; set -g status off \; set -g allow-passthrough on \; set -g set-titles on`）。**W1 会把它泛化成"服务端优先、tmux 兜底"的策略。** |
-| UI | `Treemux/UI/Workspace/AgentStatusBadge.swift`（面板头徽标）、`WorkspaceTabBarView`（工具图标 + 状态点）、`SidebarItemIconView`（`.attention`）、`Treemux/UI/Components/AgentActivityPopover.swift`（工具栏铃铛 → 活动视图）、`Treemux/UI/Components/BackgroundSessionsBanner.swift`（**D2 要删除**）、侧边栏 `SidebarNodeItem.Kind.backgroundSessions / .backgroundSession`（**D2 要删除**，涉及 `SidebarCoordinator` 的 fingerprint / 行高 / 选择 / 右键菜单 / 拖放索引偏移 `fixedLeadingRootCount`） |
-| 设置 | `AppSettings.notifications: NotificationSettings`（按状态通知、长命令阈值、仅不可见、声音、角标、限速）；`AppSettings.sessions: SessionSettings`（`keepSessionsAlive`、`keepRunningOnQuit`、`showQuitHint`、`closePaneBehavior`（**D3 删**）、`daemonIdleMinutes`、`replayLogMiB`、`remotePersistence`）；Settings UI：`SettingsSheet.swift` 的 `SessionSettingsView` / `NotificationSettingsView` |
-| 持久化 | `PaneSnapshot.sessionID`（旧文件缺省 nil）；`SessionBackendConfiguration.daemonCommand(DaemonSpawnBackend)`；`TerminalLaunchConfiguration.daemonSessionID`；`WorkspaceModel.persistRequest`（pane 的守护进程 id 变化 → 去抖写盘） |
+| UI | `Treemux/UI/Workspace/AgentStatusBadge.swift`（面板头徽标）、`WorkspaceTabBarView`（工具图标 + 状态点）、`SidebarItemIconView`（`.attention`）、`Treemux/UI/Components/AgentActivityPopover.swift`（工具栏铃铛 → 活动视图）、`TerminalPaneView.reattachBar`（W3："正在重新连接会话…"）。D2 已删除横幅与侧边栏"后台会话"分组 |
+| 设置 | `AppSettings.notifications: NotificationSettings`（按状态通知、长命令阈值、仅不可见、声音、角标、限速）；`AppSettings.sessions: SessionSettings`（`keepSessionsAlive`、`keepRunningOnQuit`、`showQuitHint`、`daemonIdleMinutes`、`replayLogMiB`、`remotePersistence`）；`AppSettings.startup.restoreLastSession`（"空白窗口"，W2 起真正接线）；Settings UI：`SettingsSheet.swift` 的 `SessionSettingsView` / `NotificationSettingsView` |
+| 持久化 | `PaneSnapshot.sessionID`（旧文件缺省 nil）；`TerminalLaunchConfiguration.daemonSessionID`；`WorkspaceModel.persistRequest`（pane 的守护进程 id 变化 → 去抖写盘） |
 | 退出流程 | `AppDelegate.applicationShouldTerminate` → `backgroundSessionsQuitDecision`：首次弹说明（"退出" / "退出并终止全部" / "取消"），`showQuitHint` 置 false；`killAllAttachedSync()` 同步写 KILL 帧 |
 
 ### 2.3 与 Rex / T3 已对齐的能力
@@ -93,7 +92,7 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 # SwiftLint 插件的 "(2 failures)" 是历史遗留、非致命；看 "BUILD SUCCEEDED" / "TEST SUCCEEDED"
 ```
 
-- 全量单元测试 1177 个全部通过（W3 新增 `AttachDiagnosticsTests`、`ShellSessionReattachTests`；此前新增：`SessionActivityEngineTests`、`TitleNormalizerTests`、`ProgramCatalogTests`、`ScreenTextHeuristicsTests`、`DaemonFrameCodecTests`、`DaemonMessageCodingTests`、`ControlSequenceTokenizerTests`、`ReplayFilterTests`、`RingByteBufferTests`、`ProgramStatusParserTests`、`ProgramResumeTests`、`PaneClosePolicyTests`（D3 后删）、`SessionPersistenceCodingTests`、`RemoteTmuxPolicyTests`）。
+- 全量单元测试 1175 个全部通过（W2 新增 `SessionCloseSimplificationTests`、删除 `PaneClosePolicyTests`；W3 新增 `AttachDiagnosticsTests`、`ShellSessionReattachTests`；此前新增：`SessionActivityEngineTests`、`TitleNormalizerTests`、`ProgramCatalogTests`、`ScreenTextHeuristicsTests`、`DaemonFrameCodecTests`、`DaemonMessageCodingTests`、`ControlSequenceTokenizerTests`、`ReplayFilterTests`、`RingByteBufferTests`、`ProgramStatusParserTests`、`ProgramResumeTests`、`SessionPersistenceCodingTests`、`RemoteTmuxPolicyTests`）。
 - **测试隔离**：单元测试的宿主是真实 App（helper 已嵌入），`DaemonLauncher.isRunningUnderTests` 让测试永远不会连接或拉起用户的守护进程，`ShellSession` 走直接 spawn 路径。
 - 真机集成：`python3 scripts/tests/treemux_helper_integration.py <DerivedData>/Build/Products/Debug/treemux-helper`（私有 state dir；覆盖 spawn / attach / 7501 应答 / resize / detach 存活 / 回放 / 退出码 / kill / 空闲退出）。
 - 守护进程日志：`~/.treemux-debug/server/server.log`（attach/detach 细节只有 `--debug` 级别，GUI 拉起时不带 `--debug`）。`treemux-helper list --debug | ping --debug | events --session <id>` 可直接查看。
@@ -125,12 +124,14 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 
 `SessionDaemonController.handleControlDisconnect()` 此前会清空 `attachedSessionIDs`，控制连接一断所有会话都被算作"后台"，横幅随之误报。**W3 已修**：控制连接断开不再动 `attachedSessionIDs`，改由 `attachPane` / `detachPane` 与 LIST 的 `attachedClients` 对账（D2 删横幅后此集合仍被自愈依赖）。
 
-## 4. 当前用户可见行为（改动前）
+## 4. 当前用户可见行为（W2 / W3 之后）
 
 - 面板里的进程由守护进程持有；关闭 Treemux 后继续运行；下次启动按布局重新附着（快照里的 `sessionID`）。
-- 关闭有前台程序的面板：弹"终止 / 保留在后台 / 取消"（D3 要删，改为直接终止）。
-- 侧边栏顶部"后台会话"分组 + 主窗口顶部横幅（D2 要删）。
-- Cmd-Q：首次弹"N 个会话将在后台继续运行"（D4 保留）；用户已看到并选择过"退出"（其 `settings.json` 里 `showQuitHint = false`）。
+- 关闭面板 / 标签 = 终止其中的进程（D3）；不再有"保留在后台"。
+- 不再有侧边栏"后台会话"分组和主窗口横幅（D2）。
+- attach 客户端意外掉线而守护进程会话仍存活：面板顶部"正在重新连接会话…"，按 1/2/5/30/30 s 退避自动重连（W3）。
+- Cmd-Q：`keepRunningOnQuit` 开且"恢复上次会话"开时，首次弹"N 个会话将继续运行"（用户已看到并选择过"退出"，其 `settings.json` 里 `showQuitHint = false`）；"空白窗口"模式或 `keepRunningOnQuit` 关 → 直接终止全部（D4）。
+- 启动时：守护进程里存活、带 GUI 绑定、创建于本次启动之前、且没有被任何快照引用也没被任何面板附着的会话 → 直接 KILL（W2 泄漏清理；CLI 创建的无 binding 会话不动）。
 - SSH 面板：按 `remotePersistence` 探测远端 tmux 并询问一次（W1 会改为"服务端优先，tmux 兜底"）。
 - 工具栏铃铛 → 活动视图；面板头工具图标 + 状态环；标签页工具图标 + 状态点；系统通知 + Dock 角标。
 
@@ -170,13 +171,14 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
    - M5 断线自动重连 + 状态 UI + 版本协商（远端协议落后时提示升级）。
    - 验收：远端有 Server 时零配置自动使用；断网 / 换网 / 本机重启后远端进程仍在，重开 Treemux 自动重连并回放；远端只有 tmux 时按矩阵询问；`install` 一键完成且无需手改远端文件。
 
-### W2 简化"后台会话"（D2 / D3 / D4，已定）
+### W2 简化"后台会话"（D2 / D3 / D4）— ✅ 已完成
 
-- 删除 `BackgroundSessionsBanner`（`MainWindowView`）、侧边栏 `.backgroundSessions` / `.backgroundSession`（`SidebarNodeItem`、`SidebarCoordinator` 的 buildNodes / fingerprint / filterNode / 行高 / 选择 / 右键菜单 / 拖放 `fixedLeadingRootCount`、`SidebarNodeRow` 的两个 Row）、`SessionDaemonController.backgroundSessions` / `attachBackgroundSession` / `isBannerDismissed` / `dismissBanner`、`WorkspaceModel.attachBackgroundSession`、`SessionBackendConfiguration.daemonCommand`（若无其它用途）。
-- 删除 `PaneClosePolicy` / `PaneClosePrompt` / `SessionSettings.closePaneBehavior` / `WorkspaceModel.requestClosePane` 的询问逻辑 / `WorkspaceSessionController.closePane(detaching:)` / `terminateAll(detaching:)` / `ShellSession.detachKeepingDaemonSession()` / `needsCloseConfirmation`；关闭面板与标签一律 `terminate()`（KILL 守护进程会话）。保留 `ghostty_surface_needs_confirm_quit` 相关的既有行为不变。
-- 退出：`restoreLastSession == false` 时 `applicationShouldTerminate` 直接 `killAllAttachedSync()` 且不弹说明；`restoreLastSession == true` 保留现有首次说明 + `keepRunningOnQuit`。
-- 启动时防御：若 `restoreLastSession == false` 而守护进程里仍有上一轮的存活会话（比如崩溃后），启动后 `refreshSessions()` 并对**未被任何快照引用**的存活会话发 KILL（避免不可见进程泄漏）。
-- 删除对应测试（`PaneClosePolicyTests`）与 zh-Hans 条目；更新 README / 实现记录。
+- ✅ 删除 `BackgroundSessionsBanner`、侧边栏 `.backgroundSessions` / `.backgroundSession`（含 `SidebarCoordinator` 的 fingerprint / filterNode / 行高 / 选择 / 右键菜单 / 拖放 `fixedLeadingRootCount`、`SidebarNodeRow` 两个 Row）、`SessionDaemonController.backgroundSessions` / `attachBackgroundSession` / banner 状态、`WorkspaceModel.attachBackgroundSession`、`SessionBackendConfiguration.daemonCommand`（持久化枚举里也移除；用户磁盘上无该类型数据）。
+- ✅ 删除 `PaneClosePolicy` / `PaneClosePrompt` / `PaneCloseBehavior` / `SessionSettings.closePaneBehavior`（旧 settings.json 里的该 key 解码时忽略）/ `WorkspaceSessionController.closePane(detaching:)` / `terminateAll(detaching:)` / `closePaneBehaviorProvider` / `ShellSession.detachKeepingDaemonSession()` / `needsCloseConfirmation`；`WorkspaceModel.closeTab(detaching:)` 改为 `closeTab(_:)`；面板 / 标签一律 `terminate()`。`ghostty_surface_needs_confirm_quit` 相关既有行为（`needsQuitConfirmation` / `isRunning`）不变。`WorkspaceStore.applyCloseBehaviorToWorkspaces()` 改名 `wireWorkspacePersistence()`。
+- ✅ 退出：`restoreLastSession == false`（"空白窗口"）或 `keepRunningOnQuit == false` 时 `applicationShouldTerminate` 直接 `killAllAttachedSync()` 不弹说明；否则保留首次说明（文案不再提侧边栏分组）。`restoreLastSession` 此前从未接线，W2 起 `WorkspaceStore.loadWorkspaceState` 以 `WorkspaceModel(from:restoreTabs:)` 实现：保留工作区，每个 worktree 用新的默认标签。
+- ✅ 启动清理：`WorkspaceStore.init` 到 `terminateLeakedDaemonSessions()` 到 `SessionDaemonController.terminateLeakedSessions(referenced:)`：`ensureConnected(launchIfNeeded: false)`（不拉起守护进程）到 LIST 到 `leakedSessions(in:referenced:attached:launchedAt:)` = alive 且 binding != nil 且 createdAt 早于 GUI 启动 且未被 `WorkspaceStore.referencedDaemonSessionIDs`（所有工作区所有 worktree 的快照 `sessionID`）引用 且未被本 GUI 面板附着，命中则 KILL。无 binding 的 CLI 会话不动。
+- ✅ 删除 `PaneClosePolicyTests`、`SessionPersistenceCodingTests` 中 daemonCommand 用例、17 个 zh-Hans 条目；README / Phase 1 记录加了更新说明。新增 `SessionCloseSimplificationTests`（4）。
+- 注意：`SessionDaemonController.attachedSessionIDs` 仍被 W3 自愈与 `attachedAliveCount`（退出提示计数）使用，保留。
 
 ### W3 attach 客户端自愈 + 退出日志 + 根因（P0）— ✅ 已完成（根因待现场日志）
 
@@ -207,6 +209,9 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 ## 6. 提交记录（main）
 
 ```
+(本分支) merge: W2 — simplify session close (D2/D3/D4)
+4e761fc merge: W3 — attach-client exit diagnostics and self-healing
+3c074c6 merge: session persistence handoff document
 891892d merge: Phase 2/3 — program resume, remote tmux, activity view, helper CLI
 938d4b4 feat(sessions): program resume (OSC 7577), daemon-side foreground events, activity view, remote tmux persistence, helper CLI
 98a2262 merge: Phase 1 — local session daemon + OSC 7501
@@ -216,4 +221,4 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 93146bb merge: session persistence & agent awareness research report
 ```
 
-建议的工作流顺序：W3（先止血 + 自愈）→ W2（删 UI、简化语义）→ W1（远端 Server，按里程碑拆成多个分支）→ W4。每个工作流独立分支 + worktree，合并前跑全量测试与真机集成脚本。
+建议的工作流顺序：W3（已完成，4e761fc）→ W2（已完成）→ W1（远端 Server，按里程碑拆成多个分支）→ W4。每个工作流独立分支 + worktree，合并前跑全量测试与真机集成脚本。
