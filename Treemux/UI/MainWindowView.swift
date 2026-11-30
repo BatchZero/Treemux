@@ -18,16 +18,19 @@ struct MainWindowView: View {
             WorkspaceSidebarView()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 276, max: 400)
         } detail: {
-            if store.selectedWorkspace != nil {
-                WorkspaceDetailView()
-            } else {
-                ContentUnavailableView {
-                    Label(
-                        "No Project Selected",
-                        systemImage: "folder"
-                    )
-                } description: {
-                    Text("Select or open a project to get started")
+            VStack(spacing: 0) {
+                BackgroundSessionsBanner()
+                if store.selectedWorkspace != nil {
+                    WorkspaceDetailView()
+                } else {
+                    ContentUnavailableView {
+                        Label(
+                            "No Project Selected",
+                            systemImage: "folder"
+                        )
+                    } description: {
+                        Text("Select or open a project to get started")
+                    }
                 }
             }
         }

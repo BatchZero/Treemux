@@ -39,6 +39,17 @@ final class SessionDaemonController {
     var onBackgroundSessionsChanged: (() -> Void)?
     var onAvailabilityChanged: (() -> Void)?
 
+    /// Session IDs whose startup banner the user dismissed.
+    @ObservationIgnored private var dismissedBannerIDs: Set<UUID> = []
+
+    func isBannerDismissed(_ sessionID: UUID) -> Bool {
+        dismissedBannerIDs.contains(sessionID)
+    }
+
+    func dismissBanner(_ sessionID: UUID) {
+        dismissedBannerIDs.insert(sessionID)
+    }
+
     @ObservationIgnored private var client: DaemonControlClient?
     @ObservationIgnored private var stateDirectory: URL
     @ObservationIgnored private var clientVersion: String
@@ -72,10 +83,19 @@ final class SessionDaemonController {
     /// Makes sure a control connection exists, spawning the daemon when the
     /// socket does not answer. Returns false when the daemon is disabled or
     /// could not be brought up (caller falls back to direct spawning).
+    /// When the last LIST snapshot was taken; restore decisions rely on it
+    /// being fresh, so an established connection older than this re-lists.
+    private(set) var lastRefreshAt = Date.distantPast
+
     @discardableResult
     func ensureConnected() async -> Bool {
-        guard configuration.enabled else { return false }
-        if let client, client.isConnected { return true }
+        guard configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return false }
+        if let client, client.isConnected {
+            if Date().timeIntervalSince(lastRefreshAt) > 2 {
+                await refreshSessions()
+            }
+            return true
+        }
         if let connectTask { return await connectTask.value }
         let task = Task<Bool, Never> { [weak self] in
             guard let self else { return false }
@@ -99,6 +119,10 @@ final class SessionDaemonController {
         let client = DaemonControlClient(socketPath: socketPath, clientVersion: clientVersion)
         client.onEvent = { [weak self] event in self?.handleEvent(event) }
         client.onDisconnect = { [weak self] in self?.handleDisconnect() }
+        client.onSessions = { [weak self] sessions in
+            self?.lastRefreshAt = Date()
+            self?.applySessions(sessions)
+        }
         self.client = client
 
         do {
@@ -180,6 +204,7 @@ final class SessionDaemonController {
         )
         let spawned: SpawnedMessage = try await client.request(
             DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(message)),
+            expecting: .spawned,
             as: SpawnedMessage.self
         )
         return spawned.sessionID
@@ -189,6 +214,7 @@ final class SessionDaemonController {
         guard let client, client.isConnected else { return }
         _ = try? await client.request(
             DaemonFrame(type: .kill, payload: try DaemonMessageCoding.encode(KillMessage(sessionID: sessionID))),
+            expecting: .pong,
             as: PongMessage.self
         )
     }
@@ -228,13 +254,49 @@ final class SessionDaemonController {
         do {
             let list: SessionsMessage = try await client.request(
                 DaemonFrame(type: .list, payload: try DaemonMessageCoding.encode(ListMessage())),
+                expecting: .sessions,
                 as: SessionsMessage.self
             )
+            lastRefreshAt = Date()
             applySessions(list.sessions)
             return list.sessions
         } catch {
             return []
         }
+    }
+
+    /// Synchronously writes KILL frames for every attached live session. Used
+    /// on the quit path where an async round-trip may not complete before the
+    /// process exits; the frames reach the daemon's socket buffer immediately.
+    func killAllAttachedSync() {
+        for sessionID in attachedSessionIDs {
+            client?.send(DaemonFrame(type: .kill, payload: (try? DaemonMessageCoding.encode(KillMessage(sessionID: sessionID))) ?? Data()))
+        }
+    }
+
+    /// Number of attached sessions the daemon last reported as alive.
+    var attachedAliveCount: Int {
+        attachedSessionIDs.filter { sessions[$0]?.alive ?? true }.count
+    }
+
+    /// Applies configuration from settings (called by the store on change).
+    func applySettings(_ settings: SessionSettings) {
+        updateConfiguration(Configuration(
+            enabled: settings.keepSessionsAlive,
+            idleMinutes: settings.daemonIdleMinutes,
+            logMiB: settings.replayLogMiB
+        ))
+    }
+
+    /// Re-attaches a background session: finds the bound workspace, opens a
+    /// tab there and selects it. Returns false when the binding is unknown.
+    @discardableResult
+    func attachBackgroundSession(_ summary: SessionSummary, in store: WorkspaceStore) -> Bool {
+        guard let binding = summary.binding,
+              let workspace = store.workspaces.first(where: { $0.id == binding.workspaceID }),
+              workspace.attachBackgroundSession(summary) else { return false }
+        store.selectWorkspace(workspace.id)
+        return true
     }
 
     func applySessions(_ list: [SessionSummary]) {
@@ -250,9 +312,10 @@ final class SessionDaemonController {
     /// Publishes title / cwd learned by libghostty so LIST and the sidebar
     /// group stay accurate while the GUI is attached.
     func publishMeta(sessionID: UUID, title: String?, workingDirectory: String?) {
-        client?.send(DaemonFrame(type: .meta, payload: try DaemonMessageCoding.encode(
+        let payload = (try? DaemonMessageCoding.encode(
             MetaMessage(sessionID: sessionID, title: title, workingDirectory: workingDirectory)
-        )))
+        )) ?? Data()
+        client?.send(DaemonFrame(type: .meta, payload: payload))
     }
 
     private func recomputeBackgroundSessions() {
@@ -284,7 +347,9 @@ final class SessionDaemonController {
             environment: baseEnvironment,
             command: TerminalCommandDefinition(
                 executablePath: helper,
-                arguments: [DaemonLauncher.attachArgument, sessionID.uuidString],
+                // The helper must resolve the same state directory as the GUI
+                // (debug builds use ~/.treemux-debug), so pass it explicitly.
+                arguments: [DaemonLauncher.attachArgument, sessionID.uuidString, "--state-dir", stateDirectory.path],
                 displayName: "attach"
             ),
             backendConfiguration: .localShell(LocalShellConfig(shellPath: helper, arguments: []))
@@ -294,11 +359,12 @@ final class SessionDaemonController {
     // MARK: - Events
 
     private func handleEvent(_ event: DaemonEventMessage) {
-        if let pane = panesByDaemonID[event.sessionID]?.session {
+        guard let sessionID = event.sessionID else { return }
+        if let pane = panesByDaemonID[sessionID]?.session {
             pane.applyDaemonEvent(event)
         }
         // Keep summaries in sync for the sidebar group (title / alive flags).
-        if var summary = sessions[event.sessionID] {
+        if var summary = sessions[sessionID] {
             switch event.type {
             case .exited:
                 summary.alive = false
@@ -308,7 +374,7 @@ final class SessionDaemonController {
             default:
                 break
             }
-            sessions[event.sessionID] = summary
+            sessions[sessionID] = summary
             recomputeBackgroundSessions()
         }
     }

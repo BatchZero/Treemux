@@ -85,7 +85,7 @@ final class ProgramStatusParserTests: XCTestCase {
             XCTAssertNil(parse("state=working:msg=\(b64(text))"), "control character in \(text.debugDescription)")
             XCTAssertNil(parse("state=working:title=\(b64(text))"))
         }
-        XCTAssertNotNil(parse("state=working:msg=\(b64("multi word ✓ text"))")
+        XCTAssertNotNil(parse("state=working:msg=\(b64("multi word ✓ text"))"))
     }
 
     // MARK: - Parser: id
@@ -104,7 +104,7 @@ final class ProgramStatusParserTests: XCTestCase {
         XCTAssertNil(parse("state=working:id=a:b"))
         XCTAssertNil(parse("state=working:id=é"))
         XCTAssertNil(parse("state=working:id=\(String(repeating: "x", count: 33))"), "segment > 32")
-        XCTAssertEqual(parse("state=working:id=\(String(repeating: "x", count: 32))")?.id?.count, 32)
+        XCTAssertEqual(parse("state=working:id=\(String(repeating: "x", count: 32))")?.id.count, 32)
         let tooLongPath = (0..<4).map { _ in String(repeating: "y", count: 32) }.joined(separator: "/") // 131 > 128
         XCTAssertNil(parse("state=working:id=\(tooLongPath)"))
         let longestPath = (0..<3).map { _ in String(repeating: "y", count: 32) }.joined(separator: "/") // 98
@@ -267,10 +267,11 @@ final class ProgramStatusParserTests: XCTestCase {
             tracker.apply(report(.done, id: "r\(index)"), at: t0)
         }
         XCTAssertEqual(tracker.recordCount, ProgramStatusTracker.maxRecords)
-        XCTAssertNotNil(tracker.children["r254"], "root + 255 children = 256")
-        XCTAssertNil(tracker.children["r255"], "records beyond the cap are ignored")
-        tracker.apply(report(.error, id: "r254"), at: t1)
-        XCTAssertEqual(tracker.children["r254"]?.state, .error, "existing records can still be updated at the cap")
+        // No root record in this test, so all 256 slots are children.
+        XCTAssertNotNil(tracker.children["r255"], "r0...r255 = 256 records")
+        XCTAssertNil(tracker.children["r256"], "records beyond the cap are ignored")
+        tracker.apply(report(.error, id: "r255"), at: t1)
+        XCTAssertEqual(tracker.children["r255"]?.state, .error, "existing records can still be updated at the cap")
 
         var noRoot = ProgramStatusTracker()
         for index in 0..<300 {

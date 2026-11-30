@@ -20,6 +20,9 @@ struct TerminalLaunchConfiguration: Hashable {
     var environment: [String: String]
     var command: TerminalCommandDefinition
     var backendConfiguration: SessionBackendConfiguration
+    /// Set when `command` is `treemux-helper attach <id>`: the daemon session
+    /// this surface is attached to (nil for directly spawned processes).
+    var daemonSessionID: UUID? = nil
 
     /// Returns the full command string suitable for passing to Ghostty.
     var ghosttyCommand: String {
@@ -97,6 +100,22 @@ extension SessionBackendConfiguration {
                 backendConfiguration: self
             )
 
+        case .daemonCommand(let daemon):
+            // Direct-spawn fallback for a daemon-created session (used only
+            // when the daemon is disabled or unavailable). The environment
+            // recorded at spawn time already carries TERM / shell integration.
+            let command = TerminalCommandDefinition(
+                executablePath: daemon.executable,
+                arguments: daemon.arguments,
+                displayName: daemon.displayName
+            )
+            return TerminalLaunchConfiguration(
+                workingDirectory: daemon.workingDirectory ?? preferredWorkingDirectory,
+                environment: daemon.environment,
+                command: command,
+                backendConfiguration: self
+            )
+
         case .tmuxAttach(let configuration):
             // Build an ssh+tmux or local tmux attach command.
             var arguments: [String] = []
@@ -161,6 +180,8 @@ extension SessionBackendConfiguration {
             return config.target.displayName
         case .tmuxAttach(let config):
             return "tmux: \(config.sessionName)"
+        case .daemonCommand(let backend):
+            return backend.displayName
         }
     }
 }

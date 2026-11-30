@@ -70,11 +70,13 @@ struct AppSettings: Codable, Equatable {
 
     /// Agent / terminal attention notifications. See `NotificationSettings`.
     var notifications: NotificationSettings = NotificationSettings()
+    /// Session persistence (the `treemux-server` daemon). See `SessionSettings`.
+    var sessions: SessionSettings = SessionSettings()
 
     enum CodingKeys: String, CodingKey {
         case version, language, activeThemeID, appearance, terminal, startup, ssh,
              shortcutOverrides, defaultLocalTerminalIcon, updates, showDefaultTerminal,
-             enableCodeCompletion, fileTree, notifications
+             enableCodeCompletion, fileTree, notifications, sessions
     }
 
     init() {}
@@ -95,6 +97,7 @@ struct AppSettings: Codable, Equatable {
         enableCodeCompletion = try container.decodeIfPresent(Bool.self, forKey: .enableCodeCompletion) ?? true
         fileTree = try container.decodeIfPresent(FileTreeSettings.self, forKey: .fileTree) ?? FileTreeSettings()
         notifications = try container.decodeIfPresent(NotificationSettings.self, forKey: .notifications) ?? NotificationSettings()
+        sessions = try container.decodeIfPresent(SessionSettings.self, forKey: .sessions) ?? SessionSettings()
     }
 }
 
@@ -220,3 +223,49 @@ struct UpdateSettings: Codable, Equatable {
     var automaticallyDownloadsUpdates: Bool = false
 }
 
+
+/// What happens when a pane whose process is owned by the session daemon is closed.
+enum PaneCloseBehavior: String, Codable, CaseIterable, Identifiable, Equatable {
+    /// Prompt when a program is running in the foreground, otherwise terminate.
+    case ask
+    /// Always leave the process running in the background (re-attach from the sidebar).
+    case keepInBackground
+    /// Always terminate the process.
+    case terminate
+
+    var id: String { rawValue }
+}
+
+/// Session persistence settings. The daemon keeps terminal processes alive when
+/// Treemux quits; panes re-attach on the next launch (research report §6.3–6.7).
+struct SessionSettings: Codable, Equatable {
+    /// Master switch. Off = pre-daemon behaviour (libghostty owns every PTY).
+    var keepSessionsAlive: Bool = true
+    /// Keep daemon sessions running when Treemux quits (otherwise kill them).
+    var keepRunningOnQuit: Bool = true
+    /// One-time explanation shown before the first quit with live sessions.
+    var showQuitHint: Bool = true
+    var closePaneBehavior: PaneCloseBehavior = .ask
+    /// Daemon exits after this many idle minutes (no live sessions, no clients).
+    var daemonIdleMinutes: Int = 10
+    /// Per-session replay log cap (MiB).
+    var replayLogMiB: Int = 16
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case keepSessionsAlive, keepRunningOnQuit, showQuitHint, closePaneBehavior, daemonIdleMinutes, replayLogMiB
+    }
+
+    /// Every key is optional on decode so settings files written before the
+    /// daemon existed (or by a newer/older build) load with defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        keepSessionsAlive = try c.decodeIfPresent(Bool.self, forKey: .keepSessionsAlive) ?? true
+        keepRunningOnQuit = try c.decodeIfPresent(Bool.self, forKey: .keepRunningOnQuit) ?? true
+        showQuitHint = try c.decodeIfPresent(Bool.self, forKey: .showQuitHint) ?? true
+        closePaneBehavior = try c.decodeIfPresent(PaneCloseBehavior.self, forKey: .closePaneBehavior) ?? .ask
+        daemonIdleMinutes = try c.decodeIfPresent(Int.self, forKey: .daemonIdleMinutes) ?? 10
+        replayLogMiB = try c.decodeIfPresent(Int.self, forKey: .replayLogMiB) ?? 16
+    }
+}

@@ -118,6 +118,8 @@ enum DaemonEventType: String, Codable, Sendable {
 struct DaemonEventMessage: Codable, Equatable, Sendable {
     var type: DaemonEventType
     var timestamp: Date
+    /// Session the event belongs to (every event the daemon emits is scoped).
+    var sessionID: UUID?
     var title: String?
     var body: String?
     var exitCode: Int32?
@@ -129,6 +131,11 @@ struct DaemonEventMessage: Codable, Equatable, Sendable {
     var message: String?
     var foregroundPID: Int32?
     var foregroundName: String?
+    /// True for events that happened while no client was attached and are
+    /// being re-delivered after an attach ("while you were away").
+    var pending: Bool?
+    /// Full record tree for `programStatus` events.
+    var programStatus: ProgramStatusSnapshot?
 }
 
 /// `REPLAY_END` — marks the switch from replay to live output.

@@ -5,24 +5,9 @@
 
 import Foundation
 
-/// Lifecycle state of an agent (or long-running command) attached to a pane.
-///
-/// The raw values intentionally mirror the OSC 7501 "Program Status Protocol"
-/// (`idle|working|done|blocked|error`) so reports can be forwarded as-is.
-enum AgentState: String, Codable, Equatable, Sendable {
-    case idle
-    case working
-    case blocked
-    case done
-    case error
-}
-
-/// Why an agent is blocked. Only meaningful while `AgentState.blocked`.
-enum AgentBlockedKind: String, Codable, Equatable, Sendable {
-    case permission
-    case question
-    case auth
-}
+// `AgentState`, `AgentBlockedKind` and `ProgramStatusReport` are defined in
+// Services/SessionDaemon/ProgramStatus (shared with the treemux-helper
+// executable) so both sides speak the same OSC 7501 model.
 
 /// Which signal produced a status record. Used for confidence ordering:
 /// explicit signals (`programStatus`, `notification`) beat heuristics.
@@ -128,42 +113,6 @@ struct ForegroundProcessSnapshot: Equatable, Sendable, Codable {
         self.arguments = arguments
         self.environmentMarkers = environmentMarkers
     }
-}
-
-/// One OSC 7501 report, already parsed (`state=…:app=…:id=…` pairs decoded).
-struct ProgramStatusReport: Equatable, Sendable, Codable {
-    /// `true` for `state=clear`.
-    var isClear: Bool
-    /// `nil` when `isClear`.
-    var state: AgentState?
-    /// Record id; `""` is the root record (the one and only record this engine tracks).
-    var id: String
-    var kind: AgentBlockedKind?
-    var progress: Double?
-    var app: String?
-    var title: String?
-    var message: String?
-
-    init(isClear: Bool = false,
-         state: AgentState? = nil,
-         id: String = "",
-         kind: AgentBlockedKind? = nil,
-         progress: Double? = nil,
-         app: String? = nil,
-         title: String? = nil,
-         message: String? = nil) {
-        self.isClear = isClear
-        self.state = state
-        self.id = id
-        self.kind = kind
-        self.progress = progress
-        self.app = app
-        self.title = title
-        self.message = message
-    }
-
-    /// Convenience for `state=clear`.
-    static let clear = ProgramStatusReport(isClear: true)
 }
 
 /// OSC 9;4 progress report (as surfaced by libghostty's `PROGRESS_REPORT` action),

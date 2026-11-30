@@ -84,6 +84,7 @@ private final class AttachRunner {
     private var decoder = DaemonFrameCodec.Decoder()
     private var stdinRawApplied = false
     private var originalTermios = termios()
+    private var stdinBuffer = [UInt8](repeating: 0, count: 65_536)
     private let writeLock = NSLock()
 
     // Shared with the signal handlers (async-signal-safe flags only).
@@ -143,8 +144,10 @@ private final class AttachRunner {
 
     private func currentWindowSize() -> (rows: UInt16, cols: UInt16)? {
         var size = winsize()
-        guard ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0, size.ws_row > 0 else { return nil }
-        return (size.ws_row, size.ws_col)
+        guard ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0 else { return nil }
+        // A fresh pty may report 0x0 until the host sets it; fall back to a
+        // sane default so the attach still starts.
+        return (max(size.ws_row, 24), max(size.ws_col, 80))
     }
 
     // MARK: - Socket
@@ -159,7 +162,7 @@ private final class AttachRunner {
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
         let length = socklen_t(MemoryLayout<sockaddr_un>.size)
         let connected = withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socketFD, $0, length) == 0 }
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socketFD, $0, length) == 0 }
         }
         guard connected else { throw DaemonControlError.closed }
     }
@@ -208,7 +211,7 @@ private final class AttachRunner {
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             var offset = 0
             while offset < data.count {
-                let n = send(socketFD, base + offset, data.count - offset, 0)
+                let n = Darwin.send(socketFD, base + offset, data.count - offset, 0)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false
@@ -222,10 +225,15 @@ private final class AttachRunner {
 
     // MARK: - Pump
 
+    /// Output not yet written to stdout (libghostty reads PTY #1 at its own
+    /// pace; a slow reader must never block input processing or signal handling).
+    private var pendingOutput = Data()
+    private static let maxPendingOutput = 8 * 1024 * 1024
+
     private func pump() -> Int32 {
-        var pollfds = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
-                       pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)]
-        var stdinBuffer = [UInt8](repeating: 0, count: 65_536)
+        // Non-blocking stdout: whatever libghostty has not drained yet waits in
+        // `pendingOutput` and is flushed on POLLOUT (and once more before exit).
+        _ = fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK)
 
         while true {
             if Self.sigtermFlag != 0 {
@@ -238,9 +246,13 @@ private final class AttachRunner {
                     _ = try? send(DaemonFrame(type: .resize, payload: (try? DaemonMessageCoding.encode(ResizeMessage(rows: size.rows, cols: size.cols))) ?? Data()))
                 }
             }
+            if !flushPendingOutput() { break }
 
-            pollfds[0].revents = 0
-            pollfds[1].revents = 0
+            var pollfds = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
+                           pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)]
+            if !pendingOutput.isEmpty {
+                pollfds.append(pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0))
+            }
             let ready = poll(&pollfds, nfds_t(pollfds.count), 250)
             if ready < 0 {
                 if errno == EINTR { continue }
@@ -278,10 +290,36 @@ private final class AttachRunner {
             // Graceful detach on stdin EOF (user closed the pane / GUI quit).
             _ = try? send(DaemonFrame(type: .detach, payload: (try? DaemonMessageCoding.encode(DetachMessage())) ?? Data()))
         }
+        // Give libghostty a short window to drain the tail of the output (a
+        // pane closed by the user may already have stopped reading).
+        let drainDeadline = Date().addingTimeInterval(1.5)
+        while !pendingOutput.isEmpty, Date() < drainDeadline, flushPendingOutput() {
+            var pfd = [pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0)]
+            _ = poll(&pfd, 1, 100)
+        }
         shutdown(socketFD, SHUT_RDWR)
         close(socketFD)
         if sawExit { return exitCode ?? 0 }
         return terminateRequested ? 0 : 1
+    }
+
+    /// Writes as much of `pendingOutput` as stdout accepts right now.
+    /// Returns false when stdout is gone (EIO / EBADF) or the buffer overflows.
+    private func flushPendingOutput() -> Bool {
+        while !pendingOutput.isEmpty {
+            let n = pendingOutput.withUnsafeBytes { raw -> Int in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return Darwin.write(STDOUT_FILENO, base, pendingOutput.count)
+            }
+            if n > 0 {
+                pendingOutput.removeFirst(n)
+                continue
+            }
+            if n < 0, errno == EINTR { continue }
+            if n < 0, errno == EAGAIN || errno == EWOULDBLOCK { return true }
+            return false
+        }
+        return true
     }
 
     private enum FrameOutcome { case `continue`, stop }
@@ -314,24 +352,15 @@ private final class AttachRunner {
         return .continue
     }
 
+    /// Queues output for libghostty (non-blocking; see `flushPendingOutput`).
     private func writeAll(_ data: Data) -> Bool {
         guard !data.isEmpty else { return true }
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        let ok = data.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
-            var offset = 0
-            while offset < data.count {
-                let n = write(STDOUT_FILENO, base + offset, data.count - offset)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                offset += n
-            }
-            return true
+        pendingOutput.append(data)
+        if pendingOutput.count > Self.maxPendingOutput {
+            stderr("attach: output backlog exceeded \(Self.maxPendingOutput) bytes, detaching")
+            return false
         }
-        return ok
+        return flushPendingOutput()
     }
 
     private func stderr(_ message: String) {

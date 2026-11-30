@@ -25,6 +25,11 @@ final class DaemonFrameCodecTests: XCTestCase {
         return out
     }
 
+    private func decodeAll(_ data: Data) throws -> [DaemonFrame] {
+        var decoder = DaemonFrameCodec.Decoder()
+        return try decoder.feed(data)
+    }
+
     /// Deterministic generator so "random" splits are reproducible.
     private struct LCG: RandomNumberGenerator {
         var state: UInt64
@@ -77,25 +82,27 @@ final class DaemonFrameCodecTests: XCTestCase {
         let frame = DaemonFrame(type: .ping)
         let encoded = DaemonFrameCodec.encode(frame)
         XCTAssertEqual(encoded, Data([0, 0, 0, 0, 0x50]))
-        XCTAssertEqual(try DaemonFrameCodec.Decoder().feed(encoded), [frame])
+        XCTAssertEqual(try decodeAll(encoded), [frame])
     }
 
     func testHeaderIsBigEndianLengthThenType() {
         let encoded = DaemonFrameCodec.encode(DaemonFrame(type: .output, payload: Data([0x01, 0x02, 0x03])))
         XCTAssertEqual(encoded, Data([0, 0, 0, 3, 0x30, 0x01, 0x02, 0x03]))
         XCTAssertEqual(DaemonFrameCodec.headerSize, 5)
+        // Decoding a hand-built frame agrees with the encoder's layout.
+        XCTAssertEqual(try decodeAll(frameBytes(type: 0x30, payload: Data([1, 2, 3]))), [DaemonFrame(type: .output, payload: Data([1, 2, 3]))])
     }
 
     func testLargeLengthUsesHighBytes() throws {
         let payload = Data(repeating: 0x41, count: 0x01_00_00) // 65 536 → length bytes 00 01 00 00
         let encoded = DaemonFrameCodec.encode(DaemonFrame(type: .output, payload: payload))
         XCTAssertEqual(encoded.prefix(5), Data([0, 1, 0, 0, 0x30]))
-        XCTAssertEqual(try DaemonFrameCodec.Decoder().feed(encoded).first?.payload.count, 0x01_00_00)
+        XCTAssertEqual(try decodeAll(encoded).first?.payload.count, 0x01_00_00)
     }
 
     func testMaxSizedPayloadIsAccepted() throws {
         let payload = Data(repeating: 0x7F, count: DaemonProtocol.maxPayloadSize)
-        let frames = try DaemonFrameCodec.Decoder().feed(DaemonFrameCodec.encode(DaemonFrame(type: .input, payload: payload)))
+        let frames = try decodeAll(DaemonFrameCodec.encode(DaemonFrame(type: .input, payload: payload)))
         XCTAssertEqual(frames, [DaemonFrame(type: .input, payload: payload)])
     }
 
@@ -121,14 +128,14 @@ final class DaemonFrameCodecTests: XCTestCase {
     func testRandomSplits() throws {
         var rng = LCG(state: 42)
         let frames = (0..<25).map { index in
-            DaemonFrame(type: .output, payload: Data(repeating: UInt8(index), count: Int(rng.next(upperBound: 200))))
+            DaemonFrame(type: .output, payload: Data(repeating: UInt8(index), count: Int(rng.next(upperBound: UInt(200)))))
         }
         let stream = frames.map(DaemonFrameCodec.encode).reduce(Data(), +)
         var decoder = DaemonFrameCodec.Decoder()
         var decoded: [DaemonFrame] = []
         var cursor = 0
         while cursor < stream.count {
-            let size = Int(rng.next(upperBound: 64)) + 1
+            let size = Int(rng.next(upperBound: UInt(64))) + 1
             let end = min(cursor + size, stream.count)
             decoded += try decoder.feed(stream[cursor..<end])
             cursor = end
@@ -139,7 +146,7 @@ final class DaemonFrameCodecTests: XCTestCase {
     func testMultipleFramesInOneChunk() throws {
         let frames = [DaemonFrame(type: .ping), DaemonFrame(type: .pong), DaemonFrame(type: .detach)]
         let stream = frames.map(DaemonFrameCodec.encode).reduce(Data(), +)
-        XCTAssertEqual(try DaemonFrameCodec.Decoder().feed(stream), frames)
+        XCTAssertEqual(try decodeAll(stream), frames)
     }
 
     func testPartialHeaderAndPartialPayloadAreBuffered() throws {
@@ -157,8 +164,8 @@ final class DaemonFrameCodecTests: XCTestCase {
 
     func testOversizedPayloadIsRejectedFromHeaderAlone() {
         var decoder = DaemonFrameCodec.Decoder()
-        // length = 1 MiB + 1, no payload needed: the header alone must trigger the error.
-        let header = Data([0x01, 0x00, 0x00, 0x01, 0x30])
+        // length = 0x00100001 = 1 MiB + 1, no payload needed: the header alone must trigger the error.
+        let header = Data([0x00, 0x10, 0x00, 0x01, 0x30])
         XCTAssertThrowsError(try decoder.feed(header)) { error in
             XCTAssertEqual(error as? DaemonFrameError, .oversized(DaemonProtocol.maxPayloadSize + 1))
         }
@@ -170,6 +177,8 @@ final class DaemonFrameCodecTests: XCTestCase {
         XCTAssertThrowsError(try decoder.feed(Data([0, 0, 0, 0, 0x7F]))) { error in
             XCTAssertEqual(error as? DaemonFrameError, .unknownType(0x7F))
         }
+        // Nothing is consumed on error, so the corrupt stream must be reset.
+        decoder.reset()
         XCTAssertThrowsError(try decoder.feed(Data([0, 0, 0, 0, 0x00]))) { error in
             XCTAssertEqual(error as? DaemonFrameError, .unknownType(0x00))
         }

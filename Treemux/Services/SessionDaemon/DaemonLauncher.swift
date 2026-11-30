@@ -25,9 +25,21 @@ enum DaemonLauncher {
         case logUnreadable
     }
 
+    /// True when the process hosts XCTest. Unit tests run inside the real app
+    /// bundle (so the helper exists), but they must never talk to — or start —
+    /// the user's daemon: test sessions would show up in the running app's
+    /// sidebar and outlive the test run.
+    static var isRunningUnderTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
+
     /// `Treemux.app/Contents/Helpers/treemux-helper`, or an override via the
-    /// `TREEMUX_HELPER_PATH` environment variable for development.
+    /// `TREEMUX_HELPER_PATH` environment variable for development. Nil under
+    /// XCTest (see `isRunningUnderTests`).
     static func helperExecutablePath() -> String? {
+        if isRunningUnderTests { return nil }
         if let override = ProcessInfo.processInfo.environment["TREEMUX_HELPER_PATH"], !override.isEmpty {
             return override
         }

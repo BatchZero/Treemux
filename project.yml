@@ -135,10 +135,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.batchzero.treemux.helper
         SKIP_INSTALL: YES
         ENABLE_HARDENED_RUNTIME: YES
-        # Static Swift runtime: Sparkle replaces the app bundle underneath a
-        # running daemon, so lazy framework loads from the old bundle must
-        # never happen.
-        OTHER_SWIFT_FLAGS: ["-static-stdlib"]
+        # No @rpath into the app bundle: the Swift runtime comes from the OS
+        # (macOS 15 ships it in /usr/lib/swift), so Sparkle replacing the app
+        # under a running daemon never invalidates a loaded library.
         LD_RUNPATH_SEARCH_PATHS: [""]
         SWIFT_EMIT_LOC_STRINGS: NO
 

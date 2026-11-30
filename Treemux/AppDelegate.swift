@@ -54,19 +54,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store,
-              let prompt = UnsavedQuitPrompt.build(paths: store.unsavedFilePaths) else {
+        guard let store else { return .terminateNow }
+        if let prompt = UnsavedQuitPrompt.build(paths: store.unsavedFilePaths) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = prompt.message
+            alert.informativeText = prompt.informative
+            let quit = alert.addButton(withTitle: String(localized: "Quit Anyway"))
+            quit.hasDestructiveAction = true
+            let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+            cancel.keyEquivalent = "\r" // Return = Cancel, prevents accidental quit
+            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+        }
+        return backgroundSessionsQuitDecision(store: store)
+    }
+
+    /// Terminal processes owned by the session daemon outlive the GUI. The
+    /// first time the user quits with live sessions, explain that and offer
+    /// "terminate all"; afterwards honour the saved preference silently.
+    /// Closing the attach clients never signals the sessions (EOF = detach).
+    private func backgroundSessionsQuitDecision(store: WorkspaceStore) -> NSApplication.TerminateReply {
+        let daemon = SessionDaemonController.shared
+        guard daemon.configuration.enabled else {
             return .terminateNow
         }
+        let settings = store.settings.sessions
+        let live = daemon.attachedAliveCount
+        guard settings.keepRunningOnQuit else {
+            daemon.killAllAttachedSync()
+            return .terminateNow
+        }
+        guard live > 0, settings.showQuitHint else { return .terminateNow }
+
         let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = prompt.message
-        alert.informativeText = prompt.informative
-        let quit = alert.addButton(withTitle: String(localized: "Quit Anyway"))
-        quit.hasDestructiveAction = true
+        alert.alertStyle = .informational
+        alert.messageText = String.localizedStringWithFormat(
+            String(localized: "%lld session(s) will keep running in the background."), live)
+        alert.informativeText = String(localized: "Terminal processes are owned by the Treemux session daemon and survive quitting. Re-attach to them from the Background Sessions group in the sidebar, or here on the next launch. This message is shown once.")
+        alert.addButton(withTitle: String(localized: "Quit"))
+        let terminateAll = alert.addButton(withTitle: String(localized: "Quit and Terminate All"))
+        terminateAll.hasDestructiveAction = true
         let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
-        cancel.keyEquivalent = "\r" // Return = Cancel, prevents accidental quit
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        cancel.keyEquivalent = "\r"
+        // Only persist "shown" once the user actually quits (cancel keeps the hint).
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            var settings = store.settings
+            settings.sessions.showQuitHint = false
+            store.updateSettings(settings)
+            return .terminateNow
+        case .alertSecondButtonReturn:
+            var settings = store.settings
+            settings.sessions.showQuitHint = false
+            store.updateSettings(settings)
+            daemon.killAllAttachedSync()
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

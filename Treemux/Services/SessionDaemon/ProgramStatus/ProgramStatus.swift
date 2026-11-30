@@ -34,7 +34,7 @@ enum AgentBlockedKind: String, Codable, Equatable, Sendable {
 /// One parsed OSC 7501 report. `isClear` is `true` for `state=clear` (the
 /// record `id` and all of its descendants must be removed); in that case
 /// `state` is `nil`.
-struct ProgramStatusReport: Equatable, Sendable {
+struct ProgramStatusReport: Equatable, Sendable, Codable {
     var isClear: Bool
     var state: AgentState?
     /// Record path `"segment(/segment)*"`; empty for the root record.
@@ -46,6 +46,27 @@ struct ProgramStatusReport: Equatable, Sendable {
     var app: String?
     var title: String?
     var message: String?
+
+    init(isClear: Bool = false,
+         state: AgentState? = nil,
+         id: String = "",
+         kind: AgentBlockedKind? = nil,
+         progress: Double? = nil,
+         app: String? = nil,
+         title: String? = nil,
+         message: String? = nil) {
+        self.isClear = isClear
+        self.state = state
+        self.id = id
+        self.kind = kind
+        self.progress = progress
+        self.app = app
+        self.title = title
+        self.message = message
+    }
+
+    /// Convenience for `state=clear`.
+    static let clear = ProgramStatusReport(isClear: true)
 
     /// `true` when the report addresses the root record.
     var isRoot: Bool { id.isEmpty }

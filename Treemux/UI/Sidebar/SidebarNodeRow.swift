@@ -41,6 +41,8 @@ struct SidebarNodeRow: View {
             return store.sidebarIcon(for: ws)
         case .worktree(let ws, let wt):
             return store.sidebarIcon(for: wt, in: ws)
+        case .backgroundSessions, .backgroundSession:
+            return nil
         }
     }
 
@@ -48,6 +50,15 @@ struct SidebarNodeRow: View {
         switch node.kind {
         case .section(let section):
             SectionHeaderRow(section: section, theme: theme)
+        case .backgroundSessions:
+            BackgroundSessionsHeaderRow(theme: theme)
+        case .backgroundSession(let summary):
+            BackgroundSessionRow(
+                summary: summary,
+                theme: theme,
+                isSelected: isSelected,
+                activityIndicator: activityIndicator
+            )
         case .workspace(let ws):
             WorkspaceRowContent(
                 workspace: ws,
@@ -235,5 +246,109 @@ struct SectionHeaderRow: View {
         }
         .padding(.leading, 2)
         .padding(.vertical, Spacing.xxs)
+    }
+}
+
+
+// MARK: - Background Sessions rows
+
+/// Header of the "Background Sessions" group.
+struct BackgroundSessionsHeaderRow: View {
+    let theme: ThemeManager
+
+    var body: some View {
+        HStack {
+            Text("Background Sessions")
+                .font(DesignFonts.chromeStrong)
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.leading, 2)
+        .padding(.vertical, Spacing.xxs)
+    }
+}
+
+/// One live daemon session that is not attached to any pane: tool icon or
+/// terminal glyph, title, and how long it has been running.
+struct BackgroundSessionRow: View {
+    let summary: SessionSummary
+    let theme: ThemeManager
+    let isSelected: Bool
+    let activityIndicator: SidebarIconActivityIndicator
+
+    @State private var isHovered = false
+
+    private var tool: AgentTool? {
+        summary.programStatus?.records.first?.app.flatMap(ProgramCatalog.tool(forAppID:))
+    }
+
+    private var symbolName: String {
+        if let tool { return tool.descriptor.symbolName }
+        if summary.backend.executable.hasSuffix("/ssh") || summary.backend.displayName.contains("@") {
+            return "network"
+        }
+        return "terminal"
+    }
+
+    private var title: String {
+        (summary.title ?? "").nilIfEmpty ?? summary.backend.displayName
+    }
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            SidebarItemIconView(
+                icon: SidebarItemIcon(
+                    symbolName: symbolName,
+                    palette: tool == nil ? .amber : .indigo,
+                    fillStyle: .solid
+                ),
+                size: 16,
+                usesCircularShape: true,
+                activityIndicator: activityIndicator,
+                isEmphasized: isSelected,
+                activityRingColor: theme.sidebarBackground,
+                attentionColor: activityIndicator.attentionColor(theme: theme)
+            )
+            .frame(width: 24, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(DesignFonts.chrome(size: 11, weight: .medium))
+                    .foregroundStyle(theme.sidebarForeground)
+                    .lineLimit(1)
+                SubheadlineText(summary)
+                    .font(DesignFonts.chrome(size: 10))
+                    .foregroundStyle(theme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.vertical, Spacing.xxs)
+        .padding(.leading, Spacing.xxs)
+        .padding(.trailing, Spacing.xxs)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.sm)
+                .fill(isHovered && !isSelected ? theme.sidebarSelection.opacity(0.3) : Color.clear)
+        )
+        .onHover { isHovered = $0 }
+    }
+
+    private struct SubheadlineText: View {
+        let summary: SessionSummary
+        init(_ summary: SessionSummary) { self.summary = summary }
+        var body: some View {
+            let duration = Self.durationText(from: summary.createdAt)
+            let status = summary.programStatus?.records.first.flatMap { record in
+                record.state.map { "\($0.localizedName)" }
+            } ?? summary.backend.displayName
+            Text("\(status) · \(duration)")
+        }
+        static func durationText(from date: Date) -> String {
+            let seconds = Int(Date().timeIntervalSince(date))
+            if seconds < 60 { return "\(seconds)s" }
+            if seconds < 3600 { return "\(seconds / 60)m" }
+            return "\(seconds / 3600)h"
+        }
     }
 }

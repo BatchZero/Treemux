@@ -201,8 +201,11 @@ final class DaemonMessageCodingTests: XCTestCase {
     // MARK: - Coding errors
 
     func testDecodingRejectsWrongPayload() {
-        XCTAssertThrowsError(try DaemonMessageCoding.decode(PingMessage.self, from: Data("{\"rows\":1}".utf8)))
+        // An empty struct ignores unknown keys, so use messages with required fields.
+        XCTAssertThrowsError(try DaemonMessageCoding.decode(KillMessage.self, from: Data("{\"rows\":1}".utf8)), "missing sessionID")
+        XCTAssertThrowsError(try DaemonMessageCoding.decode(ResizeMessage.self, from: Data("{\"rows\":\"a\"}".utf8)), "type mismatch")
         XCTAssertThrowsError(try DaemonMessageCoding.decode(ResizeMessage.self, from: Data("not json".utf8)))
+        XCTAssertNoThrow(try DaemonMessageCoding.decode(PingMessage.self, from: Data("{}".utf8)))
     }
 
     func testEncoderSortsKeysForStableOutput() throws {

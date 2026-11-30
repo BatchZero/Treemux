@@ -1,0 +1,353 @@
+//
+//  DaemonServer.swift
+//  treemux-helper
+//
+//  `treemux-helper server`: owns the PTYs so terminals survive the GUI.
+//  Single instance per state directory (flock on the lock file), accepts
+//  Unix socket connections (same-uid peers only) and exits by itself once no
+//  session is alive and no client is connected for `idleMinutes`.
+//
+//  Threading:
+//  - Main thread: `dispatchMain()`; runs the 30 s maintenance tick (idle exit,
+//    dead-session expiry, dirty registry flush), signal handling (self-pipe +
+//    dispatch read source) and the coalesced SESSIONS broadcasts.
+//  - Accept thread: blocking `accept`, peer check, `ClientConnection` spawn.
+//  - Per client: reader + writer threads (see `ClientConnection`).
+//  - Per session: PTY reader thread (see `DaemonSession`).
+//  - Registry persistence: debounced writes on a global utility queue.
+//
+
+import Darwin
+import Foundation
+
+typealias DaemonConfiguration = DaemonServer.Configuration
+
+/// C-compatible trampoline: signal handlers must be free functions or
+/// capture-free closures.
+private func daemonSignalHandler(_ signal: Int32) {
+    DaemonServer.handleSignal(signal)
+}
+
+/// Weak back-reference used by the registry hooks (see `DaemonServer.init`).
+private final class RegistryBridge {
+    weak var server: DaemonServer?
+}
+
+final class DaemonServer {
+
+    struct Configuration {
+        var stateDirectory: URL
+        var idleMinutes: Int = 10
+        var logMiB: Int = 16
+        var appVersion: String = "dev"
+    }
+
+    static let features = ["program-status", "program-resume", "replay-v1"]
+    static let tickInterval: TimeInterval = 30
+    /// SESSIONS broadcasts are coalesced and slightly deferred so a request's
+    /// reply frame (SPAWNED / SESSIONS / PONG) is always enqueued first.
+    static let sessionsBroadcastDelay: TimeInterval = 0.1
+    static let sessionsBroadcastMaxDelay: TimeInterval = 2
+
+    let configuration: Configuration
+    let registry: SessionRegistry
+
+    // Client bookkeeping. Not `private` because `DaemonServer+Broadcast.swift`
+    // (a separate file) implements the broadcast side of the same class.
+    let stateLock = NSLock()
+    var clients: [ClientConnection] = []
+    var lastActivity = Date()
+    var sessionsGeneration = 0
+    var sessionsDirtySince: Date?
+    private var shuttingDown = false
+
+    private var listenFD: Int32 = -1
+    private var lockFD: Int32 = -1
+    private var sources: [DispatchSourceProtocol] = []
+
+    // Signal handling (self-pipe): written by the C handler.
+    private static var signalPipeWriteFD: Int32 = -1
+    private static var receivedSignal: Int32 = 0
+
+    init(configuration: DaemonConfiguration) {
+        self.configuration = configuration
+        // The registry callbacks reach this server through a bridge so the
+        // closures can be installed before `self` is fully initialized; they
+        // are only ever invoked by session / client threads later on.
+        let bridge = RegistryBridge()
+        let registry = SessionRegistry(
+            stateDirectory: configuration.stateDirectory,
+            logMiB: configuration.logMiB,
+            onSessionsChanged: { [bridge] in bridge.server?.sessionsDidChange() }
+        )
+        registry.eventSink = { [bridge] event, sessionID in
+            bridge.server?.broadcastEvent(event, toAttachClientsOf: sessionID)
+        }
+        self.registry = registry
+        bridge.server = self
+    }
+
+    /// Blocks until the idle exit or a termination signal. Never returns.
+    func run() -> Int32 {
+        signal(SIGPIPE, SIG_IGN)
+
+        let stateDirectory = configuration.stateDirectory
+        guard DaemonPaths.ensureServerDirectory(stateDirectory: stateDirectory) != nil else {
+            DaemonLog.error("cannot create \(DaemonPaths.serverDirectory(stateDirectory: stateDirectory).path)")
+            return 1
+        }
+
+        switch acquireLock() {
+        case .acquired:
+            break
+        case .heldByOther:
+            DaemonLog.error("another server already holds \(DaemonPaths.lockURL(stateDirectory: stateDirectory).path)")
+            return 3
+        case .failed(let message):
+            DaemonLog.error(message)
+            return 1
+        }
+
+        guard openSocket() else {
+            releaseLock()
+            return 1
+        }
+        installSignalHandlers()
+        startAcceptThread()
+        startMaintenanceTimer()
+        DaemonLog.info("server \(configuration.appVersion) (protocol \(DaemonProtocol.version)) listening on \(DaemonPaths.socketURL(stateDirectory: stateDirectory).path); idle exit after \(configuration.idleMinutes) min, \(configuration.logMiB) MiB log per session")
+        dispatchMain()
+    }
+
+    // MARK: - Single instance
+
+    private enum LockOutcome {
+        case acquired
+        case heldByOther
+        case failed(String)
+    }
+
+    private func acquireLock() -> LockOutcome {
+        let path = DaemonPaths.lockURL(stateDirectory: configuration.stateDirectory).path
+        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            return .failed("cannot open lock file \(path): \(String(cString: strerror(errno)))")
+        }
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let savedErrno = errno
+            Darwin.close(fd)
+            if savedErrno == EWOULDBLOCK || savedErrno == EAGAIN {
+                return .heldByOther
+            }
+            return .failed("flock(\(path)) failed: \(String(cString: strerror(savedErrno)))")
+        }
+        lockFD = fd
+        // Record the owner for debugging.
+        _ = ftruncate(fd, 0)
+        let owner = "\(getpid()) \(configuration.appVersion)\n"
+        _ = owner.withCString { pointer in Darwin.pwrite(fd, pointer, strlen(pointer), 0) }
+        return .acquired
+    }
+
+    private func releaseLock() {
+        guard lockFD >= 0 else { return }
+        flock(lockFD, LOCK_UN)
+        Darwin.close(lockFD)
+        lockFD = -1
+    }
+
+    // MARK: - Socket
+
+    private func openSocket() -> Bool {
+        let url = DaemonPaths.socketURL(stateDirectory: configuration.stateDirectory)
+        // Only reached while holding the lock: a leftover socket belongs to a
+        // dead generation.
+        unlink(url.path)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            DaemonLog.error("socket() failed: \(String(cString: strerror(errno)))")
+            return false
+        }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(url.path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            DaemonLog.error("socket path too long: \(url.path)")
+            Darwin.close(fd)
+            return false
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
+        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 }
+        }
+        guard bound else {
+            DaemonLog.error("bind(\(url.path)) failed: \(String(cString: strerror(errno)))")
+            Darwin.close(fd)
+            return false
+        }
+        guard chmod(url.path, 0o600) == 0 else {
+            DaemonLog.error("chmod(\(url.path)) failed: \(String(cString: strerror(errno)))")
+            Darwin.close(fd)
+            return false
+        }
+        guard listen(fd, 16) == 0 else {
+            DaemonLog.error("listen() failed: \(String(cString: strerror(errno)))")
+            Darwin.close(fd)
+            return false
+        }
+        listenFD = fd
+        return true
+    }
+
+    private func startAcceptThread() {
+        let thread = Thread { [weak self] in self?.acceptLoop() }
+        thread.name = "treemux-daemon-accept"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    private func acceptLoop() {
+        while true {
+            let fd = accept(listenFD, nil, nil)
+            if fd < 0 {
+                if errno == EINTR { continue }
+                // The listener was closed by shutdownAndExit().
+                if errno == EINVAL || errno == EBADF || errno == ENOTSOCK || errno == ECONNABORTED || isShuttingDown() {
+                    return
+                }
+                DaemonLog.error("accept() failed: \(String(cString: strerror(errno)))")
+                usleep(10_000)
+                continue
+            }
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            var uid: uid_t = 0
+            var gid: gid_t = 0
+            if getpeereid(fd, &uid, &gid) != 0 || uid != getuid() {
+                DaemonLog.error("rejected connection from uid \(uid) (fd \(fd))")
+                Darwin.close(fd)
+                continue
+            }
+            let client = ClientConnection(server: self, fd: fd)
+            stateLock.lock()
+            clients.append(client)
+            lastActivity = Date()
+            stateLock.unlock()
+            DaemonLog.debug("client connected (fd \(fd))")
+        }
+    }
+
+    // MARK: - Maintenance / idle exit
+
+    private func startMaintenanceTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + Self.tickInterval, repeating: Self.tickInterval, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in self?.maintenanceTick() }
+        timer.resume()
+        sources.append(timer)
+    }
+
+    private func maintenanceTick() {
+        registry.detachExpiredDeadSessions(now: Date())
+        registry.persistIfDirty()
+        checkIdleExit()
+    }
+
+    private func checkIdleExit() {
+        stateLock.lock()
+        let idleFor = Date().timeIntervalSince(lastActivity)
+        let clientCount = clients.count
+        stateLock.unlock()
+        let alive = registry.aliveCount
+        let limit = Double(max(0, configuration.idleMinutes)) * 60
+        if alive == 0, clientCount == 0, idleFor >= limit {
+            DaemonLog.info("idle exit: no alive session and no client for \(Int(idleFor)) s (limit \(configuration.idleMinutes) min)")
+            shutdownAndExit(reason: "idle")
+        }
+    }
+
+    // MARK: - Shutdown
+
+    private func installSignalHandlers() {
+        var fds: [Int32] = [-1, -1]
+        guard pipe(&fds) == 0 else {
+            DaemonLog.error("signal pipe failed: \(String(cString: strerror(errno)))")
+            return
+        }
+        _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+        DaemonServer.signalPipeWriteFD = fds[1]
+        let source = DispatchSource.makeReadSource(fileDescriptor: fds[0], queue: .main)
+        source.setEventHandler { [weak self] in
+            // One read per invocation: the pipe is blocking and its write end
+            // stays open, so draining until EOF would never return.
+            var buffer = [UInt8](repeating: 0, count: 16)
+            _ = Darwin.read(fds[0], &buffer, buffer.count)
+            let sig = DaemonServer.receivedSignal
+            self?.shutdownAndExit(reason: "signal \(sig)")
+        }
+        source.resume()
+        sources.append(source)
+        signal(SIGTERM, daemonSignalHandler)
+        signal(SIGINT, daemonSignalHandler)
+    }
+
+    fileprivate static func handleSignal(_ sig: Int32) {
+        receivedSignal = sig
+        if signalPipeWriteFD >= 0 {
+            var byte: UInt8 = 1
+            _ = Darwin.write(signalPipeWriteFD, &byte, 1)
+        }
+    }
+
+    /// Flushes the registry, hangs up every session and exits. Children get
+    /// SIGHUP as the masters close (the explicit SIGHUP just makes it prompt).
+    private func shutdownAndExit(reason: String) {
+        stateLock.lock()
+        guard !shuttingDown else {
+            stateLock.unlock()
+            return
+        }
+        shuttingDown = true
+        let currentClients = clients
+        stateLock.unlock()
+        DaemonLog.info("server exiting: \(reason)")
+        registry.persistNow()
+        registry.terminateAll()
+        if listenFD >= 0 {
+            Darwin.close(listenFD)
+            listenFD = -1
+        }
+        for client in currentClients { client.close() }
+        releaseLock()
+        exit(0)
+    }
+
+    // MARK: - State
+
+    private func isShuttingDown() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return shuttingDown
+    }
+
+    var clientCount: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return clients.count
+    }
+
+    func snapshotClients() -> [ClientConnection] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return clients
+    }
+
+    func touchActivity() {
+        stateLock.lock()
+        lastActivity = Date()
+        stateLock.unlock()
+    }
+}

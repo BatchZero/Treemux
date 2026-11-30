@@ -115,6 +115,7 @@ enum ProgramResumeParser {
     // MARK: Private helpers
 
     private static func decodeBase64(_ text: String) -> Data? {
+        guard !text.isEmpty else { return nil }
         var padded = text
         let remainder = text.count % 4
         if remainder == 2 {
@@ -175,7 +176,7 @@ private extension Data {
 struct ResumeTrustRule: Codable, Equatable, Sendable {
     /// Executable basename (e.g. `claude`).
     var program: String
-    /// `argv[1]` must be one of these; `""` allows a bare program with no arguments.
+    /// `argv[1]` must be one of these; `""` allows a bare program (no subcommand, flags only).
     var allowedSubcommands: [String]
     /// Flags removed from the resumed command. `--flag=value` is dropped as a
     /// unit; a bare `--flag` listed in `ProgramResumeTrust.valueTakingFlags`
@@ -258,11 +259,12 @@ enum ProgramResumeTrust {
         }
 
         let programPath = argv[0]
+        let program = basename(programPath)
         guard programPath.hasPrefix("/") || !programPath.contains("/") else {
             return .rejected(reason: "relative executable path")
         }
-        let program = basename(programPath)
-        guard !program.isEmpty, let rule = rules.first(where: { $0.program == program }) else {
+        guard !program.isEmpty else { return .rejected(reason: "invalid executable path") }
+        guard let rule = rules.first(where: { $0.program == program }) else {
             return .rejected(reason: "unknown program \(program)")
         }
 
@@ -273,14 +275,17 @@ enum ProgramResumeTrust {
             }
         }
 
-        if let subcommand = argv.count > 1 ? argv[1] : nil {
-            guard rule.allowedSubcommands.contains(subcommand) else {
+        // The first element after the program must be an allowed subcommand. `""` means
+        // "no subcommand": a leading flag is then accepted, a positional is not.
+        let allowsBareProgram = rule.allowedSubcommands.contains("")
+        let subcommand = argv.count > 1 ? argv[1] : nil
+        if let subcommand {
+            let isFlag = subcommand.hasPrefix("-")
+            if !(isFlag && allowsBareProgram), !rule.allowedSubcommands.contains(subcommand) {
                 return .rejected(reason: "disallowed subcommand \(subcommand)")
             }
-        } else {
-            guard rule.allowedSubcommands.contains("") else {
-                return .rejected(reason: "missing subcommand")
-            }
+        } else if !allowsBareProgram {
+            return .rejected(reason: "missing subcommand")
         }
 
         let cwd = report.cwd ?? processCWD

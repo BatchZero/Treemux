@@ -43,6 +43,8 @@ final class DaemonControlClient: NSObject {
     var onEvent: ((DaemonEventMessage) -> Void)?
     /// Called whenever an established connection drops (daemon exit / idle timeout).
     var onDisconnect: (() -> Void)?
+    /// Unsolicited `SESSIONS` broadcasts (the daemon pushes these on changes).
+    var onSessions: (([SessionSummary]) -> Void)?
 
     private let socketPath: String
     private let clientVersion: String
@@ -56,6 +58,9 @@ final class DaemonControlClient: NSObject {
     private struct PendingRequest {
         let continuation: CheckedContinuation<Data, Error>
         let timeoutWork: DispatchWorkItem
+        /// Frame type the request expects; unsolicited broadcasts of other
+        /// types (e.g. `sessions`) must not be mistaken for the reply.
+        let expectation: DaemonFrameType
     }
 
     init(socketPath: String, clientVersion: String, requestTimeout: TimeInterval = 10) {
@@ -112,7 +117,9 @@ final class DaemonControlClient: NSObject {
 
     /// Sends a control frame and awaits the next non-event frame, decoded as `T`.
     /// Requests are serialized: later callers wait for earlier ones.
-    func request<T: Decodable>(_ frame: DaemonFrame, as type: T.Type) async throws -> T {
+    /// Sends a control frame and awaits the next frame of `expecting`.
+    /// Requests are serialized: later callers wait for earlier ones.
+    func request<T: Decodable>(_ frame: DaemonFrame, expecting: DaemonFrameType, as type: T.Type) async throws -> T {
         let payload: Data = try await withCheckedThrowingContinuation { continuation in
             enqueue {
                 self.sendFrame(frame) { result in
@@ -123,7 +130,7 @@ final class DaemonControlClient: NSObject {
                         let work = DispatchWorkItem { [weak self] in
                             self?.resolvePending(.failure(DaemonControlError.timeout))
                         }
-                        self.pending = PendingRequest(continuation: continuation, timeoutWork: work)
+                        self.pending = PendingRequest(continuation: continuation, timeoutWork: work, expectation: expecting)
                         DispatchQueue.main.asyncAfter(deadline: .now() + self.requestTimeout, execute: work)
                     }
                 }
@@ -185,7 +192,7 @@ final class DaemonControlClient: NSObject {
         var localDecoder = DaemonFrameCodec.Decoder()
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
-            let n = recv(fd, &buffer, buffer.count, 0)
+            let n = Darwin.recv(fd, &buffer, buffer.count, 0)
             guard n > 0 else {
                 DispatchQueue.main.async { [weak self] in self?.handleDisconnect() }
                 return
@@ -216,14 +223,28 @@ final class DaemonControlClient: NSObject {
                 }
             case .ping:
                 send(DaemonFrame(type: .pong, payload: (try? DaemonMessageCoding.encode(PongMessage())) ?? Data()))
+            case .sessions:
+                // Session-list broadcast from the daemon; completes a pending
+                // LIST request, otherwise just refreshes the snapshot.
+                if let message = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
+                    onSessions?(message.sessions)
+                }
+                resolvePending(expecting: .sessions, .success(frame.payload))
             default:
-                resolvePending(.success(frame.payload))
+                resolvePending(expecting: frame.type, .success(frame.payload))
             }
         }
     }
 
     private func resolvePending(_ result: Result<Data, Error>) {
+        resolvePending(expecting: nil, result)
+    }
+
+    /// Resolves the pending request only when it expects `type` (failures always
+    /// resolve). Unsolicited frames of other types are ignored.
+    private func resolvePending(expecting type: DaemonFrameType?, _ result: Result<Data, Error>) {
         guard let request = pending else { return }
+        if case .success = result, let type, request.expectation != type { return }
         pending = nil
         request.timeoutWork.cancel()
         request.continuation.resume(with: result)
@@ -266,7 +287,7 @@ final class DaemonControlClient: NSObject {
             return .failure(DaemonControlError.closed)
         }
         guard sendAll(fd, DaemonFrameCodec.encode(DaemonFrame(type: .hello, payload: hello))) else {
-            close(fd)
+            Darwin.close(fd)
             return .failure(DaemonControlError.closed)
         }
         var decoder = DaemonFrameCodec.Decoder()
@@ -274,7 +295,7 @@ final class DaemonControlClient: NSObject {
         var chunk = [UInt8](repeating: 0, count: 65_536)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let n = recv(fd, &chunk, chunk.count, 0)
+            let n = Darwin.recv(fd, &chunk, chunk.count, 0)
             guard n > 0 else { break }
             buffer.append(contentsOf: chunk[0..<n])
             do {
@@ -285,21 +306,21 @@ final class DaemonControlClient: NSObject {
                 case .helloAck:
                     return .success((fd, first.payload))
                 case .error:
-                    close(fd)
+                    Darwin.close(fd)
                     if let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: first.payload) {
                         return .failure(DaemonControlError.serverError(code: message.code, message: message.message))
                     }
                     return .failure(DaemonControlError.unexpectedFrame(.error))
                 default:
-                    close(fd)
+                    Darwin.close(fd)
                     return .failure(DaemonControlError.unexpectedFrame(first.type))
                 }
             } catch {
-                close(fd)
+                Darwin.close(fd)
                 return .failure(error)
             }
         }
-        close(fd)
+        Darwin.close(fd)
         return .failure(DaemonControlError.timeout)
     }
 
@@ -310,7 +331,7 @@ final class DaemonControlClient: NSObject {
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
-            close(fd)
+            Darwin.close(fd)
             return nil
         }
         withUnsafeMutableBytes(of: &addr.sun_path) { dest in
@@ -319,11 +340,11 @@ final class DaemonControlClient: NSObject {
         let length = socklen_t(MemoryLayout<sockaddr_un>.size)
         let connected = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                connect(fd, sa, length) == 0
+                Darwin.connect(fd, sa, length) == 0
             }
         }
         guard connected else {
-            close(fd)
+            Darwin.close(fd)
             return nil
         }
         return fd
@@ -335,7 +356,7 @@ final class DaemonControlClient: NSObject {
         return data.withUnsafeBytes { raw -> Bool in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             while offset < total {
-                let n = send(fd, base + offset, total - offset, 0)
+                let n = Darwin.send(fd, base + offset, total - offset, 0)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false
