@@ -77,13 +77,28 @@ final class WorkspaceStore {
     /// keeps its debounce but drops `.dropFirst()`.
     var settingsPublisher: AnyPublisher<AppSettings, Never> { settingsSubject.eraseToAnyPublisher() }
 
+    /// Pushes the configured pane-close behavior onto every workspace model and
+    /// wires their state-persistence hook.
+    func applyCloseBehaviorToWorkspaces() {
+        let behavior = settings.sessions.closePaneBehavior
+        for workspace in workspaces {
+            workspace.closePaneBehavior = behavior
+            workspace.persistRequest = { [weak self] in self?.saveWorkspaceState() }
+        }
+    }
+
     /// Applies a new settings snapshot (used by SettingsSheet Save).
     func updateSettings(_ newSettings: AppSettings) {
         let terminalChanged = settings.terminal != newSettings.terminal
+        let sessionsChanged = settings.sessions != newSettings.sessions
         let toggledOff = settings.showDefaultTerminal && !newSettings.showDefaultTerminal
         settings = newSettings
         if terminalChanged {
             NotificationCenter.default.post(name: .treemuxTerminalSettingsDidChange, object: newSettings.terminal)
+        }
+        if sessionsChanged {
+            SessionDaemonController.shared.applySettings(newSettings.sessions)
+            applyCloseBehaviorToWorkspaces()
         }
         if toggledOff && selectedWorkspaceID == WorkspaceModel.builtInDefaultTerminalID {
             // Switch to the first non-builtin workspace if any exists. If none, leave selection alone —
@@ -267,6 +282,7 @@ final class WorkspaceStore {
         ensureBuiltInDefaultTerminal()
         startRemoteWorkspaceRefreshScheduler()
         AgentActivityCoordinator.shared.store = self
+        SessionDaemonController.shared.applySettings(settings.sessions)
     }
 
     // MARK: - Pane Routing (notifications)
@@ -365,6 +381,7 @@ final class WorkspaceStore {
             mutated = true
         }
 
+        applyCloseBehaviorToWorkspaces()
         if mutated {
             saveWorkspaceState()
         }
@@ -405,6 +422,7 @@ final class WorkspaceStore {
             repositoryRoot: path
         )
         workspaces.append(workspace)
+        applyCloseBehaviorToWorkspaces()
         selectedWorkspaceID = workspace.id
         saveWorkspaceState()
         Task {
@@ -432,6 +450,7 @@ final class WorkspaceStore {
             sshTarget: target
         )
         workspaces.append(workspace)
+        applyCloseBehaviorToWorkspaces()
         selectedWorkspaceID = workspace.id
         saveWorkspaceState()
         Task {
@@ -844,6 +863,7 @@ final class WorkspaceStore {
         remoteGroupOrder = state.remoteGroupOrder
         detachedNodes = Set(state.detachedNodes ?? [])
         workspaces = state.workspaces.map { WorkspaceModel(from: $0) }
+        applyCloseBehaviorToWorkspaces()
         startWatchingAll()
 
         // Populate local worktrees and branch info from git on launch. Remote

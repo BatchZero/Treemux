@@ -156,7 +156,8 @@ final class WindowCommandContext {
             return performInSelectedWorktree { workspace in
                 guard let tabID = workspace.activeTabID else { return }
                 if workspace.handleCloseShortcut() { return }
-                workspace.closeTab(tabID)
+                // Prompted path: unsaved files and daemon-owned processes.
+                workspace.requestCloseTab(tabID)
             }
         case .nextTab:
             return performInSelectedWorktree { $0.selectNextTab() }
@@ -175,7 +176,7 @@ final class WindowCommandContext {
         case .closePane:
             return performWithSessionController { controller in
                 guard let focused = controller.focusedPaneID else { return }
-                controller.closePane(focused)
+                _ = controller.requestClosePane(focused)
             }
         case .focusNextPane:
             return performWithSessionController { $0.focusNext() }

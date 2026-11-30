@@ -1,0 +1,369 @@
+//
+//  DaemonControlClient.swift
+//  Treemux
+//
+
+import Darwin
+import Foundation
+
+/// Errors surfaced by the control connection to `treemux-server`.
+enum DaemonControlError: Error, Equatable {
+    case notConnected
+    case protocolMismatch(server: Int, client: Int)
+    case serverError(code: String, message: String)
+    case unexpectedFrame(DaemonFrameType)
+    case closed
+    case timeout
+}
+
+/// One persistent connection from the GUI to the session daemon, used for
+/// control traffic (SPAWN / KILL / LIST / META / PING) and for receiving
+/// `EVENT` frames for every session (the daemon broadcasts them to all GUI
+/// control clients, since attach clients can only carry raw PTY bytes).
+///
+/// Reads happen on a dedicated thread; writes are serialized by the
+/// one-in-flight request queue. Responses are matched to requests by order
+/// (the protocol carries no request id).
+@MainActor
+final class DaemonControlClient: NSObject {
+    enum State: Equatable {
+        case idle
+        case connecting
+        case ready(serverVersion: String, features: [String])
+        case failed(String)
+    }
+
+    private(set) var state: State = .idle
+    var isConnected: Bool {
+        if case .ready = state { return true }
+        return false
+    }
+
+    /// Daemon-side events for any session (live, or replayed after attach).
+    var onEvent: ((DaemonEventMessage) -> Void)?
+    /// Called whenever an established connection drops (daemon exit / idle timeout).
+    var onDisconnect: (() -> Void)?
+    /// Unsolicited `SESSIONS` broadcasts (the daemon pushes these on changes).
+    var onSessions: (([SessionSummary]) -> Void)?
+
+    private let socketPath: String
+    private let clientVersion: String
+    private var fd: Int32 = -1
+    private var readThread: Thread?
+    private var pending: PendingRequest?
+    private var requestQueue: [() -> Void] = []
+    private var isRequestInFlight = false
+    private let requestTimeout: TimeInterval
+
+    private struct PendingRequest {
+        let continuation: CheckedContinuation<Data, Error>
+        let timeoutWork: DispatchWorkItem
+        /// Frame type the request expects; unsolicited broadcasts of other
+        /// types (e.g. `sessions`) must not be mistaken for the reply.
+        let expectation: DaemonFrameType
+    }
+
+    init(socketPath: String, clientVersion: String, requestTimeout: TimeInterval = 10) {
+        self.socketPath = socketPath
+        self.clientVersion = clientVersion
+        self.requestTimeout = requestTimeout
+        super.init()
+    }
+
+    // MARK: - Connection
+
+    /// Connects and performs the HELLO handshake on the same socket that is
+    /// then kept as the control connection. Throws when the socket is
+    /// missing / refused, the daemon does not answer in time, or the
+    /// protocol versions are incompatible.
+    func connect(timeout: TimeInterval = 3) async throws {
+        if isConnected { return }
+        state = .connecting
+        let hello = try DaemonMessageCoding.encode(HelloMessage(
+            protocolVersion: DaemonProtocol.version,
+            clientVersion: clientVersion,
+            pid: ProcessInfo.processInfo.processIdentifier,
+            uid: getuid(),
+            client: "gui"
+        ))
+        let path = socketPath
+        let result: (fd: Int32, ack: Data) = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Self.handshake(path: path, hello: hello, timeout: timeout))
+            }
+        }
+        fd = result.fd
+        let ack = try DaemonMessageCoding.decode(HelloAckMessage.self, from: result.ack)
+        guard ack.protocolVersion == DaemonProtocol.version else {
+            close()
+            state = .failed("protocol mismatch")
+            throw DaemonControlError.protocolMismatch(server: ack.protocolVersion, client: DaemonProtocol.version)
+        }
+        state = .ready(serverVersion: ack.serverVersion, features: ack.features)
+        startReadLoop()
+    }
+
+    /// Closes the connection (idempotent). Never touches the daemon itself.
+    func close() {
+        let current = fd
+        fd = -1
+        if current >= 0 { Darwin.close(current) }
+        readThread = nil
+        failPending(DaemonControlError.closed)
+        state = .idle
+    }
+
+    // MARK: - Requests
+
+    /// Sends a control frame and awaits the next non-event frame, decoded as `T`.
+    /// Requests are serialized: later callers wait for earlier ones.
+    /// Sends a control frame and awaits the next frame of `expecting`.
+    /// Requests are serialized: later callers wait for earlier ones.
+    func request<T: Decodable>(_ frame: DaemonFrame, expecting: DaemonFrameType, as type: T.Type) async throws -> T {
+        let payload: Data = try await withCheckedThrowingContinuation { continuation in
+            enqueue {
+                self.sendFrame(frame) { result in
+                    switch result {
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
+                    case .success:
+                        let work = DispatchWorkItem { [weak self] in
+                            self?.resolvePending(.failure(DaemonControlError.timeout))
+                        }
+                        self.pending = PendingRequest(continuation: continuation, timeoutWork: work, expectation: expecting)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + self.requestTimeout, execute: work)
+                    }
+                }
+            }
+        }
+        return try DaemonMessageCoding.decode(T.self, from: payload)
+    }
+
+    /// Fire-and-forget control frame (META, PING).
+    func send(_ frame: DaemonFrame) {
+        guard fd >= 0 else { return }
+        _ = Self.sendAll(fd, DaemonFrameCodec.encode(frame))
+    }
+
+    private func enqueue(_ body: @escaping () -> Void) {
+        requestQueue.append(body)
+        drainQueue()
+    }
+
+    private func drainQueue() {
+        guard !isRequestInFlight, pending == nil, !requestQueue.isEmpty else { return }
+        isRequestInFlight = true
+        requestQueue.removeFirst()()
+    }
+
+    private func sendFrame(_ frame: DaemonFrame, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard fd >= 0 else {
+            completion(.failure(DaemonControlError.notConnected))
+            finishRequest()
+            return
+        }
+        if Self.sendAll(fd, DaemonFrameCodec.encode(frame)) {
+            completion(.success(()))
+        } else {
+            completion(.failure(DaemonControlError.closed))
+            finishRequest()
+        }
+    }
+
+    private func finishRequest() {
+        isRequestInFlight = false
+        drainQueue()
+    }
+
+    // MARK: - Read loop
+
+    private func startReadLoop() {
+        let current = fd
+        let thread = Thread { [weak self] in self?.readLoop(fd: current) }
+        thread.name = "treemux.daemon-control"
+        thread.qualityOfService = .userInitiated
+        readThread = thread
+        thread.start()
+    }
+
+    /// Blocking read loop on the dedicated thread. Exits when the socket is
+    /// closed by either side; all state mutations hop back to the main actor.
+    nonisolated private func readLoop(fd: Int32) {
+        var localDecoder = DaemonFrameCodec.Decoder()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let n = Darwin.recv(fd, &buffer, buffer.count, 0)
+            guard n > 0 else {
+                DispatchQueue.main.async { [weak self] in self?.handleDisconnect() }
+                return
+            }
+            let frames: [DaemonFrame]
+            do {
+                frames = try localDecoder.feed(Data(buffer[0..<n]))
+            } catch {
+                DispatchQueue.main.async { [weak self] in self?.handleDisconnect() }
+                return
+            }
+            DispatchQueue.main.async { [weak self] in self?.handleFrames(frames) }
+        }
+    }
+
+    private func handleFrames(_ frames: [DaemonFrame]) {
+        for frame in frames {
+            switch frame.type {
+            case .event:
+                if let event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload) {
+                    onEvent?(event)
+                }
+            case .error:
+                if let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: frame.payload) {
+                    resolvePending(.failure(DaemonControlError.serverError(code: message.code, message: message.message)))
+                } else {
+                    resolvePending(.failure(DaemonControlError.unexpectedFrame(.error)))
+                }
+            case .ping:
+                send(DaemonFrame(type: .pong, payload: (try? DaemonMessageCoding.encode(PongMessage())) ?? Data()))
+            case .sessions:
+                // Session-list broadcast from the daemon; completes a pending
+                // LIST request, otherwise just refreshes the snapshot.
+                if let message = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
+                    onSessions?(message.sessions)
+                }
+                resolvePending(expecting: .sessions, .success(frame.payload))
+            default:
+                resolvePending(expecting: frame.type, .success(frame.payload))
+            }
+        }
+    }
+
+    private func resolvePending(_ result: Result<Data, Error>) {
+        resolvePending(expecting: nil, result)
+    }
+
+    /// Resolves the pending request only when it expects `type` (failures always
+    /// resolve). Unsolicited frames of other types are ignored.
+    private func resolvePending(expecting type: DaemonFrameType?, _ result: Result<Data, Error>) {
+        guard let request = pending else { return }
+        if case .success = result, let type, request.expectation != type { return }
+        pending = nil
+        request.timeoutWork.cancel()
+        request.continuation.resume(with: result)
+        finishRequest()
+    }
+
+    private func failPending(_ error: Error) {
+        resolvePending(.failure(error))
+        let queued = requestQueue
+        requestQueue.removeAll()
+        isRequestInFlight = false
+        // Requests that never started fail immediately through their own path:
+        // they were queued as closures, so re-run them against a closed socket.
+        for body in queued {
+            isRequestInFlight = true
+            body()
+        }
+    }
+
+    private func handleDisconnect() {
+        let wasConnected = fd >= 0
+        let current = fd
+        fd = -1
+        if current >= 0 { Darwin.close(current) }
+        failPending(DaemonControlError.closed)
+        if wasConnected {
+            state = .idle
+            onDisconnect?()
+        }
+    }
+
+    // MARK: - Socket helpers (background thread)
+
+    nonisolated private static func handshake(
+        path: String,
+        hello: Data,
+        timeout: TimeInterval
+    ) -> Result<(fd: Int32, ack: Data), Error> {
+        guard let fd = openSocket(at: path) else {
+            return .failure(DaemonControlError.closed)
+        }
+        guard sendAll(fd, DaemonFrameCodec.encode(DaemonFrame(type: .hello, payload: hello))) else {
+            Darwin.close(fd)
+            return .failure(DaemonControlError.closed)
+        }
+        var decoder = DaemonFrameCodec.Decoder()
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let n = Darwin.recv(fd, &chunk, chunk.count, 0)
+            guard n > 0 else { break }
+            buffer.append(contentsOf: chunk[0..<n])
+            do {
+                let frames = try decoder.feed(buffer)
+                buffer.removeAll(keepingCapacity: true)
+                guard let first = frames.first else { continue }
+                switch first.type {
+                case .helloAck:
+                    return .success((fd, first.payload))
+                case .error:
+                    Darwin.close(fd)
+                    if let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: first.payload) {
+                        return .failure(DaemonControlError.serverError(code: message.code, message: message.message))
+                    }
+                    return .failure(DaemonControlError.unexpectedFrame(.error))
+                default:
+                    Darwin.close(fd)
+                    return .failure(DaemonControlError.unexpectedFrame(first.type))
+                }
+            } catch {
+                Darwin.close(fd)
+                return .failure(error)
+            }
+        }
+        Darwin.close(fd)
+        return .failure(DaemonControlError.timeout)
+    }
+
+    nonisolated private static func openSocket(at path: String) -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            Darwin.close(fd)
+            return nil
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
+            dest.copyBytes(from: bytes)
+        }
+        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connected = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.connect(fd, sa, length) == 0
+            }
+        }
+        guard connected else {
+            Darwin.close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    nonisolated private static func sendAll(_ fd: Int32, _ data: Data) -> Bool {
+        var offset = 0
+        let total = data.count
+        return data.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
+            while offset < total {
+                let n = Darwin.send(fd, base + offset, total - offset, 0)
+                if n <= 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                offset += n
+            }
+            return true
+        }
+    }
+}

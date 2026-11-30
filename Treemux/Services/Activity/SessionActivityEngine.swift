@@ -15,6 +15,9 @@ enum SessionActivityEvent: Equatable, Sendable {
     case foregroundProcessChanged(ForegroundProcessSnapshot?)
     /// OSC 133 command finished (prompt returned).
     case commandFinished(exitCode: Int32?, duration: TimeInterval)
+    /// OSC 133;A prompt start, reported by the session daemon. Per the OSC 7501
+    /// lifecycle rules every working / blocked record is dropped here.
+    case promptStarted
     /// OSC 9 / OSC 777 desktop notification.
     case desktopNotification(title: String, body: String?)
     /// BEL.
@@ -109,6 +112,8 @@ struct SessionActivityState: Equatable, Sendable {
             foregroundProcessChanged(snapshot)
         case .commandFinished(let exitCode, let duration):
             return commandFinished(exitCode: exitCode, duration: duration, at: now)
+        case .promptStarted:
+            promptStarted()
         case .desktopNotification(let title, let body):
             return desktopNotification(title: title, body: body, at: now)
         case .bell:
@@ -248,6 +253,13 @@ struct SessionActivityState: Equatable, Sendable {
         let title = foregroundProcess.map { "\($0.name) finished" } ?? "Command finished"
         setStatus(.init(state: state, title: title, message: message, since: now, source: .commandFinished))
         return [AgentAttentionRequest(kind: .longCommand, title: "Command finished", body: message, exitCode: exitCode, duration: duration)]
+    }
+
+    private mutating func promptStarted() {
+        resetHeuristicTrackers()
+        if let current = status, current.isTransient {
+            status = nil
+        }
     }
 
     private mutating func processExited() {

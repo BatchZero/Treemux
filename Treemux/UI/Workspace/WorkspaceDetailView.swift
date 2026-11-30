@@ -43,7 +43,7 @@ struct WorkspaceTabContainerView: View {
                         if let controller = workspace.sessionController {
                             WorkspaceSessionDetailView(
                                 controller: controller,
-                                onCloseTab: { workspace.closeTab(tabID) }
+                                onCloseTab: { workspace.requestCloseTab(tabID) }
                             )
                         }
                     case .fileBrowser:
@@ -85,7 +85,7 @@ struct WorkspaceSessionDetailView: View {
             sessionController: controller,
             node: controller.layout,
             onClosePane: { paneID in
-                let wasLast = controller.closePane(paneID)
+                let wasLast = controller.requestClosePane(paneID)
                 if wasLast {
                     onCloseTab()
                 }

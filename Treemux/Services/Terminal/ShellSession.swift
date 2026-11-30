@@ -63,6 +63,19 @@ final class ShellSession: Identifiable {
     @ObservationIgnored var onFocus: (() -> Void)?
     @ObservationIgnored private var activityPollTask: Task<Void, Never>?
 
+    /// Daemon session this pane is attached to (`treemux-helper attach <id>`
+    /// is the surface command). Nil when libghostty spawned the process itself.
+    private(set) var daemonSessionID: UUID?
+    /// Snapshot's `sessionID` waiting to be re-attached on the first `start()`.
+    @ObservationIgnored private var pendingDaemonSessionID: UUID?
+    /// Supplies the workspace / worktree / tab binding for this pane so the
+    /// daemon can list detached sessions under their origin. Set by
+    /// `WorkspaceSessionController`.
+    @ObservationIgnored var daemonBindingProvider: (() -> DaemonSessionBinding?)?
+    /// Fired when `daemonSessionID` changes so the owning tab can persist its
+    /// snapshot (the next launch re-attaches through that id).
+    @ObservationIgnored var onDaemonSessionChanged: (() -> Void)?
+
     private let surfaceController: ManagedTerminalSessionSurfaceController
     @ObservationIgnored private let shellPIDResolver: (String) async -> Int32?
     @ObservationIgnored private var launchConfiguration: TerminalLaunchConfiguration
@@ -80,7 +93,8 @@ final class ShellSession: Identifiable {
         backendConfiguration: SessionBackendConfiguration,
         preferredWorkingDirectory: String,
         initialLaunchBackend: SessionBackendConfiguration? = nil,
-        initialDetectedTmuxSession: String? = nil
+        initialDetectedTmuxSession: String? = nil,
+        initialDaemonSessionID: UUID? = nil
     ) {
         var baseEnv = ShellSession.defaultEnvironment()
         baseEnv["TREEMUX_PANE_ID"] = id.uuidString
@@ -103,6 +117,7 @@ final class ShellSession: Identifiable {
         self.shellPIDResolver = Self.defaultShellPIDResolver
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
+        self.pendingDaemonSessionID = initialDaemonSessionID
         configureSurfaceCallbacks()
         AgentActivityCoordinator.shared.register(self)
     }
@@ -114,7 +129,8 @@ final class ShellSession: Identifiable {
         surfaceController: ManagedTerminalSessionSurfaceController,
         initialLaunchBackend: SessionBackendConfiguration? = nil,
         initialDetectedTmuxSession: String? = nil,
-        shellPIDResolver: ((String) async -> Int32?)? = nil
+        shellPIDResolver: ((String) async -> Int32?)? = nil,
+        initialDaemonSessionID: UUID? = nil
     ) {
         self.id = id
         self.backendConfiguration = backendConfiguration
@@ -131,6 +147,7 @@ final class ShellSession: Identifiable {
         self.shellPIDResolver = shellPIDResolver ?? Self.defaultShellPIDResolver
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
+        self.pendingDaemonSessionID = initialDaemonSessionID
         configureSurfaceCallbacks()
         AgentActivityCoordinator.shared.register(self)
     }
@@ -152,6 +169,7 @@ final class ShellSession: Identifiable {
             if changed {
                 self.title = title
                 self.detectTmux(fromTitle: title)
+                self.publishDaemonMeta()
             }
             // Always feed the engine: Claude Code alternates ◐/◑ every 960 ms
             // while working, so every title event is a fresh observation.
@@ -160,6 +178,7 @@ final class ShellSession: Identifiable {
         surfaceController.onWorkingDirectoryChange = { [weak self] directory in
             guard let self, directory != self.reportedWorkingDirectory else { return }
             self.reportedWorkingDirectory = directory
+            self.publishDaemonMeta()
         }
         surfaceController.onFocus = { [weak self] in
             guard let self else { return }
@@ -297,6 +316,10 @@ final class ShellSession: Identifiable {
         start()
     }
 
+    /// Starts the pane. With the session daemon enabled (default) the process
+    /// is created by the daemon and the surface runs `treemux-helper attach`;
+    /// the pane re-attaches to a live session recorded in its snapshot first.
+    /// Falls back to a direct libghostty spawn when the daemon is unavailable.
     func start() {
         var baseEnv = Self.defaultEnvironment()
         baseEnv["TREEMUX_PANE_ID"] = id.uuidString
@@ -306,20 +329,54 @@ final class ShellSession: Identifiable {
         }
         pendingInitialLaunchBackend = nil
         activeLaunchBackend = launchBackend
-        launchConfiguration = launchBackend.makeLaunchConfiguration(
-            preferredWorkingDirectory: preferredWorkingDirectory,
-            baseEnvironment: baseEnv
-        )
-        title = launchConfiguration.command.displayName
-
         exitCode = nil
         lifecycle = .starting
         activity.configuration.longCommandThreshold = AgentActivityCoordinator.shared.store?.settings.notifications.longCommandThreshold ?? activity.configuration.longCommandThreshold
-        surfaceController.updateLaunchConfiguration(launchConfiguration)
-        surfaceController.startManagedSessionIfNeeded()
-        surfaceController.setFocused(isFocusedInWorkspace)
-        syncManagedProcessStateAfterLaunch()
-        startActivityPolling()
+
+        let daemon = SessionDaemonController.shared
+        let directLaunch = launchBackend.makeLaunchConfiguration(
+            preferredWorkingDirectory: preferredWorkingDirectory,
+            baseEnvironment: baseEnv
+        )
+        guard daemon.configuration.enabled else {
+            launchConfiguration = directLaunch
+            title = directLaunch.command.displayName
+            beginSurface(with: directLaunch)
+            return
+        }
+
+        let sessionID = pendingDaemonSessionID
+        pendingDaemonSessionID = nil
+        title = directLaunch.command.displayName
+        Task { [weak self] in
+            guard let self else { return }
+            let ready = await daemon.ensureConnected()
+            if ready, let sessionID, daemon.isSessionAlive(sessionID),
+               self.attachToDaemonSession(sessionID, baseEnvironment: baseEnv) {
+                return
+            }
+            if ready {
+                let spec = DaemonSpawnBackend(
+                    executable: directLaunch.command.executablePath,
+                    arguments: directLaunch.command.arguments,
+                    environment: directLaunch.environment,
+                    workingDirectory: directLaunch.workingDirectory.nilIfEmpty,
+                    displayName: directLaunch.command.displayName
+                )
+                if let id = try? await daemon.spawn(
+                    backend: spec,
+                    binding: self.daemonBindingProvider?(),
+                    rows: self.rows,
+                    cols: self.cols
+                ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                    return
+                }
+            }
+            // Daemon unavailable or failed to spawn: run directly.
+            self.daemonSessionID = nil
+            self.launchConfiguration = directLaunch
+            self.beginSurface(with: directLaunch)
+        }
     }
 
     func restart(in workingDirectory: String? = nil) {
@@ -327,21 +384,12 @@ final class ShellSession: Identifiable {
             preferredWorkingDirectory = workingDirectory
             reportedWorkingDirectory = nil
         }
-
-        var baseEnv = Self.defaultEnvironment()
-        baseEnv["TREEMUX_PANE_ID"] = id.uuidString
-        launchConfiguration = backendConfiguration.makeLaunchConfiguration(
-            preferredWorkingDirectory: preferredWorkingDirectory,
-            baseEnvironment: baseEnv
-        )
-        activeLaunchBackend = backendConfiguration
-        surfaceController.updateLaunchConfiguration(launchConfiguration)
-        exitCode = nil
-        lifecycle = .starting
-        surfaceController.restartManagedSession()
-        surfaceController.setFocused(isFocusedInWorkspace)
-        syncManagedProcessStateAfterLaunch()
-        startActivityPolling()
+        stopActivityPolling()
+        teardownDaemonSession()
+        activeLaunchBackend = nil
+        pendingInitialLaunchBackend = nil
+        shouldRecreateSurface = true
+        start()
     }
 
     func reconnect() {
@@ -370,7 +418,27 @@ final class ShellSession: Identifiable {
         }
     }
 
+    /// Terminates the process behind this pane: kills the daemon session (if
+    /// any) and destroys the surface. This is the "close pane" path.
     func terminate() {
+        invalidatePIDResolution()
+        stopActivityPolling()
+        if let sessionID = daemonSessionID {
+            SessionDaemonController.shared.detachPane(sessionID)
+            Task { await SessionDaemonController.shared.kill(sessionID) }
+            daemonSessionID = nil
+        }
+        surfaceController.terminateManagedSession()
+        lifecycle = .exited
+        pid = nil
+        isReconnecting = false
+        activeLaunchBackend = nil
+        AgentActivityCoordinator.shared.unregister(id)
+    }
+
+    /// Detaches from the daemon session without killing it ("keep in
+    /// background"): the surface is destroyed, the process keeps running.
+    func detachKeepingDaemonSession() {
         invalidatePIDResolution()
         stopActivityPolling()
         surfaceController.terminateManagedSession()
@@ -378,7 +446,70 @@ final class ShellSession: Identifiable {
         pid = nil
         isReconnecting = false
         activeLaunchBackend = nil
+        if let sessionID = daemonSessionID {
+            SessionDaemonController.shared.detachPane(sessionID)
+        }
         AgentActivityCoordinator.shared.unregister(id)
+    }
+
+    /// Whether closing this pane would orphan a running program (used by the
+    /// "terminate / keep in background" prompt).
+    var needsCloseConfirmation: Bool {
+        hasActiveProcess && needsQuitConfirmation
+    }
+
+    /// Kills the daemon session (if any) in preparation for a restart.
+    private func teardownDaemonSession() {
+        guard let sessionID = daemonSessionID else { return }
+        SessionDaemonController.shared.detachPane(sessionID)
+        daemonSessionID = nil
+        Task { await SessionDaemonController.shared.kill(sessionID) }
+    }
+
+    /// Points the surface at `treemux-helper attach <sessionID>` and creates it.
+    private func attachToDaemonSession(_ sessionID: UUID, baseEnvironment: [String: String]) -> Bool {
+        guard let launch = SessionDaemonController.shared.attachLaunchConfiguration(
+            sessionID: sessionID,
+            baseEnvironment: baseEnvironment,
+            workingDirectory: preferredWorkingDirectory
+        ) else { return false }
+        daemonSessionID = sessionID
+        launchConfiguration = launch
+        SessionDaemonController.shared.attachPane(self, to: sessionID)
+        beginSurface(with: launch)
+        onDaemonSessionChanged?()
+        return true
+    }
+
+    /// Set by `restart()`: the existing surface must be destroyed and recreated.
+    @ObservationIgnored private var shouldRecreateSurface = false
+
+    /// Creates (or recreates, after `restart()`) the libghostty surface with `launch`.
+    private func beginSurface(with launch: TerminalLaunchConfiguration) {
+        launchConfiguration = launch
+        exitCode = nil
+        lifecycle = .starting
+        surfaceController.updateLaunchConfiguration(launch)
+        if shouldRecreateSurface {
+            shouldRecreateSurface = false
+            surfaceController.restartManagedSession()
+        } else {
+            surfaceController.startManagedSessionIfNeeded()
+        }
+        surfaceController.setFocused(isFocusedInWorkspace)
+        syncManagedProcessStateAfterLaunch()
+        startActivityPolling()
+        publishDaemonMeta()
+    }
+
+    /// Keeps the daemon's session summary (title / cwd) current while attached.
+    private func publishDaemonMeta() {
+        guard let sessionID = daemonSessionID else { return }
+        SessionDaemonController.shared.publishMeta(
+            sessionID: sessionID,
+            title: title,
+            workingDirectory: reportedWorkingDirectory
+        )
     }
 
     // MARK: - Focus
@@ -443,8 +574,35 @@ final class ShellSession: Identifiable {
             id: id,
             backend: backendConfiguration,
             workingDirectory: preferredWorkingDirectory,
-            detectedTmuxSession: tmuxSession
+            detectedTmuxSession: tmuxSession,
+            sessionID: daemonSessionID
         )
+    }
+
+    // MARK: - Daemon events
+
+    /// Applies a daemon `EVENT` frame addressed to this pane. Online, the
+    /// OSC 9 / 777 / BEL signals are handled by libghostty (same bytes), so
+    /// only program-status reports and replayed ("while you were away")
+    /// events are consumed here.
+    func applyDaemonEvent(_ event: DaemonEventMessage) {
+        let pending = event.pending ?? false
+        switch event.type {
+        case .programStatus:
+            if let snapshot = event.programStatus, let root = snapshot.records.first {
+                applyActivity(.programStatus(ProgramStatusReport(root: root)))
+            }
+        case .promptStarted:
+            applyActivity(.promptStarted)
+        case .notify where pending:
+            applyActivity(.desktopNotification(title: event.title ?? "", body: event.body))
+        case .bell where pending:
+            applyActivity(.bell)
+        case .commandFinished where pending:
+            applyActivity(.commandFinished(exitCode: event.exitCode, duration: event.duration ?? 0))
+        case .notify, .bell, .commandFinished, .exited, .foregroundChanged, .programResume:
+            break
+        }
     }
 
     func isUsing(pathPrefix: String) -> Bool {
@@ -453,6 +611,12 @@ final class ShellSession: Identifiable {
     }
 
     // MARK: - Private helpers
+
+    static func baseEnvironment(paneID: UUID) -> [String: String] {
+        var environment = defaultEnvironment()
+        environment["TREEMUX_PANE_ID"] = paneID.uuidString
+        return environment
+    }
 
     private static func defaultEnvironment() -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
@@ -488,6 +652,13 @@ final class ShellSession: Identifiable {
         reconnectError = nil
         reconnectBackend = backend
         activeLaunchBackend = backend
+        if let sessionID = daemonSessionID {
+            // A daemon session is a real process: reconnecting means killing
+            // it and spawning the resolved backend again (see report §6.9).
+            SessionDaemonController.shared.detachPane(sessionID)
+            daemonSessionID = nil
+            Task { await SessionDaemonController.shared.kill(sessionID) }
+        }
 
         var baseEnvironment = Self.defaultEnvironment()
         baseEnvironment["TREEMUX_PANE_ID"] = id.uuidString
@@ -506,6 +677,43 @@ final class ShellSession: Identifiable {
         lifecycle = .starting
 
         surfaceController.terminateManagedSession()
+        let daemon = SessionDaemonController.shared
+        // Only route through the daemon when this pane is daemon-managed or the
+        // daemon is already up; otherwise keep the synchronous direct path so a
+        // pane can always reconnect even when the daemon cannot be started.
+        if daemon.configuration.enabled, daemonSessionID != nil || daemon.isAvailable {
+            // `isReconnecting` is cleared by syncManagedProcessStateAfterLaunch()
+            // once the new surface is up (see resolveShellPID).
+            let direct = launchConfiguration
+            Task { [weak self] in
+                guard let self else { return }
+                let ready = await daemon.ensureConnected()
+                if ready {
+                    let spec = DaemonSpawnBackend(
+                        executable: direct.command.executablePath,
+                        arguments: direct.command.arguments,
+                        environment: direct.environment,
+                        workingDirectory: direct.workingDirectory.nilIfEmpty,
+                        displayName: direct.command.displayName
+                    )
+                    if let id = try? await daemon.spawn(
+                        backend: spec,
+                        binding: self.daemonBindingProvider?(),
+                        rows: self.rows,
+                        cols: self.cols
+                    ), self.attachToDaemonSession(id, baseEnvironment: Self.baseEnvironment(paneID: self.id)) {
+                        return
+                    }
+                }
+                self.daemonSessionID = nil
+                self.beginSurface(with: direct)
+            }
+            surfaceController.setFocused(isFocusedInWorkspace)
+            if isFocusedInWorkspace {
+                surfaceController.focus()
+            }
+            return
+        }
         surfaceController.updateLaunchConfiguration(launchConfiguration)
         surfaceController.startManagedSessionIfNeeded()
         surfaceController.setFocused(isFocusedInWorkspace)
@@ -575,6 +783,12 @@ final class ShellSession: Identifiable {
         if case .tmuxAttach = exitedBackend {
             reconnectBackend = exitedBackend
             reconnectError = String(localized: "Unable to reattach to the tmux session.")
+        } else if daemonSessionID != nil, exitCode == 1, !SessionDaemonController.shared.isAvailable {
+            // The attach client exits with 1 when the daemon goes away without
+            // an `exited` event; offer a reconnect that re-spawns via a fresh
+            // daemon (or directly if it cannot be started).
+            reconnectBackend = backendConfiguration
+            reconnectError = String(localized: "The session daemon connection was lost.")
         }
     }
 

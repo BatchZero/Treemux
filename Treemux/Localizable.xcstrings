@@ -3320,6 +3320,316 @@
           }
         }
       }
+    },
+    "The session daemon connection was lost.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与会话守护进程的连接已断开。"
+          }
+        }
+      }
+    },
+    "This tab has %lld running session(s).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此标签页有 %lld 个正在运行的会话。"
+          }
+        }
+      }
+    },
+    "This pane has %lld running program(s).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此面板有 %lld 个正在运行的程序。"
+          }
+        }
+      }
+    },
+    "Keep them running in the background to re-attach later from the sidebar, or terminate them now.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以让它们在后台继续运行（之后从侧边栏重新附着），或者现在就终止。"
+          }
+        }
+      }
+    },
+    "Keep in Background": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留在后台"
+          }
+        }
+      }
+    },
+    "Terminate": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终止"
+          }
+        }
+      }
+    },
+    "%lld session(s) will keep running in the background.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个会话将在后台继续运行。"
+          }
+        }
+      }
+    },
+    "Terminal processes are owned by the Treemux session daemon and survive quitting. Re-attach to them from the Background Sessions group in the sidebar, or here on the next launch. This message is shown once.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端进程由 Treemux 会话守护进程持有，退出 Treemux 后仍会继续运行。可以在侧边栏的「后台会话」分组中重新附着，下次启动时也会自动恢复。此提示只显示一次。"
+          }
+        }
+      }
+    },
+    "Quit and Terminate All": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出并终止全部"
+          }
+        }
+      }
+    },
+    "Sessions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话"
+          }
+        }
+      }
+    },
+    "Background sessions and the session daemon": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台会话与会话守护进程"
+          }
+        }
+      }
+    },
+    "Keep terminals running when Treemux quits": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux 退出时保持终端运行"
+          }
+        }
+      }
+    },
+    "Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端进程由一个小型后台服务（treemux-server）持有。退出、崩溃或升级 Treemux 都不会中断它们；面板会在下次启动时重新附着。关闭后由 Treemux 直接持有每个进程。"
+          }
+        }
+      }
+    },
+    "Keep sessions running when quitting": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出时会话继续运行"
+          }
+        }
+      }
+    },
+    "When off, quitting terminates every running terminal. You are asked once before quitting with live sessions.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后，退出时会终止所有正在运行的终端。首次带活动会话退出时会提示一次。"
+          }
+        }
+      }
+    },
+    "When closing a pane with a running program": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭有程序在运行的面板时"
+          }
+        }
+      }
+    },
+    "Ask": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "询问"
+          }
+        }
+      }
+    },
+    "Keep running in background": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留在后台运行"
+          }
+        }
+      }
+    },
+    "Kept sessions appear under Background Sessions in the sidebar and can be re-attached or terminated from there.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留的会话会显示在侧边栏的「后台会话」中，可以在那里重新附着或终止。"
+          }
+        }
+      }
+    },
+    "Background service exits after %lld idle minutes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务空闲 %lld 分钟后退出"
+          }
+        }
+      }
+    },
+    "Replay log limit: %lld MiB per session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回放日志上限：每个会话 %lld MiB"
+          }
+        }
+      }
+    },
+    "Service": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务"
+          }
+        }
+      }
+    },
+    "Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空闲指没有运行中的会话且没有已连接的窗口。回放日志是面板重新附着时重放的输出内容。"
+          }
+        }
+      }
+    },
+    "Service Status": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务状态"
+          }
+        }
+      }
+    },
+    "Background Sessions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台会话"
+          }
+        }
+      }
+    },
+    "Attach in New Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新标签页中附着"
+          }
+        }
+      }
+    },
+    "Copy Session ID": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝会话 ID"
+          }
+        }
+      }
+    },
+    "1 terminal session is running in the background.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 1 个终端会话正在后台运行。"
+          }
+        }
+      }
+    },
+    "%lld terminal sessions are running in the background.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 个终端会话正在后台运行。"
+          }
+        }
+      }
+    },
+    "Re-attach from Background Sessions in the sidebar.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可从侧边栏的「后台会话」中重新附着。"
+          }
+        }
+      }
+    },
+    "Dismiss": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

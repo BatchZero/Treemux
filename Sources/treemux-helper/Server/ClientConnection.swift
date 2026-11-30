@@ -1,0 +1,499 @@
+//
+//  ClientConnection.swift
+//  treemux-helper
+//
+//  One accepted connection to the daemon (GUI control connection, attach
+//  client run by libghostty, or a one-shot CLI). A reader thread decodes
+//  frames and dispatches them; a writer thread drains a bounded outgoing queue
+//  with blocking sends, so no caller of `send` ever waits on the peer and the
+//  PTY reader thread is never stalled by a slow client.
+//
+//  Lifecycle: the first frame must be `HELLO` within 5 s. EOF from the peer is
+//  always a detach (the session keeps running); `finish()` flushes pending
+//  writes and then closes (used after the `exited` event so the attach client
+//  exits with the session's exit code).
+//
+
+import Darwin
+import Foundation
+
+final class ClientConnection {
+    enum Kind: String {
+        case gui
+        case attach
+        case cli
+    }
+
+    private enum Outcome {
+        case `continue`
+        case stop
+    }
+
+    /// Default bound of the per-connection outgoing buffer.
+    static let defaultWriteBufferLimit = 8 << 20
+
+    let server: DaemonServer
+    private let fd: Int32
+    private let writeBufferLimit: Int
+
+    private let state = NSCondition()
+    private var outgoing: [Data] = []
+    private var bufferedBytes = 0
+    private var closeRequested = false
+    private var finishRequested = false
+    private var ioThreads = 2
+    private var fdOpen = true
+    private var storedKind: Kind?
+    private var handshakeDone = false
+
+    /// `nil` until `HELLO`.
+    var kind: Kind? {
+        state.lock()
+        defer { state.unlock() }
+        return storedKind
+    }
+
+    var handshakeCompleted: Bool {
+        state.lock()
+        defer { state.unlock() }
+        return handshakeDone
+    }
+
+    var isAttachClient: Bool { kind == .attach }
+
+    private var attachedSessionID: UUID?
+    /// Attach clients: the session they attached to.
+    var sessionID: UUID? {
+        state.lock()
+        defer { state.unlock() }
+        return attachedSessionID
+    }
+    weak var session: DaemonSession?
+
+    /// `true` once the socket is being torn down (nothing more will be sent).
+    var isClosed: Bool {
+        state.lock()
+        defer { state.unlock() }
+        return closeRequested || !fdOpen
+    }
+
+    /// Bytes queued but not yet handed to the socket.
+    var bufferedByteCount: Int {
+        state.lock()
+        defer { state.unlock() }
+        return bufferedBytes
+    }
+
+    /// Called by the session once the replay has been sent.
+    func didAttach(to session: DaemonSession) {
+        self.session = session
+        state.lock()
+        attachedSessionID = session.id
+        state.unlock()
+    }
+
+    /// Called by the session when the client is no longer attached.
+    func didDetach() {
+        session = nil
+        state.lock()
+        attachedSessionID = nil
+        state.unlock()
+    }
+
+    init(server: DaemonServer, fd: Int32, writeBufferLimit: Int = ClientConnection.defaultWriteBufferLimit) {
+        self.server = server
+        self.fd = fd
+        self.writeBufferLimit = writeBufferLimit
+        startThreads()
+    }
+
+    // MARK: - Public API
+
+    /// Enqueues a frame. Returns immediately; never blocks on the peer.
+    func send(_ frame: DaemonFrame) {
+        let data = DaemonFrameCodec.encode(frame)
+        state.lock()
+        guard !closeRequested, !finishRequested, fdOpen else {
+            state.unlock()
+            return
+        }
+        outgoing.append(data)
+        bufferedBytes += data.count
+        let overflow = bufferedBytes > writeBufferLimit
+        if overflow {
+            closeRequested = true
+            if fdOpen { shutdown(fd, SHUT_RDWR) }
+        }
+        state.signal()
+        let total = bufferedBytes
+        state.unlock()
+        if overflow {
+            DaemonLog.error("client \(describe()) write buffer overflow (\(total) bytes); disconnecting it")
+        }
+    }
+
+    /// Stops immediately: pending output is dropped and the socket is shut down
+    /// so both I/O threads wake up. Idempotent.
+    func close() {
+        state.lock()
+        guard !closeRequested else {
+            state.unlock()
+            return
+        }
+        closeRequested = true
+        if fdOpen { shutdown(fd, SHUT_RDWR) }
+        state.broadcast()
+        state.unlock()
+    }
+
+    /// Sends everything queued so far, then closes the socket. Used after the
+    /// `exited` event so the attach client sees the event before EOF.
+    func finish() {
+        state.lock()
+        guard !closeRequested else {
+            state.unlock()
+            return
+        }
+        finishRequested = true
+        state.broadcast()
+        state.unlock()
+    }
+
+    // MARK: - Threads
+
+    private func startThreads() {
+        let reader = Thread { [self] in readerLoop() }
+        reader.name = "treemux-daemon-client-read"
+        reader.qualityOfService = .userInitiated
+        reader.start()
+        let writer = Thread { [self] in writerLoop() }
+        writer.name = "treemux-daemon-client-write"
+        writer.qualityOfService = .userInitiated
+        writer.start()
+    }
+
+    private func readerLoop() {
+        var decoder = DaemonFrameCodec.Decoder()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        loop: while true {
+            if !handshakeCompleted {
+                var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                let ready = poll(&descriptor, 1, 5_000)
+                if ready == 0 {
+                    sendError(code: "handshake_timeout", message: "HELLO not received within 5 s")
+                    finish()
+                    break
+                }
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+            }
+            let n = recv(fd, &buffer, buffer.count, 0)
+            if n < 0 {
+                if errno == EINTR || errno == EAGAIN { continue }
+                break
+            }
+            if n == 0 { break }
+            let frames: [DaemonFrame]
+            do {
+                frames = try decoder.feed(Data(buffer[0..<n]))
+            } catch {
+                DaemonLog.debug("client \(describe()) sent an undecodable frame: \(error)")
+                sendError(code: "bad_frame", message: "undecodable frame stream")
+                finish()
+                break
+            }
+            for frame in frames {
+                if handle(frame) == .stop { break loop }
+            }
+        }
+        finishReadSide()
+    }
+
+    /// Socket EOF or a local close: detach (never terminate), deregister, and
+    /// let the writer flush what it can before the fd is released. When a
+    /// `finish()` is pending (an ERROR reply that must reach the peer), the
+    /// writer owns the shutdown after draining.
+    private func finishReadSide() {
+        let attached = session
+        state.lock()
+        if finishRequested && !closeRequested {
+            state.broadcast()
+        } else {
+            closeRequested = true
+            if fdOpen { shutdown(fd, SHUT_RDWR) }
+            state.broadcast()
+        }
+        state.unlock()
+        server.clientDidDisconnect(self, from: attached)
+        ioThreadDidExit()
+    }
+
+    private func writerLoop() {
+        while true {
+            state.lock()
+            while outgoing.isEmpty && !closeRequested && !finishRequested { state.wait() }
+            if closeRequested {
+                state.unlock()
+                break
+            }
+            let batch = outgoing
+            outgoing.removeAll(keepingCapacity: true)
+            let finishing = finishRequested
+            state.unlock()
+
+            var sent = 0
+            var ok = true
+            for data in batch {
+                guard Self.sendAll(fd, data) else {
+                    ok = false
+                    break
+                }
+                sent += data.count
+            }
+            state.lock()
+            bufferedBytes -= sent
+            state.unlock()
+            if !ok || finishing { break }
+        }
+        // Wake the reader (blocked in recv / poll) and tear the socket down.
+        state.lock()
+        closeRequested = true
+        if fdOpen { shutdown(fd, SHUT_RDWR) }
+        state.broadcast()
+        state.unlock()
+        ioThreadDidExit()
+    }
+
+    /// The last I/O thread to leave closes the fd. Nobody touches the fd after
+    /// decrementing, so the descriptor number cannot be reused under a live user.
+    private func ioThreadDidExit() {
+        state.lock()
+        ioThreads -= 1
+        if ioThreads == 0, fdOpen {
+            fdOpen = false
+            Darwin.close(fd)
+        }
+        state.unlock()
+    }
+
+    // MARK: - Frame handling (reader thread)
+
+    private func handle(_ frame: DaemonFrame) -> Outcome {
+        switch frame.type {
+        case .hello:
+            if handshakeCompleted { return fail(code: "bad_frame", message: "duplicate HELLO") }
+            return handleHello(frame)
+
+        case .spawn:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot spawn") }
+            return handleSpawn(frame)
+
+        case .attach:
+            guard requireHandshake() else { return .stop }
+            guard kind == .attach else { return forbidden("only attach clients may attach") }
+            return handleAttach(frame)
+
+        case .input:
+            guard requireHandshake() else { return .stop }
+            session?.input(frame.payload)
+            return .continue
+
+        case .resize:
+            guard requireHandshake() else { return .stop }
+            guard let message = try? DaemonMessageCoding.decode(ResizeMessage.self, from: frame.payload) else {
+                return badFrame("undecodable RESIZE")
+            }
+            session?.resize(rows: message.rows, cols: message.cols)
+            return .continue
+
+        case .detach:
+            guard requireHandshake() else { return .stop }
+            session?.detach(self)
+            close()
+            return .stop
+
+
+        case .meta:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot send META") }
+            guard let message = try? DaemonMessageCoding.decode(MetaMessage.self, from: frame.payload) else {
+                return badFrame("undecodable META")
+            }
+            server.registry.session(id: message.sessionID)?.updateMeta(title: message.title, workingDirectory: message.workingDirectory)
+            return .continue
+
+        case .list:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot list") }
+            send(DaemonFrame(type: .sessions, payload: encoded(SessionsMessage(sessions: server.registry.summaries()))))
+            return .continue
+
+        case .kill:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot kill") }
+            return handleKill(frame)
+
+        case .ping:
+            guard requireHandshake() else { return .stop }
+            send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+            return .continue
+
+        case .pong:
+            return .continue
+
+        default:
+            return badFrame("unexpected frame \(frame.type)")
+        }
+    }
+
+    private func handleHello(_ frame: DaemonFrame) -> Outcome {
+        guard let hello = try? DaemonMessageCoding.decode(HelloMessage.self, from: frame.payload) else {
+            return fail(code: "bad_frame", message: "undecodable HELLO")
+        }
+        guard hello.protocolVersion == DaemonProtocol.version else {
+            return fail(code: "protocol_mismatch",
+                        message: "server speaks protocol \(DaemonProtocol.version), client \(hello.protocolVersion)")
+        }
+        guard let kind = Kind(rawValue: hello.client) else {
+            return fail(code: "bad_frame", message: "unknown client kind \(hello.client)")
+        }
+        guard hello.uid == getuid() else {
+            return fail(code: "forbidden", message: "uid mismatch")
+        }
+        state.lock()
+        storedKind = kind
+        state.unlock()
+        let ack = HelloAckMessage(
+            protocolVersion: DaemonProtocol.version,
+            serverVersion: server.configuration.appVersion,
+            serverPID: getpid(),
+            features: DaemonServer.features
+        )
+        // HELLO_ACK is enqueued before the client becomes eligible for
+        // broadcasts (the GUI's handshake expects it as the first frame).
+        send(DaemonFrame(type: .helloAck, payload: encoded(ack)))
+        state.lock()
+        handshakeDone = true
+        state.unlock()
+        server.clientDidHandshake(self)
+        return .continue
+    }
+
+    private func handleSpawn(_ frame: DaemonFrame) -> Outcome {
+        guard let message = try? DaemonMessageCoding.decode(SpawnMessage.self, from: frame.payload) else {
+            return badFrame("undecodable SPAWN")
+        }
+        do {
+            let session = try server.registry.create(
+                backend: message.backend,
+                binding: message.binding,
+                rows: message.rows,
+                cols: message.cols,
+                id: message.sessionID
+            )
+            send(DaemonFrame(type: .spawned, payload: encoded(SpawnedMessage(sessionID: session.id, pid: session.pid))))
+        } catch {
+            DaemonLog.error("spawn failed: \(error)")
+            sendError(code: "spawn_failed", message: "\(error)")
+        }
+        return .continue
+    }
+
+    private func handleAttach(_ frame: DaemonFrame) -> Outcome {
+        guard session == nil else {
+            return fail(code: "bad_frame", message: "already attached on this connection")
+        }
+        guard let message = try? DaemonMessageCoding.decode(AttachMessage.self, from: frame.payload) else {
+            return fail(code: "bad_frame", message: "undecodable ATTACH")
+        }
+        guard let session = server.registry.session(id: message.sessionID) else {
+            return fail(code: "session_gone", message: "no session \(message.sessionID)")
+        }
+        session.attach(self, rows: message.rows, cols: message.cols)
+        if let binding = message.binding { session.setBinding(binding) }
+        return .continue
+    }
+
+    private func handleKill(_ frame: DaemonFrame) -> Outcome {
+        guard let message = try? DaemonMessageCoding.decode(KillMessage.self, from: frame.payload) else {
+            return badFrame("undecodable KILL")
+        }
+        guard let session = server.registry.session(id: message.sessionID) else {
+            sendError(code: "unknown_session", message: "no session \(message.sessionID)")
+            return .continue
+        }
+        // Reply before the exit path broadcasts EVENT / SESSIONS frames so the
+        // client's request/reply correlation stays intact.
+        send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+        session.terminate()
+        return .continue
+    }
+
+    // MARK: - Replies
+
+    private func requireHandshake() -> Bool {
+        guard handshakeCompleted else {
+            _ = fail(code: "bad_frame", message: "HELLO required first")
+            return false
+        }
+        return true
+    }
+
+    /// Replies with ERROR and closes after the reply has been flushed.
+    private func fail(code: String, message: String) -> Outcome {
+        DaemonLog.debug("client \(describe()) rejected: \(code) \(message)")
+        sendError(code: code, message: message)
+        finish()
+        return .stop
+    }
+
+    private func forbidden(_ message: String) -> Outcome {
+        sendError(code: "forbidden", message: message)
+        return .continue
+    }
+
+    private func badFrame(_ message: String) -> Outcome {
+        DaemonLog.debug("client \(describe()) bad frame: \(message)")
+        sendError(code: "bad_frame", message: message)
+        return .continue
+    }
+
+    private func sendError(code: String, message: String) {
+        send(DaemonFrame(type: .error, payload: encoded(ErrorMessage(code: code, message: message))))
+    }
+
+    private func encoded<T: Encodable>(_ value: T) -> Data {
+        (try? DaemonMessageCoding.encode(value)) ?? Data()
+    }
+
+    private func describe() -> String {
+        state.lock()
+        let kindName = storedKind?.rawValue ?? "unhandshaked"
+        let session = attachedSessionID
+        state.unlock()
+        if let session { return "\(kindName) fd \(fd) session \(session)" }
+        return "\(kindName) fd \(fd)"
+    }
+
+    // MARK: - Socket helpers
+
+    private static func sendAll(_ fd: Int32, _ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
+        var offset = 0
+        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
+            while offset < data.count {
+                let n = Darwin.send(fd, base + offset, data.count - offset, 0)
+                if n <= 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                offset += n
+            }
+            return true
+        }
+    }
+}

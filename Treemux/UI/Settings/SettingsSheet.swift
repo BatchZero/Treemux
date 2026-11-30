@@ -22,7 +22,7 @@ struct SettingsSheet: View {
     }
 
     enum SettingsSection: String, CaseIterable, Identifiable {
-        case general, terminal, notifications, theme, sidebarIcons, ssh, shortcuts, updates
+        case general, terminal, sessions, notifications, theme, sidebarIcons, ssh, shortcuts, updates
 
         var id: String { rawValue }
 
@@ -30,6 +30,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "General"
             case .terminal: return "Terminal"
+            case .sessions: return "Sessions"
             case .notifications: return "Notifications"
             case .theme: return "Theme"
             case .sidebarIcons: return "Sidebar Icons"
@@ -43,6 +44,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "Language and startup behavior"
             case .terminal: return "Shell, font, and cursor settings"
+            case .sessions: return "Background sessions and the session daemon"
             case .notifications: return "Agent activity, long commands, and Dock badge"
             case .theme: return "Color themes and appearance"
             case .sidebarIcons: return "Customize icons for workspaces and worktrees"
@@ -56,6 +58,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "gear"
             case .terminal: return "apple.terminal"
+            case .sessions: return "rectangle.on.rectangle.angled"
             case .notifications: return "bell.badge"
             case .theme: return "paintbrush"
             case .sidebarIcons: return "paintpalette"
@@ -151,6 +154,8 @@ struct SettingsSheet: View {
             GeneralSettingsView(settings: $draft)
         case .terminal:
             TerminalSettingsView(settings: $draft)
+        case .sessions:
+            SessionSettingsView(settings: $draft, daemonStatus: SessionDaemonController.shared.lastError)
         case .notifications:
             NotificationSettingsView(settings: $draft)
         case .theme:
@@ -324,6 +329,74 @@ private struct TerminalSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Session Settings
+
+private struct SessionSettingsView: View {
+    @Binding var settings: AppSettings
+    let daemonStatus: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Keep terminals running when Treemux quits", isOn: $settings.sessions.keepSessionsAlive)
+            } footer: {
+                Text("Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Keep sessions running when quitting", isOn: $settings.sessions.keepRunningOnQuit)
+                    .disabled(!settings.sessions.keepSessionsAlive)
+            } footer: {
+                Text("When off, quitting terminates every running terminal. You are asked once before quitting with live sessions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker("When closing a pane with a running program", selection: $settings.sessions.closePaneBehavior) {
+                    Text("Ask").tag(PaneCloseBehavior.ask)
+                    Text("Keep running in background").tag(PaneCloseBehavior.keepInBackground)
+                    Text("Terminate").tag(PaneCloseBehavior.terminate)
+                }
+                .disabled(!settings.sessions.keepSessionsAlive)
+            } footer: {
+                Text("Kept sessions appear under Background Sessions in the sidebar and can be re-attached or terminated from there.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Stepper(value: $settings.sessions.daemonIdleMinutes, in: 1...240) {
+                    Text("Background service exits after \(settings.sessions.daemonIdleMinutes) idle minutes")
+                }
+                Stepper(value: $settings.sessions.replayLogMiB, in: 1...256) {
+                    Text("Replay log limit: \(settings.sessions.replayLogMiB) MiB per session")
+                }
+            } header: {
+                Text("Service")
+            } footer: {
+                Text("Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let daemonStatus {
+                Section {
+                    Label(daemonStatus, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } header: {
+                    Text("Service Status")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .disabled(!settings.sessions.keepSessionsAlive)
     }
 }
 

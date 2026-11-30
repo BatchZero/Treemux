@@ -34,7 +34,7 @@ struct SingleWorktreeWindowView: View {
                         // dismiss and there is nothing to do here.
                         if workspace.activeWorktreePath == worktree.path.path,
                            let tabID = workspace.activeTabID {
-                            workspace.closeTab(tabID)
+                            workspace.requestCloseTab(tabID)
                         }
                     }
                 )

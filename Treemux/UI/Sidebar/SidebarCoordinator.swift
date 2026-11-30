@@ -98,10 +98,12 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let remoteGroups = store.remoteWorkspaceGroups
         let allWorkspaces = localWorkspaces + remoteGroups.flatMap(\.targets)
         let detached = store.detachedNodes
+        let background = SessionDaemonController.shared.backgroundSessions
         let fingerprint = Self.dataFingerprint(
             workspaces: allWorkspaces,
             remoteGroups: remoteGroups,
-            detached: detached
+            detached: detached,
+            backgroundSessions: background
         )
         let dataChanged = fingerprint != lastDataFingerprint
 
@@ -114,7 +116,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             // store-shape function while detach visibility is layered on top.
             let builtNodes = buildNodes(
                 localWorkspaces: localWorkspaces,
-                remoteGroups: remoteGroups
+                remoteGroups: remoteGroups,
+                backgroundSessions: background
             )
             rootNodes = Self.filterRootNodes(builtNodes, detached: store.detachedNodes)
             container?.reloadOutlineData()
@@ -170,10 +173,12 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     static func dataFingerprint(
         workspaces: [WorkspaceModel],
         remoteGroups: [(key: String, targets: [WorkspaceModel])],
-        detached: Set<DetachedNodeRef>
+        detached: Set<DetachedNodeRef>,
+        backgroundSessions: [SessionSummary] = []
     ) -> String {
         var parts: [String] = []
         parts.append(contentsOf: remoteGroups.map { "section:\($0.key)" })
+        parts.append(contentsOf: backgroundSessions.map { "bg:\($0.sessionID)|\($0.title ?? "-")" })
         // Include the detached set so tearing off / reattaching a node forces a
         // sidebar rebuild even when the underlying workspace data is unchanged.
         // Sorted by the stable autosave suffix for a set-order-independent hash.
@@ -206,6 +211,25 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     // MARK: - Build Nodes
 
     private func buildNodes(
+        localWorkspaces: [WorkspaceModel],
+        remoteGroups: [(key: String, targets: [WorkspaceModel])],
+        backgroundSessions: [SessionSummary] = []
+    ) -> [SidebarNodeItem] {
+        var nodes: [SidebarNodeItem] = []
+        if !backgroundSessions.isEmpty {
+            nodes.append(SidebarNodeItem(
+                kind: .backgroundSessions,
+                children: backgroundSessions.map { SidebarNodeItem(kind: .backgroundSession($0)) }
+            ))
+        }
+        nodes.append(contentsOf: workspaceNodes(
+            localWorkspaces: localWorkspaces,
+            remoteGroups: remoteGroups
+        ))
+        return nodes
+    }
+
+    private func workspaceNodes(
         localWorkspaces: [WorkspaceModel],
         remoteGroups: [(key: String, targets: [WorkspaceModel])]
     ) -> [SidebarNodeItem] {
@@ -280,6 +304,11 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         detached: Set<DetachedNodeRef>
     ) -> SidebarNodeItem? {
         switch node.kind {
+        case .backgroundSessions:
+            // Not detachable; children are passed through unchanged.
+            return rebuiltNode(node, detached: detached, keepWhenEmpty: true)
+        case .backgroundSession:
+            return node
         case .section(.remote(let key, _)):
             guard !detached.contains(.remoteGroup(key)) else { return nil }
             return rebuiltNode(node, detached: detached)
@@ -417,8 +446,16 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// worktrees) has at least one active TerminalTabController.
     private func activityIndicator(for node: SidebarNodeItem) -> SidebarIconActivityIndicator {
         switch node.kind {
-        case .section:
+        case .section, .backgroundSessions:
             return .none
+        case .backgroundSession(let summary):
+            guard let root = summary.programStatus?.records.first else { return .working }
+            switch root.state {
+            case .blocked: return .attention(.blocked)
+            case .error: return .attention(.error)
+            case .done: return .attention(.done)
+            case .working, .idle, .none: return .working
+            }
         case .workspace(let ws):
             return ws.sidebarActivityIndicator
         case .worktree(let ws, let wt):
@@ -435,12 +472,32 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
               let node = outlineView.item(atRow: row) as? SidebarNodeItem else { return }
 
         switch node.kind {
-        case .section:
+        case .section, .backgroundSessions:
             break
+        case .backgroundSession(let summary):
+            attachBackgroundSession(summary)
         case .workspace(let ws):
             store?.selectWorkspace(ws.id)
         case .worktree(_, let wt):
             store?.selectWorkspace(wt.id)
+        }
+    }
+
+    /// Opens a tab attached to a background session (in its bound workspace,
+    /// or the built-in terminal when the binding is unknown).
+    private func attachBackgroundSession(_ summary: SessionSummary) {
+        guard let store else { return }
+        if SessionDaemonController.shared.attachBackgroundSession(summary, in: store) { return }
+        guard let home = store.workspaces.first(where: { $0.isBuiltInDefaultTerminal }) else { return }
+        var rebound = summary
+        rebound.binding = DaemonSessionBinding(
+            workspaceID: home.id,
+            worktreePath: home.activeWorktreePath,
+            tabID: UUID(),
+            paneID: UUID()
+        )
+        if home.attachBackgroundSession(rebound) {
+            store.selectWorkspace(home.id)
         }
     }
 
@@ -468,6 +525,37 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let menu = NSMenu()
 
         switch node.kind {
+        case .backgroundSessions:
+            return nil
+
+        case .backgroundSession(let summary):
+            let attachItem = NSMenuItem(
+                title: String(localized: "Attach in New Tab"),
+                action: #selector(attachBackgroundSessionAction(_:)),
+                keyEquivalent: ""
+            )
+            attachItem.target = self
+            attachItem.representedObject = summary.sessionID.uuidString
+            menu.addItem(attachItem)
+            menu.addItem(.separator())
+            let copyItem = NSMenuItem(
+                title: String(localized: "Copy Session ID"),
+                action: #selector(copyBackgroundSessionID(_:)),
+                keyEquivalent: ""
+            )
+            copyItem.target = self
+            copyItem.representedObject = summary.sessionID.uuidString
+            menu.addItem(copyItem)
+            let terminateItem = NSMenuItem(
+                title: String(localized: "Terminate"),
+                action: #selector(terminateBackgroundSession(_:)),
+                keyEquivalent: ""
+            )
+            terminateItem.target = self
+            terminateItem.representedObject = summary.sessionID.uuidString
+            menu.addItem(terminateItem)
+            return menu
+
         case .section(.remote(let groupKey, _)):
             // Remote server section: a single "Open in New Window" item to tear
             // the whole section off into its own window.
@@ -588,6 +676,24 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     // MARK: - Context Menu Actions
 
+    @objc private func attachBackgroundSessionAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let id = UUID(uuidString: raw),
+              let summary = SessionDaemonController.shared.sessions[id] else { return }
+        attachBackgroundSession(summary)
+    }
+
+    @objc private func copyBackgroundSessionID(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(raw, forType: .string)
+    }
+
+    @objc private func terminateBackgroundSession(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        Task { await SessionDaemonController.shared.kill(id) }
+    }
+
     @objc private func changeWorkspaceIcon(_ sender: NSMenuItem) {
         guard let wsID = sender.representedObject as? UUID else { return }
         store?.sidebarIconCustomizationRequest = SidebarIconCustomizationRequest(
@@ -674,15 +780,16 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         proposedItem item: Any?,
         proposedChildIndex index: Int
     ) -> (rootIndex: Int, groupIndex: Int)? {
+        let fixedLeading = fixedLeadingRootCount
         let rootIndex: Int
         if let targetNode = item as? SidebarNodeItem {
             guard case .section(.remote) = targetNode.kind,
                   let targetRootIndex = rootNodes.firstIndex(where: { $0 === targetNode }) else {
                 return nil
             }
-            rootIndex = index <= 0 ? targetRootIndex : targetRootIndex + 1
+            rootIndex = (index <= 0 ? targetRootIndex : targetRootIndex + 1) - fixedLeading
         } else {
-            rootIndex = index == -1 ? rootNodes.count : index
+            rootIndex = (index == -1 ? rootNodes.count : index) - fixedLeading
         }
 
         let sections = rootNodes.compactMap { node -> SidebarSection? in
@@ -728,6 +835,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         // `draggingSession(endedAt:)`) AND the legacy reorder payload (read by
         // `validateDrop`/`acceptDrop` below) so in-list reordering keeps working.
         switch node.kind {
+        case .backgroundSessions, .backgroundSession:
+            return nil
         case .section(.remote(let groupKey, _)):
             // Reorder payload (remote-group key) + detach ref.
             return DetachPasteboardItem(
@@ -813,10 +922,18 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             // Only allow drop within the same section
             return sourceSection.persistenceKey == targetSection.persistenceKey ? .move : []
         } else {
-            // No sections — flat mode, drop at root level only
-            guard item == nil else { return [] }
+            // No sections — flat mode, drop at root level only. The pinned
+            // background-sessions header (if any) is never a drop target.
+            guard item == nil, index >= fixedLeadingRootCount else { return [] }
+            outlineView.setDropItem(nil, dropChildIndex: max(index, fixedLeadingRootCount))
             return .move
         }
+    }
+
+    /// Number of non-workspace root nodes pinned at the top (background header).
+    private var fixedLeadingRootCount: Int {
+        if case .backgroundSessions = rootNodes.first?.kind { return 1 }
+        return 0
     }
 
     func outlineView(
@@ -839,6 +956,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
               let draggedID = UUID(uuidString: payload) else { return false }
 
         let hasSections = rootNodes.contains { if case .section = $0.kind { return true }; return false }
+        let fixedLeading = fixedLeadingRootCount
 
         if hasSections {
             guard let sectionNode = item as? SidebarNodeItem,
@@ -860,15 +978,16 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             }
             return true
         } else {
-            // Flat mode — local only
+            // Flat mode — local only. Outline indices are shifted by the
+            // pinned background-sessions header.
             guard item == nil else { return false }
             guard let sourceIndex = rootNodes.firstIndex(where: {
                 if case .workspace(let ws) = $0.kind { return ws.id == draggedID }
                 return false
             }) else { return false }
 
-            let destination = index == -1 ? rootNodes.count : index
-            store?.moveLocalWorkspace(from: IndexSet(integer: sourceIndex), to: destination)
+            let destination = (index == -1 ? rootNodes.count : index) - fixedLeading
+            store?.moveLocalWorkspace(from: IndexSet(integer: sourceIndex - fixedLeading), to: destination)
             return true
         }
     }
@@ -900,17 +1019,17 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let node = item as? SidebarNodeItem else { return 36 }
         switch node.kind {
-        case .section: return 24
+        case .section, .backgroundSessions: return 24
         case .workspace: return 36
-        case .worktree: return 28
+        case .worktree, .backgroundSession: return 28
         }
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         guard let node = item as? SidebarNodeItem else { return false }
         switch node.kind {
-        case .section: return false
-        case .workspace, .worktree: return true
+        case .section, .backgroundSessions: return false
+        case .workspace, .worktree, .backgroundSession: return true
         }
     }
 
@@ -940,8 +1059,10 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         refreshVisibleRows(on: outlineView)
 
         switch node.kind {
-        case .section:
+        case .section, .backgroundSessions:
             break
+        case .backgroundSession(let summary):
+            attachBackgroundSession(summary)
         case .workspace(let ws):
             store?.selectWorkspace(ws.id)
         case .worktree(_, let wt):
