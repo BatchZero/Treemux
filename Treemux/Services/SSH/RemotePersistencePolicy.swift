@@ -396,6 +396,9 @@ final class RemoteServerInstaller {
         process.standardOutput = output
         process.standardError = output
         process.standardInput = FileHandle.nullDevice
+        // Both streams share one pipe and the alert shows the text verbatim: a
+        // coverage-instrumented helper must not prefix "LLVM Profile Error".
+        process.environment = DaemonLauncher.helperEnvironment(ProcessInfo.processInfo.environment)
         isInstalling = true
         running = process
         process.terminationHandler = { [weak self] process in

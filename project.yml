@@ -35,6 +35,12 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5"
+    # Xcode 26 defaults this to YES, which instruments every Debug build with
+    # LLVM's profile runtime: the binaries grow by about a quarter and try to dump
+    # `default.profraw` into the cwd on exit (a GUI-launched helper gets
+    # "Read-only file system" noise). Release builds were never affected.
+    # A scheme's "Gather coverage data" still overrides this when needed.
+    ENABLE_CODE_COVERAGE: "NO"
     MARKETING_VERSION: "0.0.30"
     CURRENT_PROJECT_VERSION: "30"
 

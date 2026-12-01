@@ -13,3 +13,5 @@ dist/
 .superpowers/sdd/
 .superpowers/
 .linux-helper/
+# LLVM profiles dumped by coverage-instrumented Debug builds
+*.profraw

@@ -462,7 +462,7 @@ final class SessionDaemonController {
         guard let helper = helperPathProvider() else { return nil }
         return TerminalLaunchConfiguration(
             workingDirectory: workingDirectory,
-            environment: baseEnvironment,
+            environment: DaemonLauncher.helperEnvironment(baseEnvironment),
             command: TerminalCommandDefinition(
                 executablePath: helper,
                 // The helper must resolve the same state directory as the GUI

@@ -19,6 +19,23 @@ enum DaemonLauncher {
     static let attachArgument = "attach"
     static let serverArgument = "server"
 
+    /// Added to the environment of every helper process the GUI starts.
+    ///
+    /// A build with code coverage on instruments the helper with LLVM's
+    /// profile runtime, which writes `default.profraw` into the working
+    /// directory on exit. The GUI starts helper processes from `/` (read-only:
+    /// the write fails and "LLVM Profile Error" noise lands in the install
+    /// alert and the server log) or from the terminal's cwd (littering
+    /// `.profraw` files in the user's projects). `/dev/null` silences the
+    /// runtime whatever the build settings; it is never passed on to the
+    /// shells the daemon spawns (they get their environment from the GUI).
+    static let profileSilencingEnvironment: [String: String] = ["LLVM_PROFILE_FILE": "/dev/null"]
+
+    /// `base` plus `profileSilencingEnvironment`.
+    static func helperEnvironment(_ base: [String: String]) -> [String: String] {
+        base.merging(profileSilencingEnvironment) { _, override in override }
+    }
+
     enum LaunchError: Error, Equatable {
         case helperMissing
         case spawnFailed(Int32)
@@ -94,14 +111,16 @@ enum DaemonLauncher {
         argv.append(nil)
         defer { argv.forEach { free($0) } }
 
-        var environment = ProcessInfo.processInfo.environment
-        environment["TREEMUX_SERVER"] = "1"
+        let environment = ProcessInfo.processInfo.environment
         // The daemon must not inherit a controlling terminal or the GUI's
         // process group; keep only what it needs to find shells and ssh.
         let allowedKeys: Set<String> = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"]
         var envp: [UnsafeMutablePointer<CChar>?] = environment
             .filter { allowedKeys.contains($0.key) }
             .map { strdup("\($0.key)=\($0.value)") }
+        // Added after the filter (neither key is in `allowedKeys`): the marker
+        // that tells the server it was launched by the GUI, not by hand.
+        envp += helperEnvironment(["TREEMUX_SERVER": "1"]).map { strdup("\($0.key)=\($0.value)") }
         envp.append(nil)
         defer { envp.forEach { free($0) } }
 
