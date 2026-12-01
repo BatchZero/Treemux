@@ -190,6 +190,13 @@ final class DaemonMessageCodingTests: XCTestCase {
         try roundTrip(KillMessage(sessionID: sessionID))
     }
 
+    func testStopRoundTrip() throws {
+        try roundTrip(StopMessage(ifIdle: false))
+        try roundTrip(StopMessage(ifIdle: true))
+        // The wire form spells the flag out, so an older peer never has to guess.
+        XCTAssertEqual(try jsonObject(StopMessage(ifIdle: true))["ifIdle"] as? Bool, true)
+    }
+
     // MARK: - Liveness
 
     func testPingPongRoundTrip() throws {

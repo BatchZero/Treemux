@@ -231,8 +231,6 @@ struct SessionSettings: Codable, Equatable {
     var keepSessionsAlive: Bool = true
     /// Keep daemon sessions running when Treemux quits (otherwise kill them).
     var keepRunningOnQuit: Bool = true
-    /// One-time explanation shown before the first quit with live sessions.
-    var showQuitHint: Bool = true
     /// Daemon exits after this many idle minutes (no live sessions, no clients).
     var daemonIdleMinutes: Int = 10
     /// Per-session replay log cap (MiB).
@@ -243,18 +241,50 @@ struct SessionSettings: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case keepSessionsAlive, keepRunningOnQuit, showQuitHint, daemonIdleMinutes, replayLogMiB, remotePersistence
+        case keepSessionsAlive, keepRunningOnQuit, daemonIdleMinutes, replayLogMiB, remotePersistence
     }
 
     /// Every key is optional on decode so settings files written before the
-    /// daemon existed (or by a newer/older build) load with defaults.
+    /// daemon existed (or by a newer/older build) load with defaults; keys that
+    /// no longer exist (`showQuitHint`, `closePaneBehavior`) are ignored.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         keepSessionsAlive = try c.decodeIfPresent(Bool.self, forKey: .keepSessionsAlive) ?? true
         keepRunningOnQuit = try c.decodeIfPresent(Bool.self, forKey: .keepRunningOnQuit) ?? true
-        showQuitHint = try c.decodeIfPresent(Bool.self, forKey: .showQuitHint) ?? true
         daemonIdleMinutes = try c.decodeIfPresent(Int.self, forKey: .daemonIdleMinutes) ?? 10
         replayLogMiB = try c.decodeIfPresent(Int.self, forKey: .replayLogMiB) ?? 16
         remotePersistence = try c.decodeIfPresent(RemotePersistenceMode.self, forKey: .remotePersistence) ?? .ask
+    }
+}
+
+/// What happens to the daemon's sessions when the app quits.
+///
+/// Quitting is a detach, never a question: terminal processes are owned by the
+/// session daemon and come back in their panes on the next launch, so nothing
+/// is asked and nothing is killed unless a setting or an explicit request says
+/// so (Rex's model; the one-time "sessions keep running" alert is gone).
+enum QuitSessionsDecision: Equatable {
+    /// The daemon is off (master switch): libghostty owns every PTY and they
+    /// end with the process, as before the daemon existed.
+    case daemonDisabled
+    /// Sessions survive the quit; the daemon is asked to exit if nothing is left.
+    case leaveRunning
+    /// Terminate the attached sessions before the process goes.
+    case killAttached
+}
+
+enum QuitSessionsPolicy {
+    /// `restoreLastSession` off ("blank window") has nothing to re-attach to on
+    /// the next launch, so keeping processes alive would only hide them.
+    /// `terminateAllRequested` is the explicit "Quit and Terminate All".
+    static func decide(
+        settings: SessionSettings,
+        daemonEnabled: Bool,
+        restoreLastSession: Bool,
+        terminateAllRequested: Bool
+    ) -> QuitSessionsDecision {
+        guard daemonEnabled else { return .daemonDisabled }
+        guard settings.keepRunningOnQuit, restoreLastSession, !terminateAllRequested else { return .killAttached }
+        return .leaveRunning
     }
 }

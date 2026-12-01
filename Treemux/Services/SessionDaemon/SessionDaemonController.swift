@@ -397,9 +397,16 @@ final class SessionDaemonController {
         }
     }
 
-    /// Number of attached sessions the daemon last reported as alive.
-    var attachedAliveCount: Int {
-        attachedSessionIDs.filter { sessions[$0]?.alive ?? true }.count
+    /// Quit path, fire-and-forget like `killAllAttachedSync()`: asks the daemon
+    /// to exit if nothing is using it (no alive session, no other control
+    /// client), so quitting with nothing left running never leaves a server
+    /// behind. A daemon that still has work on its hands simply keeps running
+    /// and the sessions come back on the next launch. Daemons too old for the
+    /// `STOP` frame (no `stop-if-idle` feature) fall back to their idle timer.
+    func stopIfIdleSync() {
+        guard let client, client.isConnected, client.supports(feature: "stop-if-idle") else { return }
+        let payload = (try? DaemonMessageCoding.encode(StopMessage(ifIdle: true))) ?? Data()
+        client.send(DaemonFrame(type: .stop, payload: payload))
     }
 
     /// Applies configuration from settings (called by the store on change).

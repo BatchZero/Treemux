@@ -62,59 +62,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = prompt.informative
             let quit = alert.addButton(withTitle: String(localized: "Quit Anyway", bundle: L10n.bundle))
             quit.hasDestructiveAction = true
+            // Return = Cancel (prevents an accidental quit). The first button
+            // is the default unless its key equivalent is cleared.
+            quit.keyEquivalent = ""
             let cancel = alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
-            cancel.keyEquivalent = "\r" // Return = Cancel, prevents accidental quit
-            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+            cancel.keyEquivalent = "\r"
+            if alert.runModal() != .alertFirstButtonReturn {
+                terminateAllOnQuit = false
+                return .terminateCancel
+            }
         }
-        return backgroundSessionsQuitDecision(store: store)
+        settleDaemonSessionsOnQuit(store: store)
+        return .terminateNow
     }
 
-    /// Terminal processes owned by the session daemon outlive the GUI. The
-    /// first time the user quits with live sessions, explain that and offer
-    /// "terminate all"; afterwards honour the saved preference silently.
-    /// Closing the attach clients never signals the sessions (EOF = detach).
-    private func backgroundSessionsQuitDecision(store: WorkspaceStore) -> NSApplication.TerminateReply {
-        let daemon = SessionDaemonController.shared
-        guard daemon.configuration.enabled else {
-            return .terminateNow
-        }
-        let settings = store.settings.sessions
-        let live = daemon.attachedAliveCount
-        // Without a restored layout there is nothing to re-attach to on the
-        // next launch, so "blank window" mode never keeps processes alive.
-        guard settings.keepRunningOnQuit, store.settings.startup.restoreLastSession else {
-            daemon.killAllAttachedSync()
-            return .terminateNow
-        }
-        guard live > 0, settings.showQuitHint else { return .terminateNow }
+    /// Set by "Quit and Terminate All" (the Option alternate of Quit) so the
+    /// next quit kills every attached session regardless of the preference.
+    private var terminateAllOnQuit = false
 
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = String.localizedStringWithFormat(
-            String(localized: "%lld session(s) will keep running in the background.", bundle: L10n.bundle), live)
-        alert.informativeText = String(localized: "Terminal processes are owned by the Treemux session daemon and survive quitting. They are still running in their panes when Treemux starts again. This message is shown once.", bundle: L10n.bundle)
-        alert.addButton(withTitle: String(localized: "Quit", bundle: L10n.bundle))
-        let terminateAll = alert.addButton(withTitle: String(localized: "Quit and Terminate All", bundle: L10n.bundle))
-        terminateAll.hasDestructiveAction = true
-        let cancel = alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
-        cancel.keyEquivalent = "\r"
-        // Only persist "shown" once the user actually quits (cancel keeps the hint).
-        let response = alert.runModal()
-        switch response {
-        case .alertFirstButtonReturn:
-            var settings = store.settings
-            settings.sessions.showQuitHint = false
-            store.updateSettings(settings)
-            return .terminateNow
-        case .alertSecondButtonReturn:
-            var settings = store.settings
-            settings.sessions.showQuitHint = false
-            store.updateSettings(settings)
-            daemon.killAllAttachedSync()
-            return .terminateNow
-        default:
-            return .terminateCancel
-        }
+    /// Terminal processes owned by the session daemon outlive the GUI, so
+    /// quitting is a detach and nothing is asked. Afterwards the daemon is
+    /// asked to exit if nothing is left running, so an idle server never
+    /// lingers until its idle timer (see `stopIfIdleSync()`).
+    private func settleDaemonSessionsOnQuit(store: WorkspaceStore) {
+        let daemon = SessionDaemonController.shared
+        let decision = QuitSessionsPolicy.decide(
+            settings: store.settings.sessions,
+            daemonEnabled: daemon.configuration.enabled,
+            restoreLastSession: store.settings.startup.restoreLastSession,
+            terminateAllRequested: terminateAllOnQuit
+        )
+        terminateAllOnQuit = false
+        if decision == .killAttached { daemon.killAllAttachedSync() }
+        if decision != .daemonDisabled { daemon.stopIfIdleSync() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -182,6 +162,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: String(localized: "Show All", bundle: L10n.bundle), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: String(localized: "Quit Treemux", bundle: L10n.bundle), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // Holding Option reveals "Quit and Terminate All": the explicit way to
+        // end every session, kept apart from quitting itself.
+        let quitAllItem = NSMenuItem(title: String(localized: "Quit and Terminate All", bundle: L10n.bundle), action: #selector(quitAndTerminateAll), keyEquivalent: "q")
+        quitAllItem.keyEquivalentModifierMask = [.command, .option]
+        quitAllItem.isAlternate = true
+        quitAllItem.target = self
+        appMenu.addItem(quitAllItem)
         let appMenuItem = NSMenuItem()
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
@@ -327,6 +314,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         store?.showSettings = true
+    }
+
+    @objc private func quitAndTerminateAll() {
+        terminateAllOnQuit = true
+        NSApp.terminate(nil)
     }
 
     @objc private func openProject() {

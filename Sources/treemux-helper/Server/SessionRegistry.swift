@@ -142,6 +142,12 @@ final class SessionRegistry {
         entries().filter { $0.session.isAlive }.count
     }
 
+    /// Whether every alive session is already terminating (see
+    /// `DaemonSession.isTerminating`); true when nothing is alive.
+    var allAliveAreTerminating: Bool {
+        entries().filter { $0.session.isAlive }.allSatisfy { $0.session.isTerminating }
+    }
+
     /// Live sessions plus recently dead ones, newest activity first.
     func summaries() -> [SessionSummary] {
         let list = entries()

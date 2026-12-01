@@ -45,6 +45,8 @@ enum DaemonFrameType: UInt8, Codable, Sendable {
     case list = 0x40
     case sessions = 0x41
     case kill = 0x42
+    /// Shut the server down (`StopMessage`); advertised as feature `stop-if-idle`.
+    case stop = 0x43
 
     // Liveness
     case ping = 0x50

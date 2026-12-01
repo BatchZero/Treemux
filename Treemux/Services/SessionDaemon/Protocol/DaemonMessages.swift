@@ -256,6 +256,18 @@ struct KillMessage: Codable, Equatable, Sendable {
     var sessionID: UUID
 }
 
+/// `STOP` — shut the server down (every alive session ends). With `ifIdle`
+/// the server only goes when nothing uses it — no alive session and no other
+/// control client — and refuses with `in_use` otherwise, so a GUI that quits
+/// can ask for a clean exit without ending what the user left running.
+struct StopMessage: Codable, Equatable, Sendable {
+    var ifIdle: Bool
+
+    init(ifIdle: Bool = false) {
+        self.ifIdle = ifIdle
+    }
+}
+
 // MARK: - Liveness
 
 /// `PING`

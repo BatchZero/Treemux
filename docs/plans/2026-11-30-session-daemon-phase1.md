@@ -1,5 +1,7 @@
 # Phase 1 — 本地会话守护进程 MVP + OSC 7501（设计与实现记录）
 
+> **2026-12-01 更新（D5，学 Rex）**：Q1 的"首次退出弹一次性说明"已移除——退出即 detach，不弹窗；退出时向守护进程发 `STOP {ifIdle}`，没有存活会话就立即退出。"退出并终止全部"改为 App 菜单里 Quit 的 Option 备选项（⌥⌘Q）。见 `docs/plans/2026-12-01-quit-like-rex.md`。
+
 > **2026-11-30 更新（W2，决策 D2 / D3）**：本文中"后台会话"侧边栏分组、启动横幅、关闭面板的"保留在后台 / 询问"策略与 `closePaneBehavior` 设置、`SessionBackendConfiguration.daemonCommand` 均已移除；关闭面板 / 标签一律终止进程。attach 客户端意外掉线改为自动重连（W3）。以 `docs/plans/2026-11-30-session-persistence-handoff.md` 为准。
 
 - 日期：2026-11-30
