@@ -22,8 +22,8 @@ struct SingleWorktreeWindowView: View {
             if commandContext?.activeTab?.kind == .fileBrowser,
                let controller = commandContext?.activeFileBrowserController {
                 FileBrowserTabContentView(controller: controller)
-            } else if let controller = commandContext?.activeSessionController
-                        ?? workspace.sessionController(forWorktreePathReadOnly: worktree.path.path) {
+            } else if let controller = commandContext?.existingActiveSessionController
+                        ?? workspace.existingSessionController(forWorktreePathReadOnly: worktree.path.path) {
                 WorkspaceSessionDetailView(
                     controller: controller,
                     onCloseTab: {
@@ -38,6 +38,16 @@ struct SingleWorktreeWindowView: View {
                         }
                     }
                 )
+            } else if (commandContext?.activeTab ?? workspace.activeTab(forWorktreePathReadOnly: worktree.path.path))?.kind == .terminal {
+                // The active terminal tab has no controller yet (first render of
+                // this window). Resolving the creating accessor from `body`
+                // would start sessions mid-update and crash AttributeGraph, so
+                // create it on the next run-loop turn and re-render then.
+                Color.clear
+                    .task {
+                        _ = commandContext?.activeSessionController
+                            ?? workspace.sessionController(forWorktreePathReadOnly: worktree.path.path)
+                    }
             } else {
                 ContentUnavailableView(
                     String(localized: "No Terminal Session", bundle: L10n.bundle),
