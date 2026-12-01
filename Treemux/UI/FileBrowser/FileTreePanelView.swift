@@ -149,7 +149,7 @@ struct FileTreePanelView: View {
         } message: {
             if let request = controller.pendingUpload {
                 Text(String.localizedStringWithFormat(
-                    String(localized: "Upload to: %@"),
+                    String(localized: "Upload to: %@", bundle: L10n.bundle),
                     request.destination
                 ))
             }
@@ -177,7 +177,7 @@ struct FileTreePanelView: View {
         } message: {
             if let conflict = controller.transferCoordinator?.pendingConflict {
                 Text(String.localizedStringWithFormat(
-                    String(localized: "A destination item already exists at %@."),
+                    String(localized: "A destination item already exists at %@.", bundle: L10n.bundle),
                     conflict.destinationPath
                 ))
             }
@@ -371,7 +371,7 @@ private struct FileTreeErrorBanner: View {
                         Image(systemName: "lock")
                             .foregroundStyle(.orange)
                         Text(String.localizedStringWithFormat(
-                            String(localized: "Cannot connect to %@"), host))
+                            String(localized: "Cannot connect to %@", bundle: L10n.bundle), host))
                             .font(.system(size: 11, weight: .medium))
                     }
                     HStack(spacing: 6) {
@@ -661,7 +661,7 @@ private struct FileTransferProgressView: View {
             )
             .tint(theme.accentColor)
             Text(String.localizedStringWithFormat(
-                String(localized: "%lld completed, %lld failed"),
+                String(localized: "%lld completed, %lld failed", bundle: L10n.bundle),
                 Int64(coordinator.summary.completedItems),
                 Int64(coordinator.summary.failedItems)
             ))
@@ -685,7 +685,7 @@ private struct FileTransferSummaryView: View {
                 .font(.headline)
                 .foregroundStyle(theme.textPrimary)
             Text(String.localizedStringWithFormat(
-                String(localized: "%lld completed, %lld skipped, %lld failed, %lld cancelled"),
+                String(localized: "%lld completed, %lld skipped, %lld failed, %lld cancelled", bundle: L10n.bundle),
                 Int64(summary.completedItems),
                 Int64(summary.skippedItems),
                 Int64(summary.failedItems),

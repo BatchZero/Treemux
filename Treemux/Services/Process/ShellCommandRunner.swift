@@ -16,7 +16,7 @@ enum ShellCommandError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .timedOut(let seconds):
-            return "Command timed out after \(Int(seconds)) seconds"
+            return String(localized: "Command timed out after \(Int(seconds)) seconds", bundle: L10n.bundle)
         }
     }
 }

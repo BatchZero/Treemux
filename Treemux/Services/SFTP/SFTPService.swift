@@ -25,25 +25,25 @@ enum SFTPServiceError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConnected:
-            return "Not connected to SFTP server"
+            return String(localized: "Not connected to SFTP server", bundle: L10n.bundle)
         case .noAuthMethodAvailable:
-            return "No SSH authentication method available (no identity file specified and no default key found)"
+            return String(localized: "No SSH authentication method available (no identity file specified and no default key found)", bundle: L10n.bundle)
         case .keyFileNotFound(let path):
-            return "SSH key file not found: \(path)"
+            return String(localized: "SSH key file not found: \(path)", bundle: L10n.bundle)
         case .unsupportedKeyType(let type):
-            return "Unsupported SSH key type: \(type)"
+            return String(localized: "Unsupported SSH key type: \(type)", bundle: L10n.bundle)
         case .authenticationFailed:
-            return "SSH authentication failed"
+            return String(localized: "SSH authentication failed", bundle: L10n.bundle)
         case .connectionLost(let detail):
-            return "SSH connection lost: \(detail)"
+            return String(localized: "SSH connection lost: \(detail)", bundle: L10n.bundle)
         case .notFound(let path):
-            return "Remote item not found: \(path)"
+            return String(localized: "Remote item not found: \(path)", bundle: L10n.bundle)
         case .atomicOverwriteUnsupported:
-            return String(localized: "Remote server cannot safely replace this file.")
+            return String(localized: "Remote server cannot safely replace this file.", bundle: L10n.bundle)
         case .commandFailed(let detail):
-            return "SSH command failed: \(detail)"
+            return String(localized: "SSH command failed: \(detail)", bundle: L10n.bundle)
         case .commandTimedOut(let seconds):
-            return "SSH command timed out after \(Int(seconds))s"
+            return String(localized: "SSH command timed out after \(Int(seconds))s", bundle: L10n.bundle)
         }
     }
 }

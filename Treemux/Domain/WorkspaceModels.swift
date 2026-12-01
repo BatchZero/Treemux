@@ -885,12 +885,12 @@ final class WorkspaceModel: Identifiable {
         let alert = NSAlert()
         let name = URL(fileURLWithPath: subTab.path).lastPathComponent
         alert.messageText = String.localizedStringWithFormat(
-            String(localized: "%@ has unsaved changes."), name)
-        alert.informativeText = String(localized: "Save changes before closing?")
+            String(localized: "%@ has unsaved changes.", bundle: L10n.bundle), name)
+        alert.informativeText = String(localized: "Save changes before closing?", bundle: L10n.bundle)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Save"))
-        alert.addButton(withTitle: String(localized: "Don't Save"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Save", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Don't Save", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         let response = alert.runModal()
         switch response {
         case .alertFirstButtonReturn: // Save
@@ -903,7 +903,7 @@ final class WorkspaceModel: Identifiable {
                     self.pendingTabCloseIDs.removeAll()
                     self.isProcessingTabCloseRequest = false
                     let err = NSAlert()
-                    err.messageText = String(localized: "Save failed")
+                    err.messageText = String(localized: "Save failed", bundle: L10n.bundle)
                     err.informativeText = error.localizedDescription
                     err.runModal()
                 }
@@ -955,7 +955,7 @@ final class WorkspaceModel: Identifiable {
                     self.pendingTabCloseIDs.removeAll()
                     self.isProcessingTabCloseRequest = false
                     let err = NSAlert()
-                    err.messageText = String(localized: "Save failed")
+                    err.messageText = String(localized: "Save failed", bundle: L10n.bundle)
                     err.informativeText = error.localizedDescription
                     err.runModal()
                     return  // abort batch close on first failure

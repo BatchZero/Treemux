@@ -166,12 +166,12 @@ final class AgentActivityCoordinator {
             let code = request.exitCode.map { Int($0) } ?? -1
             let duration = request.duration ?? 0
             let body = code >= 0
-                ? String.localizedStringWithFormat(String(localized: "Exit code %lld, duration %.1f s"), code, duration)
-                : String.localizedStringWithFormat(String(localized: "Duration %.1f s"), duration)
-            return (String(localized: "Command finished"), body)
+                ? String.localizedStringWithFormat(String(localized: "Exit code %lld, duration %.1f s", bundle: L10n.bundle), code, duration)
+                : String.localizedStringWithFormat(String(localized: "Duration %.1f s", bundle: L10n.bundle), duration)
+            return (String(localized: "Command finished", bundle: L10n.bundle), body)
         case .blocked:
-            let name = tool?.descriptor.displayName ?? String(localized: "Agent")
-            return (request.title.isEmpty ? String.localizedStringWithFormat(String(localized: "%@ needs your attention"), name) : request.title,
+            let name = tool?.descriptor.displayName ?? String(localized: "Agent", bundle: L10n.bundle)
+            return (request.title.isEmpty ? String.localizedStringWithFormat(String(localized: "%@ needs your attention", bundle: L10n.bundle), name) : request.title,
                     request.body ?? "")
         case .done, .error:
             return (request.title, request.body ?? "")

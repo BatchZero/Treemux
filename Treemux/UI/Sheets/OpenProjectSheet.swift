@@ -85,7 +85,7 @@ struct OpenProjectSheet: View {
                 .foregroundStyle(.secondary)
 
             HStack {
-                Text(localPath?.path ?? String(localized: "No folder selected"))
+                Text(localPath?.path ?? String(localized: "No folder selected", bundle: L10n.bundle))
                     .foregroundStyle(localPath == nil ? .secondary : .primary)
                     .lineLimit(1)
                     .truncationMode(.middle)

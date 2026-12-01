@@ -19,7 +19,7 @@ struct BatchUnsavedChangesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Text(String.localizedStringWithFormat(
-                String(localized: "%lld files have unsaved changes:"),
+                String(localized: "%lld files have unsaved changes:", bundle: L10n.bundle),
                 dirtyRelativePaths.count))
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)

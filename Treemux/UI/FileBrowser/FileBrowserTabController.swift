@@ -576,7 +576,7 @@ final class FileBrowserTabController {
                     return false
                 }
                 if identity == targetIdentity {
-                    symlinkErrorsByPath[path] = String(localized: "This symbolic link points to an ancestor, so expansion was stopped.")
+                    symlinkErrorsByPath[path] = String(localized: "This symbolic link points to an ancestor, so expansion was stopped.", bundle: L10n.bundle)
                     return false
                 }
             }
@@ -586,7 +586,7 @@ final class FileBrowserTabController {
         } catch {
             if isExpansionRequestCurrent(
                 path: path, generation: generation, expansionToken: expansionToken) {
-                symlinkErrorsByPath[path] = String(localized: "The symbolic link could not be expanded.")
+                symlinkErrorsByPath[path] = String(localized: "The symbolic link could not be expanded.", bundle: L10n.bundle)
             }
             return false
         }
@@ -653,15 +653,15 @@ final class FileBrowserTabController {
     private func symlinkErrorMessage(for resolution: SymlinkTargetResolution) -> String {
         switch resolution {
         case .directory:
-            return String(localized: "The symbolic link could not be expanded.")
+            return String(localized: "The symbolic link could not be expanded.", bundle: L10n.bundle)
         case .file:
             return ""
         case .broken:
-            return String(localized: "The symbolic link target no longer exists.")
+            return String(localized: "The symbolic link target no longer exists.", bundle: L10n.bundle)
         case .inaccessible:
-            return String(localized: "The symbolic link target cannot be read.")
+            return String(localized: "The symbolic link target cannot be read.", bundle: L10n.bundle)
         case .unresolved:
-            return String(localized: "The symbolic link target could not be resolved.")
+            return String(localized: "The symbolic link target could not be resolved.", bundle: L10n.bundle)
         }
     }
 
@@ -796,8 +796,8 @@ final class FileBrowserTabController {
         guard FileTransferPresentation.canDownload(node, isRemote: isRemote),
               !isTransferActive else { return }
         let panel = NSOpenPanel()
-        panel.title = String(localized: "Choose Download Destination")
-        panel.prompt = String(localized: "Download")
+        panel.title = String(localized: "Choose Download Destination", bundle: L10n.bundle)
+        panel.prompt = String(localized: "Download", bundle: L10n.bundle)
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -897,12 +897,12 @@ final class FileBrowserTabController {
     /// Returns a localized error message for an invalid name, or nil if valid.
     func validateNewEntryName(_ name: String, in directory: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return String(localized: "Name cannot be empty") }
-        if trimmed.contains("/") { return String(localized: "Name cannot contain a slash") }
+        if trimmed.isEmpty { return String(localized: "Name cannot be empty", bundle: L10n.bundle) }
+        if trimmed.contains("/") { return String(localized: "Name cannot contain a slash", bundle: L10n.bundle) }
         let siblings = (directory == rootPath) ? rootChildren : (childrenByPath[directory] ?? [])
         if siblings.contains(where: { $0.name == trimmed }) {
             return String.localizedStringWithFormat(
-                String(localized: "An item named \"%@\" already exists"), trimmed)
+                String(localized: "An item named \"%@\" already exists", bundle: L10n.bundle), trimmed)
         }
         return nil
     }
@@ -923,7 +923,7 @@ final class FileBrowserTabController {
             }
         } catch {
             newEntryDraft?.errorMessage = String.localizedStringWithFormat(
-                String(localized: "Could not create \"%@\""), trimmed)
+                String(localized: "Could not create \"%@\"", bundle: L10n.bundle), trimmed)
             return
         }
         newEntryDraft = nil
@@ -1252,12 +1252,12 @@ final class FileBrowserTabController {
         let alert = NSAlert()
         let name = URL(fileURLWithPath: path).lastPathComponent
         alert.messageText = String.localizedStringWithFormat(
-            String(localized: "%@ has unsaved changes."), name)
-        alert.informativeText = String(localized: "Save changes before closing?")
+            String(localized: "%@ has unsaved changes.", bundle: L10n.bundle), name)
+        alert.informativeText = String(localized: "Save changes before closing?", bundle: L10n.bundle)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Save"))
-        alert.addButton(withTitle: String(localized: "Don't Save"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Save", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Don't Save", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         let response = alert.runModal()
         switch response {
         case .alertFirstButtonReturn: // Save
@@ -1268,7 +1268,7 @@ final class FileBrowserTabController {
                     closeSubTabImmediate(id)
                 } catch {
                     let err = NSAlert()
-                    err.messageText = String(localized: "Save failed")
+                    err.messageText = String(localized: "Save failed", bundle: L10n.bundle)
                     err.informativeText = error.localizedDescription
                     err.runModal()
                 }

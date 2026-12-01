@@ -36,7 +36,7 @@ enum TreemuxKeyboardShortcuts {
     /// Returns the display string for an action's current shortcut.
     static func displayString(for action: ShortcutAction, in settings: AppSettings) -> String {
         guard let shortcut = effectiveShortcut(for: action, in: settings) else {
-            return String(localized: "Not Set")
+            return String(localized: "Not Set", bundle: L10n.bundle)
         }
         return shortcut.displayString
     }

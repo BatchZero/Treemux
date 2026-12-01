@@ -47,7 +47,7 @@ struct DetachedRootView: View {
     /// is on screen).
     private var missingNodeView: some View {
         ContentUnavailableView(
-            String(localized: "This project is no longer available."),
+            String(localized: "This project is no longer available.", bundle: L10n.bundle),
             systemImage: "exclamationmark.triangle"
         )
     }

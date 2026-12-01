@@ -14,12 +14,12 @@ enum FileBrowserError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notFound(let p): return "File not found: \(p)"
-        case .notReadable(let p): return "Cannot read file: \(p)"
-        case .notWritable(let p): return "Cannot write file: \(p)"
+        case .notFound(let p): return String(localized: "File not found: \(p)", bundle: L10n.bundle)
+        case .notReadable(let p): return String(localized: "Cannot read file: \(p)", bundle: L10n.bundle)
+        case .notWritable(let p): return String(localized: "Cannot write file: \(p)", bundle: L10n.bundle)
         case .fileTooLarge(let p, let size, let limit):
-            return "File too large (\(size) bytes, limit \(limit)): \(p)"
-        case .decodingFailed(let p): return "Cannot decode text: \(p)"
+            return String(localized: "File too large (\(size) bytes, limit \(limit)): \(p)", bundle: L10n.bundle)
+        case .decodingFailed(let p): return String(localized: "Cannot decode text: \(p)", bundle: L10n.bundle)
         case .underlying(let e): return e.localizedDescription
         }
     }

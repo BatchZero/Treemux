@@ -685,7 +685,7 @@ private struct SSHSettingsView: View {
         let host = d.hostName.isEmpty ? d.alias : d.hostName
         var parts: [String] = []
         if !d.user.isEmpty { parts.append("\(d.user)@\(host)") } else { parts.append(host) }
-        if d.port != 22 { parts.append("Port \(d.port)") }
+        if d.port != 22 { parts.append(String(localized: "Port \(d.port)", bundle: L10n.bundle)) }
         if !d.identityFile.isEmpty { parts.append(d.identityFile) }
         return parts.joined(separator: " · ")
     }
@@ -757,7 +757,7 @@ private struct ShortcutRow: View {
                             }
                         }
                     ),
-                    emptyTitle: String(localized: "Not Set")  // NSButton requires String
+                    emptyTitle: String(localized: "Not Set", bundle: L10n.bundle)  // NSButton requires String
                 )
                 .frame(width: 120)
             }

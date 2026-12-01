@@ -108,7 +108,7 @@ struct AgentStatusBadge: View {
                 .accessibilityLabel(tooltip)
         } else if activity.bellPending {
             bell
-                .help(String(localized: "Terminal bell"))
+                .help(String(localized: "Terminal bell", bundle: L10n.bundle))
                 .accessibilityLabel(Text("Terminal bell"))
         }
     }
@@ -129,7 +129,7 @@ struct AgentStatusBadge: View {
     }
 
     private var tooltip: String {
-        let name = activity.tool?.descriptor.displayName ?? String(localized: "Agent")
+        let name = activity.tool?.descriptor.displayName ?? String(localized: "Agent", bundle: L10n.bundle)
         if let message = activity.status?.message, !message.isEmpty {
             return "\(name): \(message)"
         }
@@ -144,11 +144,11 @@ extension AgentState {
     /// Single-word localized name for tooltips and notifications.
     var localizedName: String {
         switch self {
-        case .idle: return String(localized: "Idle")
-        case .working: return String(localized: "Working")
-        case .blocked: return String(localized: "Waiting for you")
-        case .done: return String(localized: "Finished")
-        case .error: return String(localized: "Error")
+        case .idle: return String(localized: "Idle", bundle: L10n.bundle)
+        case .working: return String(localized: "Working", bundle: L10n.bundle)
+        case .blocked: return String(localized: "Waiting for you", bundle: L10n.bundle)
+        case .done: return String(localized: "Finished", bundle: L10n.bundle)
+        case .error: return String(localized: "Error", bundle: L10n.bundle)
         }
     }
 }

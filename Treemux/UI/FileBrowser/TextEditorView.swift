@@ -85,7 +85,7 @@ struct TextEditorView: View {
         switch encoding {
         case .utf8: return "UTF-8"
         case .isoLatin1: return "Latin-1"
-        default: return "Encoding"
+        default: return String(localized: "Encoding", bundle: L10n.bundle)
         }
     }
 }

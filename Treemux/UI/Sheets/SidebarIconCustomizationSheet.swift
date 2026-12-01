@@ -37,14 +37,14 @@ struct SidebarIconEditorCard: View {
             // Row 2: Symbol picker dropdown
             Picker("Symbol", selection: $icon.symbolName) {
                 ForEach(SidebarIconCatalog.symbols, id: \.systemName) { symbol in
-                    Label(symbol.title, systemImage: symbol.systemName).tag(symbol.systemName)
+                    Label(LocalizedStringKey(symbol.title), systemImage: symbol.systemName).tag(symbol.systemName)
                 }
             }
 
             // Row 3: Fill style segmented control
             Picker("Style", selection: $icon.fillStyle) {
                 ForEach(SidebarIconFillStyle.allCases) { style in
-                    Text(style.title).tag(style)
+                    Text(LocalizedStringKey(style.title)).tag(style)
                 }
             }
             .pickerStyle(.segmented)
@@ -76,7 +76,7 @@ struct SidebarIconEditorCard: View {
                                 .frame(width: 34, height: 24)
                         }
                         .buttonStyle(.plain)
-                        .help(palette.title)
+                        .help(LocalizedStringKey(palette.title))
                     }
                 }
             }

@@ -60,9 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.alertStyle = .warning
             alert.messageText = prompt.message
             alert.informativeText = prompt.informative
-            let quit = alert.addButton(withTitle: String(localized: "Quit Anyway"))
+            let quit = alert.addButton(withTitle: String(localized: "Quit Anyway", bundle: L10n.bundle))
             quit.hasDestructiveAction = true
-            let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+            let cancel = alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
             cancel.keyEquivalent = "\r" // Return = Cancel, prevents accidental quit
             if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
         }
@@ -91,12 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = String.localizedStringWithFormat(
-            String(localized: "%lld session(s) will keep running in the background."), live)
-        alert.informativeText = String(localized: "Terminal processes are owned by the Treemux session daemon and survive quitting. They are still running in their panes when Treemux starts again. This message is shown once.")
-        alert.addButton(withTitle: String(localized: "Quit"))
-        let terminateAll = alert.addButton(withTitle: String(localized: "Quit and Terminate All"))
+            String(localized: "%lld session(s) will keep running in the background.", bundle: L10n.bundle), live)
+        alert.informativeText = String(localized: "Terminal processes are owned by the Treemux session daemon and survive quitting. They are still running in their panes when Treemux starts again. This message is shown once.", bundle: L10n.bundle)
+        alert.addButton(withTitle: String(localized: "Quit", bundle: L10n.bundle))
+        let terminateAll = alert.addButton(withTitle: String(localized: "Quit and Terminate All", bundle: L10n.bundle))
         terminateAll.hasDestructiveAction = true
-        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         cancel.keyEquivalent = "\r"
         // Only persist "shown" once the user actually quits (cancel keeps the hint).
         let response = alert.runModal()
@@ -165,35 +165,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // App menu
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Treemux", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: String(localized: "About Treemux", bundle: L10n.bundle), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: "")
+        let settingsItem = NSMenuItem(title: String(localized: "Settings…", bundle: L10n.bundle), action: #selector(openSettings), keyEquivalent: "")
         settingsItem.target = self
         applyShortcut(.openSettings, to: settingsItem)
         appMenu.addItem(settingsItem)
-        let checkUpdatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        let checkUpdatesItem = NSMenuItem(title: String(localized: "Check for Updates…", bundle: L10n.bundle), action: #selector(checkForUpdates), keyEquivalent: "")
         checkUpdatesItem.target = self
         appMenu.addItem(checkUpdatesItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Treemux", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let hideOthersItem = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: String(localized: "Hide Treemux", bundle: L10n.bundle), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthersItem = NSMenuItem(title: String(localized: "Hide Others", bundle: L10n.bundle), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthersItem.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(hideOthersItem)
-        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: String(localized: "Show All", bundle: L10n.bundle), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Treemux", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: String(localized: "Quit Treemux", bundle: L10n.bundle), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let appMenuItem = NSMenuItem()
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
         // File menu
-        let fileMenu = NSMenu(title: "File")
-        let openItem = NSMenuItem(title: "Open Project…", action: #selector(openProject), keyEquivalent: "")
+        let fileMenu = NSMenu(title: String(localized: "File", bundle: L10n.bundle))
+        let openItem = NSMenuItem(title: String(localized: "Open Project…", bundle: L10n.bundle), action: #selector(openProject), keyEquivalent: "")
         openItem.target = self
         applyShortcut(.openProject, to: openItem)
         fileMenu.addItem(openItem)
         fileMenu.addItem(.separator())
-        let closeItem = NSMenuItem(title: "Close Pane", action: #selector(closePane), keyEquivalent: "")
+        let closeItem = NSMenuItem(title: String(localized: "Close Pane", bundle: L10n.bundle), action: #selector(closePane), keyEquivalent: "")
         closeItem.target = self
         applyShortcut(.closePane, to: closeItem)
         fileMenu.addItem(closeItem)
@@ -202,16 +202,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(fileMenuItem)
 
         // Edit menu (standard)
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: String(localized: "Edit", bundle: L10n.bundle))
+        editMenu.addItem(withTitle: String(localized: "Undo", bundle: L10n.bundle), action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: String(localized: "Redo", bundle: L10n.bundle), action: Selector(("redo:")), keyEquivalent: "Z")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: String(localized: "Cut", bundle: L10n.bundle), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: String(localized: "Copy", bundle: L10n.bundle), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: String(localized: "Paste", bundle: L10n.bundle), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: String(localized: "Select All", bundle: L10n.bundle), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
-        let saveFileItem = NSMenuItem(title: "Save", action: #selector(saveCurrentFile), keyEquivalent: "s")
+        let saveFileItem = NSMenuItem(title: String(localized: "Save", bundle: L10n.bundle), action: #selector(saveCurrentFile), keyEquivalent: "s")
         saveFileItem.keyEquivalentModifierMask = [.command]
         saveFileItem.target = self
         editMenu.addItem(saveFileItem)
@@ -220,26 +220,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(editMenuItem)
 
         // View menu
-        let viewMenu = NSMenu(title: "View")
-        let sidebarItem = NSMenuItem(title: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "")
+        let viewMenu = NSMenu(title: String(localized: "View", bundle: L10n.bundle))
+        let sidebarItem = NSMenuItem(title: String(localized: "Toggle Sidebar", bundle: L10n.bundle), action: #selector(toggleSidebar), keyEquivalent: "")
         sidebarItem.target = self
         applyShortcut(.toggleSidebar, to: sidebarItem)
         viewMenu.addItem(sidebarItem)
         viewMenu.addItem(.separator())
-        let commandPaletteItem = NSMenuItem(title: "Command Palette", action: #selector(toggleCommandPalette), keyEquivalent: "")
+        let commandPaletteItem = NSMenuItem(title: String(localized: "Command Palette", bundle: L10n.bundle), action: #selector(toggleCommandPalette), keyEquivalent: "")
         commandPaletteItem.target = self
         applyShortcut(.commandPalette, to: commandPaletteItem)
         viewMenu.addItem(commandPaletteItem)
         viewMenu.addItem(.separator())
-        let fontIncreaseItem = NSMenuItem(title: String(localized: "Increase Terminal Font Size"), action: #selector(terminalFontSizeIncrease), keyEquivalent: "")
+        let fontIncreaseItem = NSMenuItem(title: String(localized: "Increase Terminal Font Size", bundle: L10n.bundle), action: #selector(terminalFontSizeIncrease), keyEquivalent: "")
         fontIncreaseItem.target = self
         applyShortcut(.terminalFontSizeIncrease, to: fontIncreaseItem)
         viewMenu.addItem(fontIncreaseItem)
-        let fontDecreaseItem = NSMenuItem(title: String(localized: "Decrease Terminal Font Size"), action: #selector(terminalFontSizeDecrease), keyEquivalent: "")
+        let fontDecreaseItem = NSMenuItem(title: String(localized: "Decrease Terminal Font Size", bundle: L10n.bundle), action: #selector(terminalFontSizeDecrease), keyEquivalent: "")
         fontDecreaseItem.target = self
         applyShortcut(.terminalFontSizeDecrease, to: fontDecreaseItem)
         viewMenu.addItem(fontDecreaseItem)
-        let fontResetItem = NSMenuItem(title: String(localized: "Reset Terminal Font Size"), action: #selector(terminalFontSizeReset), keyEquivalent: "")
+        let fontResetItem = NSMenuItem(title: String(localized: "Reset Terminal Font Size", bundle: L10n.bundle), action: #selector(terminalFontSizeReset), keyEquivalent: "")
         fontResetItem.target = self
         applyShortcut(.terminalFontSizeReset, to: fontResetItem)
         viewMenu.addItem(fontResetItem)
@@ -248,26 +248,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(viewMenuItem)
 
         // Pane menu
-        let paneMenu = NSMenu(title: "Pane")
-        let splitHItem = NSMenuItem(title: "Split Horizontal", action: #selector(splitHorizontal), keyEquivalent: "")
+        let paneMenu = NSMenu(title: String(localized: "Pane", bundle: L10n.bundle))
+        let splitHItem = NSMenuItem(title: String(localized: "Split Horizontal", bundle: L10n.bundle), action: #selector(splitHorizontal), keyEquivalent: "")
         splitHItem.target = self
         applyShortcut(.splitHorizontal, to: splitHItem)
         paneMenu.addItem(splitHItem)
-        let splitVItem = NSMenuItem(title: "Split Vertical", action: #selector(splitVertical), keyEquivalent: "")
+        let splitVItem = NSMenuItem(title: String(localized: "Split Vertical", bundle: L10n.bundle), action: #selector(splitVertical), keyEquivalent: "")
         splitVItem.target = self
         applyShortcut(.splitVertical, to: splitVItem)
         paneMenu.addItem(splitVItem)
         paneMenu.addItem(.separator())
-        let nextPaneItem = NSMenuItem(title: "Next Pane", action: #selector(focusNextPane), keyEquivalent: "")
+        let nextPaneItem = NSMenuItem(title: String(localized: "Next Pane", bundle: L10n.bundle), action: #selector(focusNextPane), keyEquivalent: "")
         nextPaneItem.target = self
         applyShortcut(.focusNextPane, to: nextPaneItem)
         paneMenu.addItem(nextPaneItem)
-        let prevPaneItem = NSMenuItem(title: "Previous Pane", action: #selector(focusPreviousPane), keyEquivalent: "")
+        let prevPaneItem = NSMenuItem(title: String(localized: "Previous Pane", bundle: L10n.bundle), action: #selector(focusPreviousPane), keyEquivalent: "")
         prevPaneItem.target = self
         applyShortcut(.focusPreviousPane, to: prevPaneItem)
         paneMenu.addItem(prevPaneItem)
         paneMenu.addItem(.separator())
-        let zoomItem = NSMenuItem(title: "Zoom Pane", action: #selector(zoomPane), keyEquivalent: "")
+        let zoomItem = NSMenuItem(title: String(localized: "Zoom Pane", bundle: L10n.bundle), action: #selector(zoomPane), keyEquivalent: "")
         zoomItem.target = self
         applyShortcut(.zoomPane, to: zoomItem)
         paneMenu.addItem(zoomItem)
@@ -276,25 +276,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(paneMenuItem)
 
         // Tab menu
-        let tabMenu = NSMenu(title: "Tab")
-        let newTabItem = NSMenuItem(title: "New Tab", action: #selector(newTab), keyEquivalent: "")
+        let tabMenu = NSMenu(title: String(localized: "Tab", bundle: L10n.bundle))
+        let newTabItem = NSMenuItem(title: String(localized: "New Tab", bundle: L10n.bundle), action: #selector(newTab), keyEquivalent: "")
         newTabItem.target = self
         applyShortcut(.newTab, to: newTabItem)
         tabMenu.addItem(newTabItem)
-        let newFBTabItem = NSMenuItem(title: "New File Browser Tab", action: #selector(newFileBrowserTab), keyEquivalent: "")
+        let newFBTabItem = NSMenuItem(title: String(localized: "New File Browser Tab", bundle: L10n.bundle), action: #selector(newFileBrowserTab), keyEquivalent: "")
         newFBTabItem.target = self
         applyShortcut(.newFileBrowserTab, to: newFBTabItem)
         tabMenu.addItem(newFBTabItem)
-        let closeTabItem = NSMenuItem(title: "Close Tab", action: #selector(closeTab), keyEquivalent: "")
+        let closeTabItem = NSMenuItem(title: String(localized: "Close Tab", bundle: L10n.bundle), action: #selector(closeTab), keyEquivalent: "")
         closeTabItem.target = self
         applyShortcut(.closeTab, to: closeTabItem)
         tabMenu.addItem(closeTabItem)
         tabMenu.addItem(.separator())
-        let nextTabItem = NSMenuItem(title: "Next Tab", action: #selector(nextTab), keyEquivalent: "")
+        let nextTabItem = NSMenuItem(title: String(localized: "Next Tab", bundle: L10n.bundle), action: #selector(nextTab), keyEquivalent: "")
         nextTabItem.target = self
         applyShortcut(.nextTab, to: nextTabItem)
         tabMenu.addItem(nextTabItem)
-        let prevTabItem = NSMenuItem(title: "Previous Tab", action: #selector(previousTab), keyEquivalent: "")
+        let prevTabItem = NSMenuItem(title: String(localized: "Previous Tab", bundle: L10n.bundle), action: #selector(previousTab), keyEquivalent: "")
         prevTabItem.target = self
         applyShortcut(.previousTab, to: prevTabItem)
         tabMenu.addItem(prevTabItem)
@@ -303,9 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(tabMenuItem)
 
         // Window menu
-        let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let windowMenu = NSMenu(title: String(localized: "Window", bundle: L10n.bundle))
+        windowMenu.addItem(withTitle: String(localized: "Minimize", bundle: L10n.bundle), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: String(localized: "Zoom", bundle: L10n.bundle), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         let windowMenuItem = NSMenuItem()
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)

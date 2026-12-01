@@ -356,13 +356,13 @@ final class WindowManager {
     private static func presentMainWindowCloseConfirmation(childCount: Int) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Close All Windows?")
-        let format = String(localized: "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux.")
+        alert.messageText = String(localized: "Close All Windows?", bundle: L10n.bundle)
+        let format = String(localized: "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux.", bundle: L10n.bundle)
         alert.informativeText = String(format: format, Int64(childCount))
 
-        let closeAll = alert.addButton(withTitle: String(localized: "Close All Windows"))
+        let closeAll = alert.addButton(withTitle: String(localized: "Close All Windows", bundle: L10n.bundle))
         closeAll.hasDestructiveAction = true
-        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         cancel.keyEquivalent = "\r"
 
         return alert.runModal() == .alertFirstButtonReturn

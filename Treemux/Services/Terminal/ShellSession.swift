@@ -1066,7 +1066,7 @@ final class ShellSession: Identifiable {
         isReattaching = false
         reattachRetryable = retryReattachs && daemonSessionID != nil
         reconnectBackend = backendConfiguration
-        reconnectError = String(localized: "The connection to this session was lost.")
+        reconnectError = String(localized: "The connection to this session was lost.", bundle: L10n.bundle)
         applyActivity(.processExited(exitCode: nil))
         lifecycle = .exited
         pid = nil
@@ -1094,13 +1094,13 @@ final class ShellSession: Identifiable {
         activeLaunchBackend = nil
         if case .tmuxAttach = exitedBackend {
             reconnectBackend = exitedBackend
-            reconnectError = String(localized: "Unable to reattach to the tmux session.")
+            reconnectError = String(localized: "Unable to reattach to the tmux session.", bundle: L10n.bundle)
         } else if daemonSessionID != nil, !daemonReachable {
             // The attach client exits with 1 when the daemon goes away without
             // an `exited` event; offer a reconnect that re-spawns via a fresh
             // daemon (or directly if it cannot be started).
             reconnectBackend = backendConfiguration
-            reconnectError = String(localized: "The session daemon connection was lost.")
+            reconnectError = String(localized: "The session daemon connection was lost.", bundle: L10n.bundle)
         }
     }
 

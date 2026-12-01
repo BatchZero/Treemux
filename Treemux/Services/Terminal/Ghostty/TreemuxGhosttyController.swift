@@ -441,18 +441,18 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
         let alert = NSAlert()
         switch request {
         case GHOSTTY_CLIPBOARD_REQUEST_PASTE:
-            alert.messageText = "Paste clipboard into terminal?"
-            alert.informativeText = "Pasting into a shell can execute commands. Review the clipboard contents before continuing."
+            alert.messageText = String(localized: "Paste clipboard into terminal?", bundle: L10n.bundle)
+            alert.informativeText = String(localized: "Pasting into a shell can execute commands. Review the clipboard contents before continuing.", bundle: L10n.bundle)
         case GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ:
-            alert.messageText = "Allow terminal to read the clipboard?"
-            alert.informativeText = "A running program requested clipboard access through OSC 52."
+            alert.messageText = String(localized: "Allow terminal to read the clipboard?", bundle: L10n.bundle)
+            alert.informativeText = String(localized: "A running program requested clipboard access through OSC 52.", bundle: L10n.bundle)
         default:
-            alert.messageText = "Allow clipboard access?"
-            alert.informativeText = "A running program requested clipboard access."
+            alert.messageText = String(localized: "Allow clipboard access?", bundle: L10n.bundle)
+            alert.informativeText = String(localized: "A running program requested clipboard access.", bundle: L10n.bundle)
         }
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Allow", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         let previewText = contents.first(where: \.isPlainText)?.text ?? contents.first?.text ?? ""
         alert.accessoryView = TreemuxClipboardPreviewView(text: previewText)
 
@@ -474,13 +474,13 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
 
     func confirmClipboardWrite(items: [TreemuxGhosttyClipboardPayload], location: ghostty_clipboard_e) {
         let alert = NSAlert()
-        alert.messageText = "Allow terminal to update the clipboard?"
+        alert.messageText = String(localized: "Allow terminal to update the clipboard?", bundle: L10n.bundle)
         alert.informativeText = location == GHOSTTY_CLIPBOARD_SELECTION
-            ? "A running program wants to write to the selection clipboard."
-            : "A running program wants to write to the system clipboard."
+            ? String(localized: "A running program wants to write to the selection clipboard.", bundle: L10n.bundle)
+            : String(localized: "A running program wants to write to the system clipboard.", bundle: L10n.bundle)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Allow", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         let previewText = items.first(where: \.isPlainText)?.text ?? items.first?.text ?? ""
         alert.accessoryView = TreemuxClipboardPreviewView(text: previewText)
 

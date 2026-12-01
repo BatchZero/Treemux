@@ -219,7 +219,7 @@ struct SectionHeaderRow: View {
     private var title: String {
         switch section {
         case .local:
-            return String(localized: "Local")
+            return String(localized: "Local", bundle: L10n.bundle)
         case .remote(_, let displayTitle):
             return displayTitle
         }

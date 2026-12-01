@@ -125,7 +125,7 @@ private struct AgentActivityRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(entry.status?.message ?? String(localized: "Reveal this pane"))
+        .help(entry.status?.message ?? String(localized: "Reveal this pane", bundle: L10n.bundle))
     }
 
     private var subtitle: String {
@@ -133,7 +133,7 @@ private struct AgentActivityRow: View {
         if let state = entry.status?.state {
             parts.append(state.localizedName)
         } else if entry.bellPending {
-            parts.append(String(localized: "Terminal bell"))
+            parts.append(String(localized: "Terminal bell", bundle: L10n.bundle))
         }
         if !entry.workspaceName.isEmpty { parts.append(entry.workspaceName) }
         return parts.joined(separator: " · ")

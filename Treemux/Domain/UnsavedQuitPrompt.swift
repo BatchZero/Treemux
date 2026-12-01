@@ -43,16 +43,16 @@ enum UnsavedQuitPrompt {
     static func build(paths: [String]) -> (message: String, informative: String)? {
         guard let plan = plan(paths: paths) else { return nil }
         let message = plan.uniqueCount == 1
-            ? String(localized: "1 file has unsaved changes.")
+            ? String(localized: "1 file has unsaved changes.", bundle: L10n.bundle)
             : String.localizedStringWithFormat(
-                String(localized: "%d files have unsaved changes."), plan.uniqueCount)
+                String(localized: "%d files have unsaved changes.", bundle: L10n.bundle), plan.uniqueCount)
         var lines = plan.listedNames
         if plan.overflowCount > 0 {
             lines.append(String.localizedStringWithFormat(
-                String(localized: "…and %d more."), plan.overflowCount))
+                String(localized: "…and %d more.", bundle: L10n.bundle), plan.overflowCount))
         }
         lines.append("")
-        lines.append(String(localized: "Quitting now will discard these changes."))
+        lines.append(String(localized: "Quitting now will discard these changes.", bundle: L10n.bundle))
         return (message, lines.joined(separator: "\n"))
     }
 }

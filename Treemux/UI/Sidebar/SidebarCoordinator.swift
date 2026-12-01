@@ -486,8 +486,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             let isRemoteDetached = store?.isDetached(.remoteGroup(groupKey)) ?? false
             let remoteItem = NSMenuItem(
                 title: isRemoteDetached
-                    ? String(localized: "Already in New Window")
-                    : String(localized: "Open in New Window"),
+                    ? String(localized: "Already in New Window", bundle: L10n.bundle)
+                    : String(localized: "Open in New Window", bundle: L10n.bundle),
                 action: #selector(openRemoteGroupInNewWindow(_:)),
                 keyEquivalent: ""
             )
@@ -509,7 +509,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         case .worktree(let ws, let wt):
             // Change Icon for worktree
             let iconItem = NSMenuItem(
-                title: String(localized: "Change Icon…"),
+                title: String(localized: "Change Icon…", bundle: L10n.bundle),
                 action: #selector(changeWorktreeIcon(_:)),
                 keyEquivalent: ""
             )
@@ -524,8 +524,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             ) ?? false
             let wtNewItem = NSMenuItem(
                 title: isWorktreeDetached
-                    ? String(localized: "Already in New Window")
-                    : String(localized: "Open in New Window"),
+                    ? String(localized: "Already in New Window", bundle: L10n.bundle)
+                    : String(localized: "Open in New Window", bundle: L10n.bundle),
                 action: #selector(openWorktreeInNewWindow(_:)),
                 keyEquivalent: ""
             )
@@ -546,7 +546,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         // Change Icon
         let iconItem = NSMenuItem(
-            title: String(localized: "Change Icon…"),
+            title: String(localized: "Change Icon…", bundle: L10n.bundle),
             action: #selector(changeWorkspaceIcon(_:)),
             keyEquivalent: ""
         )
@@ -559,8 +559,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let isWorkspaceDetached = store?.isDetached(.workspace(ws.id)) ?? false
         let newWindowItem = NSMenuItem(
             title: isWorkspaceDetached
-                ? String(localized: "Already in New Window")
-                : String(localized: "Open in New Window"),
+                ? String(localized: "Already in New Window", bundle: L10n.bundle)
+                : String(localized: "Open in New Window", bundle: L10n.bundle),
             action: #selector(openWorkspaceInNewWindow(_:)),
             keyEquivalent: ""
         )
@@ -572,7 +572,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         // Rename (only for repositories)
         if ws.kind == .repository {
             let renameItem = NSMenuItem(
-                title: String(localized: "Rename…"),
+                title: String(localized: "Rename…", bundle: L10n.bundle),
                 action: #selector(renameWorkspace(_:)),
                 keyEquivalent: ""
             )
@@ -586,7 +586,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             items.append(.separator())
 
             let deleteItem = NSMenuItem(
-                title: String(localized: "Delete"),
+                title: String(localized: "Delete", bundle: L10n.bundle),
                 action: #selector(deleteWorkspace(_:)),
                 keyEquivalent: ""
             )

@@ -30,7 +30,7 @@ enum HookDiff {
         if current == nil {
             let placeholder = [DiffLine(
                 id: 0,
-                text: String(localized: "(file does not exist)"),
+                text: String(localized: "(file does not exist)", bundle: L10n.bundle),
                 mark: .unchanged
             )]
             let after = newLines.enumerated().map { DiffLine(id: $0.offset, text: $0.element, mark: .added) }

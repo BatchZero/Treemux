@@ -308,8 +308,8 @@ enum GitError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notARepository: return "Not a git repository"
-        case .commandFailed(let msg): return "Git command failed: \(msg)"
+        case .notARepository: return String(localized: "Not a git repository", bundle: L10n.bundle)
+        case .commandFailed(let msg): return String(localized: "Git command failed: \(msg)", bundle: L10n.bundle)
         }
     }
 }

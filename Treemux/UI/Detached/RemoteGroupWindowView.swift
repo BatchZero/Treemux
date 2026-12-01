@@ -63,9 +63,9 @@ struct RemoteGroupWindowView: View {
                     .id(ws.id)
             } else {
                 ContentUnavailableView(
-                    String(localized: "No Project Selected"),
+                    String(localized: "No Project Selected", bundle: L10n.bundle),
                     systemImage: "folder",
-                    description: Text(String(localized: "This server has no projects."))
+                    description: Text(String(localized: "This server has no projects.", bundle: L10n.bundle))
                 )
             }
         }

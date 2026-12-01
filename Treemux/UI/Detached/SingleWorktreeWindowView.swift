@@ -40,9 +40,9 @@ struct SingleWorktreeWindowView: View {
                 )
             } else {
                 ContentUnavailableView(
-                    String(localized: "No Terminal Session"),
+                    String(localized: "No Terminal Session", bundle: L10n.bundle),
                     systemImage: "terminal",
-                    description: Text(String(localized: "This worktree has no active terminal session."))
+                    description: Text(String(localized: "This worktree has no active terminal session.", bundle: L10n.bundle))
                 )
             }
         }

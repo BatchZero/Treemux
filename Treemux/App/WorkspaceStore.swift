@@ -1119,7 +1119,7 @@ final class WorkspaceStore {
     func sidebarIconRequestTitle(_ request: SidebarIconCustomizationRequest) -> String {
         switch request.target {
         case .workspace(let id):
-            return workspaces.first(where: { $0.id == id })?.name ?? "Workspace"
+            return workspaces.first(where: { $0.id == id })?.name ?? String(localized: "Workspace", bundle: L10n.bundle)
         case .worktree(let workspaceID, let worktreePath):
             guard let ws = workspaces.first(where: { $0.id == workspaceID }) else {
                 return URL(fileURLWithPath: worktreePath).lastPathComponent
@@ -1128,7 +1128,7 @@ final class WorkspaceStore {
                 ?? URL(fileURLWithPath: worktreePath).lastPathComponent
             return "\(ws.name) / \(wtName)"
         case .appDefaultLocalTerminal:
-            return String(localized: "Default Terminal Icon")
+            return String(localized: "Default Terminal Icon", bundle: L10n.bundle)
         }
     }
 

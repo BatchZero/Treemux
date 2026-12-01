@@ -325,16 +325,33 @@ enum RemotePersistenceChoice: Equatable {
 /// The one-time per-server prompt: tmux / install Treemux Server… / don't keep.
 @MainActor
 enum RemotePersistencePrompt {
-    static func present(host: String) -> RemotePersistenceChoice {
+    /// Order of the buttons in ``makeAlert(host:)``.
+    enum ButtonIndex: Int {
+        case tmux = 0
+        case installServer = 1
+        case none = 2
+    }
+
+    /// Builds the alert without running it. `NSAlert.addButton(withTitle:)` marks
+    /// the FIRST button as default (Return); the conservative answer is the one
+    /// Return should trigger, so the first two buttons are demoted and exactly
+    /// one prominent button remains.
+    static func makeAlert(host: String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = String.localizedStringWithFormat(String(localized: "Keep sessions on “%@” alive with tmux?"), host)
-        alert.informativeText = String(localized: "This server has no Treemux Server. tmux can keep remote sessions alive across network changes, sleep and restarts. Installing Treemux Server gives you reconnect from the same place, screen replay and AI status as well.")
-        alert.addButton(withTitle: String(localized: "Use tmux"))
-        alert.addButton(withTitle: String(localized: "Install Treemux Server…"))
-        alert.addButton(withTitle: String(localized: "Don’t keep sessions"))
-        alert.buttons[2].keyEquivalent = "\r"
-        switch alert.runModal() {
+        alert.messageText = String.localizedStringWithFormat(String(localized: "Keep sessions on “%@” alive with tmux?", bundle: L10n.bundle), host)
+        alert.informativeText = String(localized: "This server has no Treemux Server. tmux can keep remote sessions alive across network changes, sleep and restarts. Installing Treemux Server gives you reconnect from the same place, screen replay and AI status as well.", bundle: L10n.bundle)
+        alert.addButton(withTitle: String(localized: "Use tmux", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Install Treemux Server…", bundle: L10n.bundle))
+        alert.addButton(withTitle: String(localized: "Don’t keep sessions", bundle: L10n.bundle))
+        alert.buttons[ButtonIndex.tmux.rawValue].keyEquivalent = ""
+        alert.buttons[ButtonIndex.installServer.rawValue].keyEquivalent = ""
+        alert.buttons[ButtonIndex.none.rawValue].keyEquivalent = "\r"
+        return alert
+    }
+
+    static func present(host: String) -> RemotePersistenceChoice {
+        switch makeAlert(host: host).runModal() {
         case .alertFirstButtonReturn: return .tmux
         case .alertSecondButtonReturn: return .installServer
         default: return .none
@@ -381,7 +398,7 @@ final class RemoteServerInstaller {
     ) {
         guard !isInstalling else { return }
         guard let helper = Self.helperPath else {
-            completion?(Result(succeeded: false, output: String(localized: "The session daemon helper is not available.")))
+            completion?(Result(succeeded: false, output: String(localized: "The session daemon helper is not available.", bundle: L10n.bundle)))
             return
         }
         var arguments = [helper, "server", "install", target.displayName]
@@ -428,10 +445,10 @@ final class RemoteServerInstaller {
         let alert = NSAlert()
         alert.alertStyle = result.succeeded ? .informational : .warning
         alert.messageText = result.succeeded
-            ? String(localized: "Treemux Server installed")
-            : String(localized: "Could not install Treemux Server")
+            ? String(localized: "Treemux Server installed", bundle: L10n.bundle)
+            : String(localized: "Could not install Treemux Server", bundle: L10n.bundle)
         alert.informativeText = result.output
-        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: String(localized: "OK", bundle: L10n.bundle))
         alert.runModal()
     }
 }

@@ -63,7 +63,7 @@ final class ShortcutRecorderNSButton: NSButton {
 
     func updateTitle() {
         if isRecording {
-            title = String(localized: "Press shortcut…")
+            title = String(localized: "Press shortcut…", bundle: L10n.bundle)
         } else if let shortcut {
             title = shortcut.displayString
         } else {

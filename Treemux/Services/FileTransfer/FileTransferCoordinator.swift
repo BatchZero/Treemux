@@ -151,7 +151,7 @@ final class FileTransferCoordinator {
                     sourcePath: sourcePath,
                     destinationPath: destinationPath,
                     kind: .cycle,
-                    message: String(localized: "Transfer stopped because a symbolic link points to an ancestor.")
+                    message: String(localized: "Transfer stopped because a symbolic link points to an ancestor.", bundle: L10n.bundle)
                 )
                 return
             }

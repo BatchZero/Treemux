@@ -71,7 +71,7 @@ struct SSHServerEditSheet: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(mode == .add ? "New Server" : "Edit Server")
+            Text(mode == .add ? LocalizedStringKey("New Server") : LocalizedStringKey("Edit Server"))
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)
 
