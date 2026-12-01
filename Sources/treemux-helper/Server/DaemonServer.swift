@@ -48,7 +48,7 @@ final class DaemonServer {
         var appVersion: String = "dev"
     }
 
-    static let features = ["program-status", "program-resume", "replay-v1"]
+    static let features = ["program-status", "program-resume", "replay-v1", "stop-if-idle"]
     static let tickInterval: TimeInterval = 30
     /// SESSIONS broadcasts are coalesced and slightly deferred so a request's
     /// reply frame (SPAWNED / SESSIONS / PONG) is always enqueued first.
@@ -272,6 +272,45 @@ final class DaemonServer {
         }
     }
 
+    // MARK: - Stop on request (STOP frame)
+
+    /// How long a `STOP {ifIdle}` waits for sessions that are already
+    /// terminating — the GUI kills its sessions right before it asks — before
+    /// it answers that the server is in use.
+    static let terminatingGrace: TimeInterval = DaemonSession.killGraceSeconds + 1
+
+    /// Nothing would be ended by an exit now: no alive session and no control
+    /// (GUI / CLI) client other than `client`. Attach clients belong to alive
+    /// sessions, so on their own they never keep the server up.
+    func isIdle(excluding client: ClientConnection) -> Bool {
+        registry.aliveCount == 0 && !hasControlClient(otherThan: client)
+    }
+
+    private func hasControlClient(otherThan client: ClientConnection) -> Bool {
+        // A connection that has not handshaken yet counts: it may be a GUI.
+        snapshotClients().contains { $0 !== client && $0.kind != .attach }
+    }
+
+    /// What keeps the server up, for the `in_use` reply.
+    func describeInUse(excluding client: ClientConnection) -> String {
+        let others = snapshotClients().filter { $0 !== client && $0.kind != .attach }.count
+        return "\(registry.aliveCount) alive session(s), \(others) other client(s)"
+    }
+
+    /// Waits while every alive session is already terminating and no other
+    /// control client is connected, so a quit that kills its sessions is
+    /// followed by the exit they cause a moment later. Returns whether the
+    /// server is idle when the wait ends; never waits past `timeout`.
+    func awaitIdle(excluding client: ClientConnection, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if isIdle(excluding: client) { return true }
+            guard registry.allAliveAreTerminating, !hasControlClient(otherThan: client) else { return false }
+            guard Date() < deadline else { return false }
+            usleep(50_000)
+        }
+    }
+
     // MARK: - Shutdown
 
     private func installSignalHandlers() {
@@ -308,7 +347,9 @@ final class DaemonServer {
 
     /// Flushes the registry, hangs up every session and exits. Children get
     /// SIGHUP as the masters close (the explicit SIGHUP just makes it prompt).
-    private func shutdownAndExit(reason: String) {
+    /// Called on the main thread (idle exit, signals) or on the reader thread
+    /// of a client that sent `STOP`.
+    func shutdownAndExit(reason: String) {
         stateLock.lock()
         guard !shuttingDown else {
             stateLock.unlock()

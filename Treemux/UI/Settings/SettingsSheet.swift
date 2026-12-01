@@ -352,7 +352,7 @@ private struct SessionSettingsView: View {
                 Toggle("Keep sessions running when quitting", isOn: $settings.sessions.keepRunningOnQuit)
                     .disabled(!settings.sessions.keepSessionsAlive)
             } footer: {
-                Text("When off, quitting terminates every running terminal. You are asked once before quitting with live sessions.")
+                Text("Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

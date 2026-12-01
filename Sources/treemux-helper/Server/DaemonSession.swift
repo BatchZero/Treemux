@@ -199,6 +199,14 @@ final class DaemonSession {
         return alive
     }
 
+    /// `terminate()` was called: the process group has been hung up and the
+    /// exit (and the bookkeeping that follows) is only a matter of time.
+    var isTerminating: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return terminateRequested
+    }
+
     var attachedClientCount: Int {
         lock.lock()
         defer { lock.unlock() }
@@ -424,6 +432,9 @@ final class DaemonSession {
             terminateRelay()
             return
         }
+        lock.lock()
+        terminateRequested = true
+        lock.unlock()
         DaemonLog.info("session \(id): terminating pid \(pid)")
         kill(-pid, SIGHUP)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.killGraceSeconds) { [weak self] in

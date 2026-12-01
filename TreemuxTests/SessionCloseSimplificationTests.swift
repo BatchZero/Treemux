@@ -5,6 +5,8 @@
 //  D2 / D3 / D4 (handoff §5 W2): closing always terminates, no "background
 //  sessions" UI, "Blank Window" never keeps processes alive, and leaked
 //  daemon sessions are swept at launch.
+//  D5 (2026-12-01, quit like Rex): quitting is a detach and never asks; the
+//  daemon is asked to exit when nothing is left.
 //
 
 import XCTest
@@ -56,6 +58,54 @@ final class SessionCloseSimplificationTests: XCTestCase {
         let settings = try JSONDecoder().decode(SessionSettings.self, from: json)
         XCTAssertTrue(settings.keepSessionsAlive)
         XCTAssertTrue(settings.keepRunningOnQuit)
+    }
+
+    /// D5 (quit like Rex): the one-time quit hint is gone; a settings file that
+    /// still carries the flag loads without it.
+    func testLegacyShowQuitHintKeyIsIgnored() throws {
+        let json = #"{"keepRunningOnQuit": false, "showQuitHint": false}"#.data(using: .utf8)!
+        let settings = try JSONDecoder().decode(SessionSettings.self, from: json)
+        XCTAssertFalse(settings.keepRunningOnQuit)
+        let encoded = try JSONEncoder().encode(settings)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNil(object["showQuitHint"], "the flag is not written back")
+    }
+
+    // MARK: Quit (D5: quitting is a detach, never a question)
+
+    func testQuitKeepsSessionsWhenThePreferenceAndRestoreModeAllowIt() {
+        let settings = SessionSettings()
+        XCTAssertEqual(
+            QuitSessionsPolicy.decide(settings: settings, daemonEnabled: true, restoreLastSession: true, terminateAllRequested: false),
+            .leaveRunning
+        )
+    }
+
+    func testQuitKillsAttachedSessionsWhenOffBlankWindowOrAskedTo() {
+        var settings = SessionSettings()
+        settings.keepRunningOnQuit = false
+        XCTAssertEqual(
+            QuitSessionsPolicy.decide(settings: settings, daemonEnabled: true, restoreLastSession: true, terminateAllRequested: false),
+            .killAttached
+        )
+        // Blank-window mode has no layout to re-attach to: keeping alive would only hide the processes.
+        settings.keepRunningOnQuit = true
+        XCTAssertEqual(
+            QuitSessionsPolicy.decide(settings: settings, daemonEnabled: true, restoreLastSession: false, terminateAllRequested: false),
+            .killAttached
+        )
+        // "Quit and Terminate All" overrides the preference for this quit only.
+        XCTAssertEqual(
+            QuitSessionsPolicy.decide(settings: settings, daemonEnabled: true, restoreLastSession: true, terminateAllRequested: true),
+            .killAttached
+        )
+    }
+
+    func testQuitWithoutDaemonHasNothingToDecide() {
+        XCTAssertEqual(
+            QuitSessionsPolicy.decide(settings: SessionSettings(), daemonEnabled: false, restoreLastSession: true, terminateAllRequested: true),
+            .daemonDisabled
+        )
     }
 
     // MARK: Referenced sessions

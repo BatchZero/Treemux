@@ -365,6 +365,14 @@ final class ClientConnection {
             }
             return handleKill(frame)
 
+        case .stop:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot stop the server") }
+            guard let message = try? DaemonMessageCoding.decode(StopMessage.self, from: frame.payload) else {
+                return badFrame("undecodable STOP")
+            }
+            return handleStop(message)
+
         case .ping:
             guard requireHandshake() else { return .stop }
             send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
@@ -460,6 +468,31 @@ final class ClientConnection {
         send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
         session.terminate()
         return .continue
+    }
+
+    /// `STOP`: the reply goes out first, then the server exits. With `ifIdle`
+    /// the server only goes when nothing uses it; sessions that are merely
+    /// finishing (the GUI kills its sessions, then asks) get a moment to do so.
+    private func handleStop(_ message: StopMessage) -> Outcome {
+        if message.ifIdle, !server.awaitIdle(excluding: self, timeout: DaemonServer.terminatingGrace) {
+            sendError(code: "in_use", message: server.describeInUse(excluding: self))
+            return .continue
+        }
+        DaemonLog.info("client \(identity()) requested \(message.ifIdle ? "an idle" : "a") stop")
+        send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+        finish()
+        waitForWriterToFlush()
+        server.shutdownAndExit(reason: message.ifIdle ? "stop (idle)" : "stop")
+        return .stop
+    }
+
+    /// Blocks the reader thread until the writer has drained and closed the
+    /// socket (see `finish()`), so the last reply is on the wire before the
+    /// process exits. Bounded; the writer normally needs a few milliseconds.
+    private func waitForWriterToFlush(timeout: TimeInterval = 1) {
+        state.lock()
+        if !closeRequested { _ = state.wait(until: Date().addingTimeInterval(timeout)) }
+        state.unlock()
     }
 
     // MARK: - Replies

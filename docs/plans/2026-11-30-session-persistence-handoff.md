@@ -60,9 +60,9 @@ Treemux.app（GUI）
 | `Treemux/Services/Notifications/` | `UserNotificationService.swift`、`AgentActivityCoordinator.swift`（设置过滤、可见性抑制、限速、Dock 角标、点击路由、`entries()` 活动列表） |
 | `Treemux/Services/SSH/RemotePersistencePolicy.swift`（W1，取代 `RemoteTmuxPolicy.swift`） | `RemotePersistenceMode`（ask / always / never；对 Server 始终自动，只影响 tmux）、`RemoteHostStatus`（一次 ssh 同时探测 `~/.treemux/server/current/treemux-helper --version` 与 `command -v tmux`）、`RemoteHostRecord`（`remote-hosts.json`，首次自动从 `remote-tmux.json` 迁移：`server{present,version}`、`tmux{present}`、`checkedAt`、`prompted`、`choice: tmux|none`、`noticeShown`）、`RemotePersistencePolicy.verdict`（§5 W1 决策矩阵：`.probe/.server/.tmux/.ask/.suggestServer/.plain`；Server 存在 24 h 内不重探）、`RemoteTmuxPolicy`（socket / 会话名 / `remoteCommand`）、`RemoteHostStore`、`RemoteHostProbe`、`RemotePersistencePrompt`（使用 tmux / 安装 Treemux Server… / 不保持会话）、`RemoteServerNotice` + `RemoteServerInstaller`（面板一次性提示条 → 调 `treemux-helper server install`，Linux 二进制从 `Contents/Resources/linux-server/` 取，Xcode 构建时从 `dist/linux/` 拷入）、`RemoteRelay`（构造 relay backend：`ssh -T -o ServerAliveInterval=30 … host ~/.treemux/server/current/treemux-helper attach {session} --relay <base64 spawn>` + kill 命令） |
 | UI | `Treemux/UI/Workspace/AgentStatusBadge.swift`（面板头徽标）、`WorkspaceTabBarView`（工具图标 + 状态点）、`SidebarItemIconView`（`.attention`）、`Treemux/UI/Components/AgentActivityPopover.swift`（工具栏铃铛 → 活动视图）、`TerminalPaneView.reattachBar`（W3："正在重新连接会话…"）。D2 已删除横幅与侧边栏"后台会话"分组 |
-| 设置 | `AppSettings.notifications: NotificationSettings`（按状态通知、长命令阈值、仅不可见、声音、角标、限速）；`AppSettings.sessions: SessionSettings`（`keepSessionsAlive`、`keepRunningOnQuit`、`showQuitHint`、`daemonIdleMinutes`、`replayLogMiB`、`remotePersistence`）；`AppSettings.startup.restoreLastSession`（"空白窗口"，W2 起真正接线）；Settings UI：`SettingsSheet.swift` 的 `SessionSettingsView` / `NotificationSettingsView` |
+| 设置 | `AppSettings.notifications: NotificationSettings`（按状态通知、长命令阈值、仅不可见、声音、角标、限速）；`AppSettings.sessions: SessionSettings`（`keepSessionsAlive`、`keepRunningOnQuit`、`daemonIdleMinutes`、`replayLogMiB`、`remotePersistence`；`showQuitHint` 已于 D5 删除）；`AppSettings.startup.restoreLastSession`（"空白窗口"，W2 起真正接线）；Settings UI：`SettingsSheet.swift` 的 `SessionSettingsView` / `NotificationSettingsView` |
 | 持久化 | `PaneSnapshot.sessionID`（旧文件缺省 nil）；`TerminalLaunchConfiguration.daemonSessionID`；`WorkspaceModel.persistRequest`（pane 的守护进程 id 变化 → 去抖写盘） |
-| 退出流程 | `AppDelegate.applicationShouldTerminate` → `backgroundSessionsQuitDecision`：首次弹说明（"退出" / "退出并终止全部" / "取消"），`showQuitHint` 置 false；`killAllAttachedSync()` 同步写 KILL 帧 |
+| 退出流程 | D5（2026-12-01，学 Rex）：`AppDelegate.applicationShouldTerminate` → `settleDaemonSessionsOnQuit` → `QuitSessionsPolicy.decide(...)`（守护进程关闭 → `.daemonDisabled`；`keepRunningOnQuit` 关 / 空白窗口 / "退出并终止全部" → `.killAttached` = `killAllAttachedSync()`；否则 `.leaveRunning`），随后 `stopIfIdleSync()` 发 `STOP {ifIdle}`：守护进程没有存活会话且无其它控制客户端时立即退出，否则继续运行。不再弹任何说明。详见 `docs/plans/2026-12-01-quit-like-rex.md` |
 
 ### 2.3 与 Rex / T3 已对齐的能力
 
@@ -131,7 +131,7 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 - 关闭面板 / 标签 = 终止其中的进程（D3）；不再有"保留在后台"。
 - 不再有侧边栏"后台会话"分组和主窗口横幅（D2）。
 - attach 客户端意外掉线而守护进程会话仍存活：面板顶部"正在重新连接会话…"，按 1/2/5/30/30 s 退避自动重连（W3）。
-- Cmd-Q：`keepRunningOnQuit` 开且"恢复上次会话"开时，首次弹"N 个会话将继续运行"（用户已看到并选择过"退出"，其 `settings.json` 里 `showQuitHint = false`）；"空白窗口"模式或 `keepRunningOnQuit` 关 → 直接终止全部（D4）。
+- Cmd-Q：退出即 detach，不弹窗（D5）。`keepRunningOnQuit` 开且"恢复上次会话"开 → 会话原样存活，下次启动回到面板；"空白窗口"模式或 `keepRunningOnQuit` 关 → 直接终止全部已附着会话（D4）。退出后向守护进程发 `STOP {ifIdle}`，没有存活会话时守护进程立即退出（不再等空闲计时器）。一次性全部终止：按住 Option 选 "退出并终止全部"（⌥⌘Q）。
 - 启动时：守护进程里存活、带 GUI 绑定、创建于本次启动之前、且没有被任何快照引用也没被任何面板附着的会话 → 直接 KILL（W2 泄漏清理；CLI 创建的无 binding 会话不动）。
 - SSH 面板：首次连接一台主机时 BatchMode 探测（Server + tmux，一次 ssh）；有 Treemux Server → 自动经 relay 使用（`relayStateChanged` 事件驱动"正在重新连接会话…"）；只有 tmux → 按 `remotePersistence` 询问一次（使用 tmux / 安装 Treemux Server… / 不保持）；都没有 → 一次性可关闭提示条（安装 Treemux Server… / 暂不）+ 普通 ssh。记录在 `~/.treemux(-debug)/remote-hosts.json`（旧 `remote-tmux.json` 自动迁移）。
 - Treemux Server 安装：提示条 / 询问框 → `treemux-helper server install <target>`（上传对应架构静态二进制到 `~/.treemux/server/versions/<v>/`，`current` 软链，systemd user unit 可用则启用并 `loginctl enable-linger`，否则由 relay 按需拉起；完成后弹窗显示输出）。
@@ -160,7 +160,7 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 - ✅ 退出：`restoreLastSession == false`（"空白窗口"）或 `keepRunningOnQuit == false` 时 `applicationShouldTerminate` 直接 `killAllAttachedSync()` 不弹说明；否则保留首次说明（文案不再提侧边栏分组）。`restoreLastSession` 此前从未接线，W2 起 `WorkspaceStore.loadWorkspaceState` 以 `WorkspaceModel(from:restoreTabs:)` 实现：保留工作区，每个 worktree 用新的默认标签。
 - ✅ 启动清理：`WorkspaceStore.init` 到 `terminateLeakedDaemonSessions()` 到 `SessionDaemonController.terminateLeakedSessions(referenced:)`：`ensureConnected(launchIfNeeded: false)`（不拉起守护进程）到 LIST 到 `leakedSessions(in:referenced:attached:launchedAt:)` = alive 且 binding != nil 且 createdAt 早于 GUI 启动 且未被 `WorkspaceStore.referencedDaemonSessionIDs`（所有工作区所有 worktree 的快照 `sessionID`）引用 且未被本 GUI 面板附着，命中则 KILL。无 binding 的 CLI 会话不动。
 - ✅ 删除 `PaneClosePolicyTests`、`SessionPersistenceCodingTests` 中 daemonCommand 用例、17 个 zh-Hans 条目；README / Phase 1 记录加了更新说明。新增 `SessionCloseSimplificationTests`（4）。
-- 注意：`SessionDaemonController.attachedSessionIDs` 仍被 W3 自愈与 `attachedAliveCount`（退出提示计数）使用，保留。
+- 注意：`SessionDaemonController.attachedSessionIDs` 仍被 W3 自愈、`killAllAttachedSync()` 使用，保留；`attachedAliveCount` 随 D5 删除退出提示后已无调用方，已移除。
 
 ### W3 attach 客户端自愈 + 退出日志 + 根因（P0）— ✅ 已完成（根因待现场日志）
 

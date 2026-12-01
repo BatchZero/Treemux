@@ -15,6 +15,7 @@
 //                          remote end of an ssh relay (see RelayClient.swift)
 //    treemux-helper list   [...]                      SESSIONS JSON on stdout
 //    treemux-helper kill   <sessionID> [...]
+//    treemux-helper stop   [--if-idle] [...]        shut the daemon down (only if idle)
 //    treemux-helper ping   [...]
 //    treemux-helper spawn  [--exec <path>] [--arg <v>]... [--env K=V]...
 //                          [--cwd <dir>] [--rows R] [--cols C] [--name <n>]
@@ -82,6 +83,9 @@ final class HelperCLI {
                    print the daemon's sessions as JSON
           kill     <sessionID> [...]
                    terminate a session (SIGHUP, then SIGKILL after 2 s)
+          stop     [--if-idle] [...]
+                   shut the daemon down; with --if-idle only when no session is alive
+                   and no other client is connected (exit 1 otherwise)
           ping     [...]
                    check that the daemon answers
           spawn    [--exec <path>] [--arg <v>]... [--env K=V]... [--cwd <dir>]
@@ -112,7 +116,7 @@ final class HelperCLI {
         "exec", "arg", "env", "cwd", "rows", "cols", "name", "backend-json",
         "session", "count", "timeout", "state", "spawn", "binaries-dir",
     ]
-    private static let flagOptions: Set<String> = ["debug", "help", "version", "newline", "relay"]
+    private static let flagOptions: Set<String> = ["debug", "help", "version", "newline", "relay", "if-idle"]
 
     private let environment: [String: String]
     private let stdout = FileHandle.standardOutput
@@ -168,6 +172,8 @@ final class HelperCLI {
                 return 2
             }
             return runKill(id, parsed: parsed, global: global)
+        case "stop":
+            return runStop(parsed, global: global)
         case "ping":
             return runPing(parsed, global: global)
         case "spawn":
@@ -346,6 +352,21 @@ final class HelperCLI {
             return 0
         } catch {
             stderr("treemux-helper kill: \(describe(error))")
+            return 1
+        }
+    }
+
+    /// `stop [--if-idle]`: the daemon answers PONG and exits, or refuses an
+    /// idle stop with `in_use` (exit 1) and keeps running.
+    private func runStop(_ parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
+        do {
+            let client = try connect(parsed, global: global)
+            defer { client.close() }
+            let message = StopMessage(ifIdle: parsed.has("if-idle"))
+            _ = try client.request(DaemonFrame(type: .stop, payload: (try? DaemonMessageCoding.encode(message)) ?? Data()), expecting: [.pong])
+            return 0
+        } catch {
+            stderr("treemux-helper stop: \(describe(error))")
             return 1
         }
     }

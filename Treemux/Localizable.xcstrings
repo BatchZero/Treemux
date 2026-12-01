@@ -1271,16 +1271,6 @@
         }
       }
     },
-    "Quit": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "退出"
-          }
-        }
-      }
-    },
     "Quit Treemux": {
       "localizations": {
         "zh-Hans": {
@@ -5011,16 +5001,6 @@
         }
       }
     },
-    "%lld session(s) will keep running in the background.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个会话将在后台继续运行。"
-          }
-        }
-      }
-    },
     "Quit and Terminate All": {
       "localizations": {
         "zh-Hans": {
@@ -5081,12 +5061,12 @@
         }
       }
     },
-    "When off, quitting terminates every running terminal. You are asked once before quitting with live sessions.": {
+    "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭后，退出时会终止所有正在运行的终端。首次带活动会话退出时会提示一次。"
+            "value": "退出 Treemux 后终端继续运行，下次启动时回到各自的面板中。关闭后，退出时会终止所有终端。若只想一次性结束全部会话，请按住 Option 键并在应用菜单中选择“退出并终止全部”。"
           }
         }
       }
@@ -5217,16 +5197,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "与此会话的连接已丢失。"
-          }
-        }
-      }
-    },
-    "Terminal processes are owned by the Treemux session daemon and survive quitting. They are still running in their panes when Treemux starts again. This message is shown once.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端进程由 Treemux 会话守护进程持有，退出 Treemux 后仍在运行；下次启动 Treemux 时它们会原样回到各自的面板中。此提示只显示一次。"
           }
         }
       }

@@ -2,7 +2,7 @@
 """Integration test for treemux-helper (macOS and Linux, e.g. via
 scripts/build-linux-helper.sh --test): spawn, attach under a real pty, relay,
 detach (SIGHUP), verify the process survives, re-attach and check replay,
-OSC 7501 probe reply, resize, kill, idle exit.
+OSC 7501 probe reply, resize, kill, idle exit, stop --if-idle.
 
 Usage: python3 scripts/tests/treemux_helper_integration.py <path-to-treemux-helper>
 
@@ -275,6 +275,39 @@ try:
         time.sleep(1)
     assert server.poll() == 0, ("server should exit 0 on idle", server.returncode)
     print("idle exit ok after %.0fs" % (time.time() - t0))
+
+    # 16. stop --if-idle (the GUI's quit path, D5): refused while a session is
+    #     alive (exit 1, server stays), granted once nothing is left (exit 0,
+    #     server exits at once instead of waiting for the idle timer). The
+    #     second request arrives right after KILL, so it also covers the grace
+    #     period the server gives sessions that are still exiting.
+    log2 = open(LOG, "a")
+    server2 = subprocess.Popen([HELPER] + server_args(), stdout=log2, stderr=log2)
+    try:
+        for _ in range(50):
+            p = run(["ping", "--state-dir", STATE], check=False)
+            if p.returncode == 0: break
+            time.sleep(0.1)
+        assert p.returncode == 0, "second server did not come up: " + open(LOG).read()
+        p = run(["spawn", "--state-dir", STATE, "--exec", shell, "--arg", "--login", "--cwd", "/tmp"])
+        sid2 = json.loads(p.stdout)["sessionID"]
+        p = run(["stop", "--if-idle", "--state-dir", STATE], check=False)
+        assert p.returncode == 1 and "in_use" in p.stderr, ("idle stop must be refused with a live session", p.returncode, p.stderr)
+        time.sleep(0.3)
+        assert server2.poll() is None, "server must keep running after a refused idle stop"
+        lst = json.loads(run(["list", "--state-dir", STATE]).stdout)
+        assert [s for s in lst["sessions"] if s["sessionID"] == sid2][0]["alive"], "a refused stop must not end the session"
+        run(["kill", sid2, "--state-dir", STATE])
+        t0 = time.time()
+        p = run(["stop", "--if-idle", "--state-dir", STATE], check=False)
+        assert p.returncode == 0, ("idle stop must be granted once the last session is gone", p.returncode, p.stderr)
+        server2.wait(timeout=10)
+        assert server2.returncode == 0, ("server should exit 0 on stop", server2.returncode)
+        print("stop --if-idle ok (refused while alive, granted after kill) in %.1fs" % (time.time() - t0))
+    finally:
+        if server2.poll() is None:
+            server2.kill()
+        log2.close()
     print("ALL PASSED")
 finally:
     if server.poll() is None:

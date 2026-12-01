@@ -39,6 +39,18 @@ final class DaemonControlClient: NSObject {
         return false
     }
 
+    /// Features the daemon advertised in `HELLO_ACK`; empty before the
+    /// handshake (an older daemon still running after an app update lacks the
+    /// newer ones, so callers gate optional frames on this).
+    var features: [String] {
+        if case .ready(_, let features) = state { return features }
+        return []
+    }
+
+    func supports(feature: String) -> Bool {
+        features.contains(feature)
+    }
+
     /// Daemon-side events for any session (live, or replayed after attach).
     var onEvent: ((DaemonEventMessage) -> Void)?
     /// Called whenever an established connection drops (daemon exit / idle timeout).

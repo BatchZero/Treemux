@@ -59,6 +59,7 @@ final class DaemonFrameCodecTests: XCTestCase {
         XCTAssertEqual(DaemonFrameType.list.rawValue, 0x40)
         XCTAssertEqual(DaemonFrameType.sessions.rawValue, 0x41)
         XCTAssertEqual(DaemonFrameType.kill.rawValue, 0x42)
+        XCTAssertEqual(DaemonFrameType.stop.rawValue, 0x43)
         XCTAssertEqual(DaemonFrameType.ping.rawValue, 0x50)
         XCTAssertEqual(DaemonFrameType.pong.rawValue, 0x51)
         XCTAssertEqual(DaemonProtocol.version, 1)
