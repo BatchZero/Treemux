@@ -321,6 +321,16 @@
         }
       }
     },
+    "Bring back the pane you closed most recently, with its process. Available for a minute after closing.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复最近关闭的面板及其仍在运行的进程，关闭后一分钟内有效。"
+          }
+        }
+      }
+    },
     "Bronze": {
       "localizations": {
         "zh-Hans": {
@@ -1337,6 +1347,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "找不到远程项目：%@"
+          }
+        }
+      }
+    },
+    "Reopen Closed Pane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新打开已关闭的面板"
           }
         }
       }
@@ -4157,6 +4177,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "撤销"
+          }
+        }
+      }
+    },
+    "Undo the last close within a minute": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一分钟内撤销最近的关闭"
           }
         }
       }

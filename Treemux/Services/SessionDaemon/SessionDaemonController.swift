@@ -388,11 +388,17 @@ final class SessionDaemonController {
         }
     }
 
-    /// Synchronously writes KILL frames for every attached live session. Used
+    /// Synchronously writes a KILL frame for every attached live session. Used
     /// on the quit path where an async round-trip may not complete before the
     /// process exits; the frames reach the daemon's socket buffer immediately.
     func killAllAttachedSync() {
-        for sessionID in attachedSessionIDs {
+        killSync(Array(attachedSessionIDs))
+    }
+
+    /// Synchronous fire-and-forget KILL for the given sessions (see
+    /// `killAllAttachedSync()`); used for sessions no pane attached any more.
+    func killSync(_ sessionIDs: [UUID]) {
+        for sessionID in sessionIDs {
             client?.send(DaemonFrame(type: .kill, payload: (try? DaemonMessageCoding.encode(KillMessage(sessionID: sessionID))) ?? Data()))
         }
     }

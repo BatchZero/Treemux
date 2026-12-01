@@ -169,6 +169,13 @@ struct CommandPaletteView: View {
                 action: { commandContext.perform(.closePane) }
             ),
             PaletteCommand(
+                title: "Reopen Closed Pane",
+                subtitle: "Undo the last close within a minute",
+                icon: "arrow.uturn.backward.square",
+                shortcut: "⌥⌘T",
+                action: { commandContext.perform(.reopenClosedPane) }
+            ),
+            PaletteCommand(
                 title: "Toggle Sidebar",
                 subtitle: nil, icon: "sidebar.leading",
                 shortcut: "⌘B",

@@ -1000,14 +1000,17 @@ final class WorkspaceModel: Identifiable {
     }
 
     /// Closes a tab, terminating its sessions, and cleans up its controller.
-    /// If it was active, selects an adjacent tab.
+    /// If it was active, selects an adjacent tab. The processes of a tab the
+    /// daemon owns are kept alive for a minute instead, so the close can be
+    /// undone (`ClosedPaneHistory`); they end then if it is not.
     func closeTab(_ tabID: UUID) {
         saveActiveTabState()
         guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
 
         let path = activeWorktreePath
         if let ctrl = tabControllers[path]?[tabID] {
-            ctrl.terminateAll()
+            let keepingAlive = holdForReopen(tabID: tabID, worktreePath: path, closedPaneID: nil, held: Set(ctrl.sessionSnapshots().compactMap(\.sessionID)))
+            ctrl.terminateAll(keepingAlive: keepingAlive)
             tabControllers[path]?.removeValue(forKey: tabID)
             sessionActivityRevision += 1
         }
@@ -1101,16 +1104,28 @@ final class WorkspaceModel: Identifiable {
     /// when that worktree is not the workspace's globally active path.
     private func saveTabState(tabID: UUID, worktreePath: String) {
         var state = tabState(forWorktreePathReadOnly: worktreePath)
-        guard let index = state.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        guard let index = state.tabs.firstIndex(where: { $0.id == tabID }),
+              let record = currentTabRecord(tabID: tabID, worktreePath: worktreePath, state: state) else { return }
+        state.tabs[index] = record
+
+        if worktreePath == activeWorktreePath {
+            tabs = state.tabs
+        } else {
+            worktreeTabStates[worktreePath] = state
+        }
+    }
+
+    /// The tab as it is right now: the controller's layout and pane snapshots
+    /// under the title the tab already had. Nil for tabs without a live
+    /// controller (never displayed in this launch).
+    private func currentTabRecord(tabID: UUID, worktreePath: String, state: (tabs: [WorkspaceTabStateRecord], activeTabID: UUID?)) -> WorkspaceTabStateRecord? {
+        guard let index = state.tabs.firstIndex(where: { $0.id == tabID }) else { return nil }
         let existingTab = state.tabs[index]
         guard existingTab.kind == .terminal,
-              let ctrl = tabControllers[worktreePath]?[tabID] else { return }
-
-        let preferredTitle = suggestedTitle(for: ctrl, existingTab: existingTab)
-
-        state.tabs[index] = WorkspaceTabStateRecord(
+              let ctrl = tabControllers[worktreePath]?[tabID] else { return nil }
+        return WorkspaceTabStateRecord(
             id: tabID,
-            title: preferredTitle,
+            title: suggestedTitle(for: ctrl, existingTab: existingTab),
             isManuallyNamed: existingTab.isManuallyNamed,
             kind: .terminal,
             layout: ctrl.layout,
@@ -1119,12 +1134,6 @@ final class WorkspaceModel: Identifiable {
             zoomedPaneID: ctrl.zoomedPaneID,
             fileBrowserState: nil
         )
-
-        if worktreePath == activeWorktreePath {
-            tabs = state.tabs
-        } else {
-            worktreeTabStates[worktreePath] = state
-        }
     }
 
     /// Snapshots every instantiated terminal controller before persistence so
@@ -1258,6 +1267,10 @@ final class WorkspaceModel: Identifiable {
             )
         }
         ctrl.onDaemonSessionChanged = { [weak self] in self?.persistRequest?() }
+        ctrl.holdClosingPane = { [weak self] paneID, daemonSessionID in
+            guard let self else { return false }
+            return self.holdForReopen(tabID: tabID, worktreePath: worktreePath, closedPaneID: paneID, held: [daemonSessionID]).contains(daemonSessionID)
+        }
 
         if tabControllers[worktreePath] == nil {
             tabControllers[worktreePath] = [:]
@@ -1265,6 +1278,80 @@ final class WorkspaceModel: Identifiable {
         tabControllers[worktreePath]?[tabID] = ctrl
         sessionActivityRevision += 1
         return ctrl
+    }
+
+    // MARK: - Undo Close
+
+    /// Offers a close to `ClosedPaneHistory`: records the tab as it is right
+    /// now with the sessions in `held`, which the caller then releases instead
+    /// of terminating. Returns `held` when the close is recorded, empty when
+    /// the close is final (no daemon, or nothing to keep alive).
+    private func holdForReopen(tabID: UUID, worktreePath: String, closedPaneID: UUID?, held: Set<UUID>) -> Set<UUID> {
+        let state = tabState(forWorktreePathReadOnly: worktreePath)
+        guard !held.isEmpty, ClosedPaneHistory.shared.isHoldingEnabled,
+              let tab = currentTabRecord(tabID: tabID, worktreePath: worktreePath, state: state),
+              let tabIndex = state.tabs.firstIndex(where: { $0.id == tabID }) else {
+            return []
+        }
+        let record = ClosedTabRecord(
+            workspaceID: id,
+            worktreePath: worktreePath,
+            tab: tab,
+            closedPaneID: closedPaneID,
+            tabIndex: tabIndex
+        )
+        ClosedPaneHistory.shared.record(record, heldSessionIDs: held)
+        return held
+    }
+
+    /// Brings back a closed pane or tab whose processes were kept alive.
+    /// A tab that is still open gets its pane back exactly where it was when
+    /// nothing else in the layout moved since the close, otherwise next to
+    /// the focused pane; a tab that is gone is put back at its old position.
+    /// Returns `false` when the record no longer fits (worktree removed).
+    func reopen(_ record: ClosedTabRecord) -> Bool {
+        guard record.worktreePath == activeWorktreePath || worktrees.contains(where: { $0.path.path == record.worktreePath }) else {
+            return false
+        }
+        if record.worktreePath != activeWorktreePath {
+            switchToWorktree(record.worktreePath)
+        }
+
+        guard tabs.contains(where: { $0.id == record.tab.id }) else {
+            // The whole tab went away: re-insert it as it was; the view restores its panes.
+            tabs.insert(record.tab, at: min(max(record.tabIndex, 0), tabs.count))
+            activeTabID = record.tab.id
+            return true
+        }
+        guard let paneID = record.closedPaneID,
+              let snapshot = record.tab.panes.first(where: { $0.id == paneID }) else {
+            activeTabID = record.tab.id
+            return true
+        }
+
+        let ctrl = controller(forTabID: record.tab.id, worktreePath: record.worktreePath)
+        if ctrl.layout.paneIDs.contains(paneID) {
+            // Already back (a later close of the same tab was reopened first): show it.
+            activeTabID = record.tab.id
+            ctrl.focus(paneID)
+            return true
+        }
+        var layout = ctrl.layout
+        if let before = record.tab.layout {
+            var expected = before
+            expected.removePane(paneID)
+            if ctrl.layout == expected {
+                // Nothing else moved since the close: the pane returns to its exact place.
+                layout = before
+            }
+        }
+        if !layout.paneIDs.contains(paneID), let anchor = ctrl.focusedPaneID ?? ctrl.layout.firstPaneID {
+            _ = layout.split(paneID: anchor, axis: .horizontal, newPaneID: paneID, placement: .after)
+        }
+        guard layout.paneIDs.contains(paneID) else { return false }
+        ctrl.reopenPane(snapshot, restoring: layout)
+        activeTabID = record.tab.id
+        return true
     }
 
     // MARK: - Termination

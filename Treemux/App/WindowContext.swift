@@ -197,6 +197,9 @@ final class WindowCommandContext {
             return performWithSessionController { $0.focusPrevious() }
         case .zoomPane:
             return performWithSessionController { $0.toggleZoom() }
+        case .reopenClosedPane:
+            // Spans worktrees and windows, so it goes through the store rather than the selected worktree.
+            return ClosedPaneHistory.shared.reopenLast { record in store.reopenClosedTab(record) }
         case .openSettings, .toggleSidebar, .openProject,
              .terminalFontSizeIncrease, .terminalFontSizeDecrease,
              .terminalFontSizeReset:

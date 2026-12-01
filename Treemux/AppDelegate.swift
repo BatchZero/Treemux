@@ -93,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             terminateAllRequested: terminateAllOnQuit
         )
         terminateAllOnQuit = false
+        // Closes still undoable end with the app: their processes were released, not killed.
+        ClosedPaneHistory.shared.terminateHeld()
         if decision == .killAttached { daemon.killAllAttachedSync() }
         if decision != .daemonDisabled { daemon.stopIfIdleSync() }
     }
@@ -258,6 +260,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         zoomItem.target = self
         applyShortcut(.zoomPane, to: zoomItem)
         paneMenu.addItem(zoomItem)
+        paneMenu.addItem(.separator())
+        let reopenItem = NSMenuItem(title: String(localized: "Reopen Closed Pane", bundle: L10n.bundle), action: #selector(reopenClosedPane), keyEquivalent: "")
+        reopenItem.target = self
+        applyShortcut(.reopenClosedPane, to: reopenItem)
+        paneMenu.addItem(reopenItem)
         let paneMenuItem = NSMenuItem()
         paneMenuItem.submenu = paneMenu
         mainMenu.addItem(paneMenuItem)
@@ -358,6 +365,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func zoomPane() {
         windowCommandContext?.perform(.zoomPane)
+    }
+
+    @objc private func reopenClosedPane() {
+        windowCommandContext?.perform(.reopenClosedPane)
+    }
+
+    /// Dim "Reopen Closed Pane" while there is nothing left to reopen.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(reopenClosedPane) {
+            return ClosedPaneHistory.shared.canReopen
+        }
+        return true
     }
 
     @objc private func newTab() {

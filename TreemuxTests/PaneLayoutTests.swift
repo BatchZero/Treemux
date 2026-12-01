@@ -214,6 +214,26 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(node.clampedFraction, 0.12)
     }
 
+    /// The trace a close leaves: `removePane` of the closed pane is what the
+    /// tab looked like afterwards, which is what `WorkspaceModel.reopen` checks
+    /// to put the pane back exactly; any later change breaks the match.
+    func testRemovePaneLeavesTheLayoutACloseProduces() throws {
+        let a = UUID(), b = UUID(), c = UUID()
+        var layout = SessionLayoutNode.pane(PaneLeaf(paneID: a))
+        XCTAssertTrue(layout.split(paneID: a, axis: .horizontal, newPaneID: b, fraction: 0.3))
+        XCTAssertTrue(layout.split(paneID: b, axis: .vertical, newPaneID: c, fraction: 0.7))
+        XCTAssertEqual(layout.paneIDs, [a, b, c])
+
+        var afterClose = layout
+        afterClose.removePane(b)
+        XCTAssertEqual(afterClose.paneIDs, [a, c])
+        XCTAssertNotEqual(afterClose, layout)
+
+        var reopened = afterClose
+        XCTAssertTrue(reopened.split(paneID: a, axis: .horizontal, newPaneID: b, fraction: 0.3))
+        XCTAssertNotEqual(reopened, layout, "splitting again makes a new split id: only the recorded layout restores exactly")
+    }
+
     func testReconnectPresentationStates() {
         XCTAssertEqual(
             TerminalReconnectControlState.resolve(isReconnecting: false, reconnectError: nil),

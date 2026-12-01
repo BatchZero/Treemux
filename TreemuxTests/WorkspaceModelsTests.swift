@@ -887,4 +887,101 @@ final class WorkspaceModelsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(WorkspaceRecord.self, from: data)
         XCTAssertFalse(decoded.isBuiltInDefaultTerminal)
     }
+
+    // MARK: - Undo Close (D6)
+
+    private func pane(_ id: UUID) -> PaneSnapshot {
+        PaneSnapshot(id: id, backend: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: [])), workingDirectory: "/tmp")
+    }
+
+    @MainActor
+    func testReopenPutsAClosedTabBackAtItsOldPosition() {
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/tmp/repo"))
+        func tab(_ title: String) -> WorkspaceTabStateRecord {
+            let paneID = UUID()
+            return WorkspaceTabStateRecord(title: title, layout: .pane(PaneLeaf(paneID: paneID)), panes: [pane(paneID)], focusedPaneID: paneID)
+        }
+        let t1 = tab("a"), closedTab = tab("b"), t3 = tab("c")
+        ws.tabs = [t1, closedTab, t3]
+        ws.tabs.remove(at: 1)
+
+        let record = ClosedTabRecord(workspaceID: ws.id, worktreePath: ws.activeWorktreePath, tab: closedTab, closedPaneID: nil, tabIndex: 1)
+        XCTAssertTrue(ws.reopen(record))
+        XCTAssertEqual(ws.tabs.map(\.id), [t1.id, closedTab.id, t3.id], "the tab returns between its old neighbours")
+        XCTAssertEqual(ws.activeTabID, closedTab.id)
+    }
+
+    @MainActor
+    func testReopenRefusesARecordWhoseWorktreeIsGone() {
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/tmp/repo"))
+        let record = ClosedTabRecord(workspaceID: ws.id, worktreePath: "/tmp/repo/.worktrees/removed", tab: ws.tabs[0], closedPaneID: nil, tabIndex: 0)
+        XCTAssertFalse(ws.reopen(record))
+        XCTAssertEqual(ws.tabs.count, 1)
+    }
+
+    @MainActor
+    func testReopenRestoresThePaneExactlyWhenNothingElseMoved() throws {
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/tmp/repo"))
+        let tabID = ws.tabs[0].id
+        let ctrl = ws.controller(forTabID: tabID, worktreePath: ws.activeWorktreePath)
+        defer { ctrl.terminateAll() }
+        let a = try XCTUnwrap(ctrl.focusedPaneID)
+        ctrl.splitPane(a, axis: .vertical)
+        let b = try XCTUnwrap(ctrl.focusedPaneID)
+        let before = ctrl.layout
+        XCTAssertEqual(before.paneIDs, [a, b])
+
+        // Close b (final here: the test daemon owns nothing), then take it back.
+        let tabBeforeClose = try XCTUnwrap(ws.toRecord().worktreeStates.first?.tabs.first)
+        XCTAssertEqual(tabBeforeClose.panes.map(\.id), [a, b])
+        XCTAssertFalse(ctrl.closePane(b))
+        XCTAssertEqual(ctrl.layout.paneIDs, [a])
+
+        let record = ClosedTabRecord(workspaceID: ws.id, worktreePath: ws.activeWorktreePath, tab: tabBeforeClose, closedPaneID: b, tabIndex: 0)
+        XCTAssertTrue(ws.reopen(record))
+        XCTAssertEqual(ctrl.layout, before, "same split, same fraction, same place")
+        XCTAssertNotNil(ctrl.session(for: b))
+        XCTAssertEqual(ctrl.focusedPaneID, b)
+        XCTAssertEqual(ws.activeTabID, tabID)
+    }
+
+    @MainActor
+    func testReopenFallsBackToASplitNextToTheFocusedPaneWhenTheLayoutChanged() throws {
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/tmp/repo"))
+        let tabID = ws.tabs[0].id
+        let ctrl = ws.controller(forTabID: tabID, worktreePath: ws.activeWorktreePath)
+        defer { ctrl.terminateAll() }
+        let a = try XCTUnwrap(ctrl.focusedPaneID)
+        ctrl.splitPane(a, axis: .vertical)
+        let b = try XCTUnwrap(ctrl.focusedPaneID)
+        let tabBeforeClose = try XCTUnwrap(ws.toRecord().worktreeStates.first?.tabs.first)
+        XCTAssertFalse(ctrl.closePane(b))
+
+        // The user keeps working: a new pane appears where b was.
+        ctrl.splitPane(a, axis: .vertical)
+        let c = try XCTUnwrap(ctrl.focusedPaneID)
+        XCTAssertEqual(Set(ctrl.layout.paneIDs), [a, c])
+
+        let record = ClosedTabRecord(workspaceID: ws.id, worktreePath: ws.activeWorktreePath, tab: tabBeforeClose, closedPaneID: b, tabIndex: 0)
+        XCTAssertTrue(ws.reopen(record))
+        XCTAssertEqual(Set(ctrl.layout.paneIDs), [a, b, c])
+        XCTAssertEqual(ctrl.focusedPaneID, b, "the reopened pane takes focus")
+        // b landed next to the focused pane (c), on a new horizontal split.
+        XCTAssertEqual(ctrl.layout.paneID(in: .left, from: b), c)
+    }
+
+    @MainActor
+    func testReopenWhenThePaneIsAlreadyBackOnlyShowsIt() throws {
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/tmp/repo"))
+        let tabID = ws.tabs[0].id
+        let ctrl = ws.controller(forTabID: tabID, worktreePath: ws.activeWorktreePath)
+        defer { ctrl.terminateAll() }
+        let a = try XCTUnwrap(ctrl.focusedPaneID)
+        let tab = try XCTUnwrap(ws.toRecord().worktreeStates.first?.tabs.first)
+        let record = ClosedTabRecord(workspaceID: ws.id, worktreePath: ws.activeWorktreePath, tab: tab, closedPaneID: a, tabIndex: 0)
+        ws.selectTab(tabID)
+        XCTAssertTrue(ws.reopen(record))
+        XCTAssertEqual(ctrl.layout.paneIDs, [a], "no duplicate pane")
+        XCTAssertEqual(ctrl.focusedPaneID, a)
+    }
 }

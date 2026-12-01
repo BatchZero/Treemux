@@ -408,6 +408,16 @@ final class WorkspaceStore {
         saveWorkspaceState()
     }
 
+    /// Brings back a closed pane or tab through `ClosedPaneHistory`, selecting
+    /// its workspace so the user sees it come back.
+    func reopenClosedTab(_ record: ClosedTabRecord) -> Bool {
+        guard let workspace = workspaces.first(where: { $0.id == record.workspaceID }) else { return false }
+        if selectedWorkspaceID != workspace.id {
+            selectWorkspace(workspace.id)
+        }
+        return workspace.reopen(record)
+    }
+
     /// When a worktree ID is selected in the sidebar, switch the parent workspace
     /// to that worktree so tabs and pane state update accordingly.
     private func handleWorktreeSelectionIfNeeded() {

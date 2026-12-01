@@ -458,12 +458,28 @@ final class ShellSession: Identifiable {
     /// Terminates the process behind this pane: kills the daemon session (if
     /// any) and destroys the surface. This is the "close pane" path.
     func terminate() {
+        _ = finish(killProcess: true)
+    }
+
+    /// Closes the pane but leaves its process running in the daemon, so the
+    /// close can be undone for a while (see `ClosedPaneHistory`). Returns the
+    /// daemon session that stays alive, or nil when the pane had none: a
+    /// process the daemon does not own ends with its surface either way.
+    @discardableResult
+    func release() -> UUID? {
+        finish(killProcess: false)
+    }
+
+    private func finish(killProcess: Bool) -> UUID? {
         cancelReattach()
         invalidatePIDResolution()
         stopActivityPolling()
-        if let sessionID = daemonSessionID {
+        let sessionID = daemonSessionID
+        if let sessionID {
             SessionDaemonController.shared.detachPane(sessionID)
-            Task { await SessionDaemonController.shared.kill(sessionID) }
+            if killProcess {
+                Task { await SessionDaemonController.shared.kill(sessionID) }
+            }
             daemonSessionID = nil
         }
         surfaceController.terminateManagedSession()
@@ -472,6 +488,7 @@ final class ShellSession: Identifiable {
         isReconnecting = false
         activeLaunchBackend = nil
         AgentActivityCoordinator.shared.unregister(id)
+        return killProcess ? nil : sessionID
     }
 
     /// Kills the daemon session (if any) in preparation for a restart.

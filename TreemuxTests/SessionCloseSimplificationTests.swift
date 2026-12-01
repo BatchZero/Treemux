@@ -5,7 +5,7 @@
 //  D2 / D3 / D4 (handoff §5 W2): closing always terminates, no "background
 //  sessions" UI, "Blank Window" never keeps processes alive, and leaked
 //  daemon sessions are swept at launch.
-//  D5 (2026-12-01, quit like Rex): quitting is a detach and never asks; the
+//  D7 (2026-12-01, quit like Rex): quitting is a detach and never asks; the
 //  daemon is asked to exit when nothing is left.
 //
 
@@ -60,7 +60,7 @@ final class SessionCloseSimplificationTests: XCTestCase {
         XCTAssertTrue(settings.keepRunningOnQuit)
     }
 
-    /// D5 (quit like Rex): the one-time quit hint is gone; a settings file that
+    /// D7 (quit like Rex): the one-time quit hint is gone; a settings file that
     /// still carries the flag loads without it.
     func testLegacyShowQuitHintKeyIsIgnored() throws {
         let json = #"{"keepRunningOnQuit": false, "showQuitHint": false}"#.data(using: .utf8)!
@@ -71,7 +71,7 @@ final class SessionCloseSimplificationTests: XCTestCase {
         XCTAssertNil(object["showQuitHint"], "the flag is not written back")
     }
 
-    // MARK: Quit (D5: quitting is a detach, never a question)
+    // MARK: Quit (D7: quitting is a detach, never a question)
 
     func testQuitKeepsSessionsWhenThePreferenceAndRestoreModeAllowIt() {
         let settings = SessionSettings()

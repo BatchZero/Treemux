@@ -36,6 +36,11 @@ final class WorkspaceSessionController {
     /// Fired when a pane's daemon session id changes so the tab snapshot
     /// (which persists that id) is written to disk.
     @ObservationIgnored var onDaemonSessionChanged: (() -> Void)?
+    /// Set by `WorkspaceModel.controller(forTabID:)`: offered a pane that is
+    /// about to close together with the daemon session that owns its process.
+    /// Return `true` to keep that process alive so the close can be undone
+    /// (see `ClosedPaneHistory`); the pane is then released, not terminated.
+    @ObservationIgnored var holdClosingPane: ((_ paneID: UUID, _ daemonSessionID: UUID) -> Bool)?
 
     private let workingDirectory: String
     private let sshTarget: SSHTarget?
@@ -73,23 +78,7 @@ final class WorkspaceSessionController {
         // Create sessions from saved snapshots
         let snapshotMap = Dictionary(paneSnapshots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for paneID in savedLayout.paneIDs {
-            let snapshot = snapshotMap[paneID]
-            let backend = snapshot?.backend ?? .defaultBackend(for: sshTarget)
-            let detectedTmuxSession = snapshot?.detectedTmuxSession
-            let reconnectBackend = ReconnectBackendResolver.resolve(
-                originalBackend: backend,
-                detectedTmuxSession: detectedTmuxSession
-            )
-            let initialLaunchBackend = reconnectBackend == backend ? nil : reconnectBackend
-
-            let session = ShellSession(
-                id: paneID,
-                backendConfiguration: backend,
-                preferredWorkingDirectory: snapshot?.workingDirectory ?? workingDirectory,
-                initialLaunchBackend: initialLaunchBackend,
-                initialDetectedTmuxSession: detectedTmuxSession == "tmux" ? nil : detectedTmuxSession,
-                initialDaemonSessionID: snapshot?.sessionID
-            )
+            let session = makeRestoredSession(snapshotMap[paneID], paneID: paneID)
             configure(session, paneID: paneID)
             session.startIfNeeded()
             sessions[paneID] = session
@@ -122,6 +111,28 @@ final class WorkspaceSessionController {
         configure(session, paneID: paneID)
         session.startIfNeeded()
         return session
+    }
+
+    /// Builds a session for a pane that comes back from a snapshot: it
+    /// re-attaches to the daemon session the snapshot records when that is
+    /// still alive, otherwise `start()` spawns the recorded backend anew.
+    private func makeRestoredSession(_ snapshot: PaneSnapshot?, paneID: UUID) -> ShellSession {
+        let backend = snapshot?.backend ?? .defaultBackend(for: sshTarget)
+        let detectedTmuxSession = snapshot?.detectedTmuxSession
+        let reconnectBackend = ReconnectBackendResolver.resolve(
+            originalBackend: backend,
+            detectedTmuxSession: detectedTmuxSession
+        )
+        let initialLaunchBackend = reconnectBackend == backend ? nil : reconnectBackend
+
+        return ShellSession(
+            id: paneID,
+            backendConfiguration: backend,
+            preferredWorkingDirectory: snapshot?.workingDirectory ?? workingDirectory,
+            initialLaunchBackend: initialLaunchBackend,
+            initialDetectedTmuxSession: detectedTmuxSession == "tmux" ? nil : detectedTmuxSession,
+            initialDaemonSessionID: snapshot?.sessionID
+        )
     }
 
     private func configure(_ session: ShellSession, paneID: UUID) {
@@ -174,7 +185,13 @@ final class WorkspaceSessionController {
             return true
         }
 
-        sessions[paneID]?.terminate()
+        if let session = sessions[paneID], let daemonSessionID = session.daemonSessionID,
+           holdClosingPane?(paneID, daemonSessionID) == true {
+            // The close is being held for undo: the process stays with the daemon.
+            session.release()
+        } else {
+            sessions[paneID]?.terminate()
+        }
         sessions.removeValue(forKey: paneID)
         layout.removePane(paneID)
 
@@ -273,6 +290,21 @@ final class WorkspaceSessionController {
         onPaneStateChanged?()
     }
 
+    /// Brings back a pane whose process a close kept alive: installs `layout`
+    /// (the tab's layout from before the close, or wherever the caller placed
+    /// the pane) and attaches a fresh session to the daemon session recorded in
+    /// `snapshot`. Event-time only, like every other mutation here.
+    func reopenPane(_ snapshot: PaneSnapshot, restoring layout: SessionLayoutNode) {
+        self.layout = layout
+        let session = makeRestoredSession(snapshot, paneID: snapshot.id)
+        configure(session, paneID: snapshot.id)
+        session.startIfNeeded()
+        sessions[snapshot.id] = session
+        focusedPaneID = snapshot.id
+        zoomedPaneID = nil
+        onPaneStateChanged?()
+    }
+
     // MARK: - Snapshots
 
     /// Returns pane snapshots for all panes in layout traversal order.
@@ -284,10 +316,16 @@ final class WorkspaceSessionController {
 
     // MARK: - Termination
 
-    /// Terminates every session of this tab.
-    func terminateAll() {
+    /// Terminates every session of this tab. Sessions whose daemon session is
+    /// in `keepingAlive` are released instead of terminated, so the tab can be
+    /// reopened with its processes still running (see `ClosedPaneHistory`).
+    func terminateAll(keepingAlive: Set<UUID> = []) {
         for session in sessions.values {
-            session.terminate()
+            if let id = session.daemonSessionID, keepingAlive.contains(id) {
+                session.release()
+            } else {
+                session.terminate()
+            }
         }
         sessions.removeAll()
     }
