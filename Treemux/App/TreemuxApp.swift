@@ -20,6 +20,12 @@ final class TreemuxApp {
         let store = WorkspaceStore()
         let mgr = WindowManager(store: store)
         self.windowManager = mgr
+        // Materialize the selected workspace's active-tab controller before the
+        // main window's first body: views only read existing controllers
+        // (creating one in `body` mutates observed state mid-update and crashes
+        // AttributeGraph), so without this the terminal would show up one
+        // update late. The store has configured the session daemon by now.
+        _ = store.selectedWorkspace?.sessionController
         mgr.launchMain()
         // Workspace records load synchronously, but local git worktrees are
         // discovered asynchronously. Restore only after that discovery so a

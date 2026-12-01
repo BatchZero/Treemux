@@ -401,12 +401,31 @@ final class WorkspaceModel: Identifiable {
     /// is active or the active tab is not a terminal tab. File-browser tabs have no
     /// session controller; callers must tolerate
     /// nil here so we don't lazy-create a phantom terminal controller for an FB tab.
+    ///
+    /// Creates the controller (and starts its sessions) when missing, so it must
+    /// never be called from a view `body`: that mutates observed state mid-update
+    /// and crashes AttributeGraph. Views use `existingSessionController` and defer
+    /// creation to `.task`.
     var sessionController: WorkspaceSessionController? {
         guard let tabID = activeTabID,
               let tab = tabs.first(where: { $0.id == tabID }),
               tab.kind == .terminal else { return nil }
         return controller(forTabID: tabID, worktreePath: activeWorktreePath)
     }
+
+    /// Non-creating counterpart of `sessionController`, safe to call from a view
+    /// `body`. Returns nil when the active tab has no controller yet (never
+    /// displayed in this launch); the caller renders a placeholder and creates
+    /// the controller on the next run-loop turn instead of during the update.
+    var existingSessionController: WorkspaceSessionController? {
+        guard let tabID = activeTabID,
+              let tab = tabs.first(where: { $0.id == tabID }),
+              tab.kind == .terminal else { return nil }
+        return existingController(forTabID: tabID, worktreePath: activeWorktreePath)
+    }
+
+    /// Non-creating counterpart of `sessionController(forWorktreePathReadOnly:)`
+    /// for view bodies (see `existingSessionController`).
 
     /// Returns a session controller for the given worktree path, switching if necessary.
     func sessionController(forWorktreePath path: String) -> WorkspaceSessionController? {
@@ -434,6 +453,21 @@ final class WorkspaceModel: Identifiable {
               let tab = state.tabs.first(where: { $0.id == tabID }),
               tab.kind == .terminal else { return nil }
         return controller(forTabID: tabID, worktreePath: path)
+    }
+
+    func existingSessionController(forWorktreePathReadOnly path: String) -> WorkspaceSessionController? {
+        let state = tabState(forWorktreePathReadOnly: path)
+        guard let tabID = state.activeTabID,
+              let tab = state.tabs.first(where: { $0.id == tabID }),
+              tab.kind == .terminal else { return nil }
+        return existingController(forTabID: tabID, worktreePath: path)
+    }
+
+    /// Returns the already-created controller for a (worktree path, tab) pair
+    /// without creating one — the view-safe counterpart of
+    /// `controller(forTabID:worktreePath:)`.
+    func existingController(forTabID tabID: UUID, worktreePath path: String) -> WorkspaceSessionController? {
+        tabControllers[path]?[tabID]
     }
 
     /// Resolves the active tab for a worktree without changing the shared
@@ -1182,6 +1216,10 @@ final class WorkspaceModel: Identifiable {
     /// Returns or creates a session controller for the given tab and worktree.
     /// Internal (not private) so pane routing from notifications can focus a
     /// pane after switching tabs without going through the active-tab path.
+    ///
+    /// Creating a controller starts `ShellSession`s, which register with
+    /// `AgentActivityCoordinator` and bump observed state: never call this from a
+    /// view `body` (use `existingController(forTabID:worktreePath:)`).
     func controller(forTabID tabID: UUID, worktreePath: String) -> WorkspaceSessionController {
         if let existing = tabControllers[worktreePath]?[tabID] {
             return existing

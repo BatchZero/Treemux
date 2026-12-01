@@ -27,8 +27,11 @@ struct SplitNodeView: View {
     var body: some View {
         Group {
             if let zoomedID = sessionController.zoomedPaneID {
-                let session = sessionController.ensureSession(for: zoomedID)
-                TerminalPaneView(session: session, onClose: { onClosePane(zoomedID) })
+                if let session = sessionController.session(for: zoomedID) {
+                    TerminalPaneView(session: session, onClose: { onClosePane(zoomedID) })
+                } else {
+                    PendingPaneView(sessionController: sessionController, paneID: zoomedID)
+                }
             } else {
                 SplitNodeBranchView(
                     sessionController: sessionController,
@@ -137,31 +140,57 @@ private struct PaneDropHostView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let session = sessionController.ensureSession(for: paneID)
-            TerminalPaneView(
-                session: session,
-                onClose: { onClosePane(paneID) },
-                onDrag: {
-                    draggedPaneID = paneID
-                    return NSItemProvider(
-                        item: paneID.uuidString as NSString,
-                        typeIdentifier: PaneDragPasteboard.type.identifier
-                    )
-                }
-            )
-            .onDrop(of: [PaneDragPasteboard.type], delegate: PaneDropDelegate(
-                targetPaneID: paneID,
-                targetSize: geometry.size,
-                sessionController: sessionController,
-                draggedPaneID: $draggedPaneID,
-                dropTarget: $dropTarget
-            ))
-            .overlay {
-                if let dropTarget, dropTarget.paneID == paneID {
-                    PaneDropPreview(zone: dropTarget.zone)
-                }
+            // Non-mutating lookup on purpose: creating a session here would
+            // mutate observed state mid-update (see PendingPaneView).
+            if let session = sessionController.session(for: paneID) {
+                paneContent(session: session, in: geometry)
+            } else {
+                PendingPaneView(sessionController: sessionController, paneID: paneID)
             }
         }
+    }
+
+    private func paneContent(session: ShellSession, in geometry: GeometryProxy) -> some View {
+        TerminalPaneView(
+            session: session,
+            onClose: { onClosePane(paneID) },
+            onDrag: {
+                draggedPaneID = paneID
+                return NSItemProvider(
+                    item: paneID.uuidString as NSString,
+                    typeIdentifier: PaneDragPasteboard.type.identifier
+                )
+            }
+        )
+        .onDrop(of: [PaneDragPasteboard.type], delegate: PaneDropDelegate(
+            targetPaneID: paneID,
+            targetSize: geometry.size,
+            sessionController: sessionController,
+            draggedPaneID: $draggedPaneID,
+            dropTarget: $dropTarget
+        ))
+        .overlay {
+            if let dropTarget, dropTarget.paneID == paneID {
+                PaneDropPreview(zone: dropTarget.zone)
+            }
+        }
+    }
+}
+
+/// Defensive fallback for a layout pane that has no session yet. Sessions are
+/// created when the layout mutates (`WorkspaceSessionController.init`,
+/// `splitPane`), so this should never render; if it does, the session is created
+/// on the next run-loop turn instead of inside `body`. Starting a `ShellSession`
+/// registers with `AgentActivityCoordinator` and bumps observed state, which
+/// AttributeGraph treats as a fatal "Modifying state during view update" when
+/// the sidebar is part of the same pass (e.g. right after closing a tab).
+private struct PendingPaneView: View {
+    let sessionController: WorkspaceSessionController
+    let paneID: UUID
+
+    var body: some View {
+        Color.clear
+            .task { sessionController.ensureSession(for: paneID) }
     }
 }
 

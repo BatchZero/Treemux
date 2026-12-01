@@ -77,6 +77,19 @@ final class WindowCommandContext {
         )
     }
 
+    /// Non-creating variant of `activeSessionController` for view bodies, which
+    /// must never start sessions mid-update (see
+    /// `WorkspaceModel.existingSessionController`).
+    var existingActiveSessionController: WorkspaceSessionController? {
+        guard let workspace else { return nil }
+        if followsStoreSelection {
+            return workspace.existingSessionController
+        }
+        return workspace.existingSessionController(
+            forWorktreePathReadOnly: resolvedWorktreePath(for: workspace)
+        )
+    }
+
     init(store: WorkspaceStore, kind: WindowContext.Kind) {
         self.store = store
         switch kind {

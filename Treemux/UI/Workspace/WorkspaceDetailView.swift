@@ -40,11 +40,20 @@ struct WorkspaceTabContainerView: View {
                 Group {
                     switch tab.kind {
                     case .terminal:
-                        if let controller = workspace.sessionController {
+                        if let controller = workspace.existingSessionController {
                             WorkspaceSessionDetailView(
                                 controller: controller,
                                 onCloseTab: { workspace.requestCloseTab(tabID) }
                             )
+                        } else {
+                            // A tab that was never displayed in this launch has no
+                            // controller yet. Never create it here: that starts
+                            // sessions and bumps observed state mid-update, which
+                            // crashes AttributeGraph when the sidebar is in the
+                            // same pass (exactly what closing a tab triggers).
+                            // Create it on the next turn and re-render then.
+                            Color.clear
+                                .task { _ = workspace.sessionController }
                         }
                     case .fileBrowser:
                         if let controller = workspace.fileBrowserController(forTabID: tabID) {

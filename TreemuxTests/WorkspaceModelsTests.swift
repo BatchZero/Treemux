@@ -632,6 +632,7 @@ final class WorkspaceModelsTests: XCTestCase {
             focusedPaneID: paneID,
             zoomedPaneID: nil
         )
+        defer { ctrl.terminateAll() }
         // The pane exists in layout but had no snapshot, so ensureSession creates it
         let session = ctrl.ensureSession(for: paneID)
         if case .ssh(let config) = session.backendConfiguration {
@@ -644,6 +645,7 @@ final class WorkspaceModelsTests: XCTestCase {
     @MainActor
     func testOnPaneStateChangedFiringOnPaneOperations() {
         let ctrl = WorkspaceSessionController(workingDirectory: "/tmp/test")
+        defer { ctrl.terminateAll() }
         var callbackCount = 0
         ctrl.onPaneStateChanged = { callbackCount += 1 }
 
@@ -660,6 +662,85 @@ final class WorkspaceModelsTests: XCTestCase {
         // focusNext should fire callback (now 2 panes to cycle through)
         ctrl.focusNext()
         XCTAssertEqual(callbackCount, 3)
+    }
+
+    // MARK: - Sessions exist before views render (no creation in body)
+
+    /// Views resolve sessions with the non-mutating `session(for:)`; a session
+    /// created inside `body` bumps `AgentActivityCoordinator.activityRevision`
+    /// mid-update, which crashes AttributeGraph when the sidebar is in the same
+    /// pass. So every pane must already have its session once the layout is
+    /// mutated, and `ensureSession` must only ever return an existing one.
+    @MainActor
+    func testEveryLayoutPaneHasASessionWithoutEnsureSession() throws {
+        let ctrl = WorkspaceSessionController(workingDirectory: "/tmp/test")
+        defer { ctrl.terminateAll() }
+
+        // Initial pane: created together with the controller.
+        let initialPane = try XCTUnwrap(ctrl.layout.paneIDs.first)
+        let initialSession = try XCTUnwrap(ctrl.session(for: initialPane))
+
+        // Split: the new pane is rendered in the very next update pass, so its
+        // session must exist before `splitPane` returns.
+        ctrl.splitPane(initialPane, axis: .horizontal)
+        let newPane = try XCTUnwrap(ctrl.focusedPaneID)
+        let newSession = try XCTUnwrap(ctrl.session(for: newPane))
+        XCTAssertFalse(newSession === initialSession)
+        for pane in ctrl.layout.paneIDs {
+            XCTAssertNotNil(ctrl.session(for: pane), "pane \(pane) has no session")
+        }
+
+        // ensureSession is identity-preserving from here on.
+        XCTAssertTrue(ctrl.ensureSession(for: newPane) === newSession)
+    }
+
+    /// `existingSessionController` is the body-safe lookup: it never creates a
+    /// controller (which would start sessions and bump `sessionActivityRevision`).
+    @MainActor
+    func testExistingSessionControllerNeverCreatesAController() throws {
+        let ws = WorkspaceModel(name: "term", kind: .localTerminal)
+        let tabID = try XCTUnwrap(ws.activeTabID)
+        let revision = ws.sessionActivityRevision
+
+        XCTAssertNil(ws.existingSessionController)
+        XCTAssertNil(ws.existingController(forTabID: tabID, worktreePath: ws.activeWorktreePath))
+        XCTAssertFalse(ws.hasAnyRunningSessions)
+        XCTAssertEqual(ws.sessionActivityRevision, revision, "lookup must not create anything")
+
+        // Event-time creation still goes through the creating accessor.
+        XCTAssertNotNil(ws.sessionController)
+        XCTAssertTrue(
+            ws.existingSessionController
+                === ws.existingController(forTabID: tabID, worktreePath: ws.activeWorktreePath)
+        )
+        ws.terminateAllSessions()
+    }
+
+    /// Regression for the "closing a tab quits the app" crash: after Cmd+W the
+    /// next tab becomes active in the same update pass as the sidebar, so its
+    /// controller must be resolvable without creating anything from `body`.
+    @MainActor
+    func testClosingActiveTabLetsNextTabResolveWithoutCreatingSessions() throws {
+        let ws = WorkspaceModel(name: "term", kind: .localTerminal)
+        defer { ws.terminateAllSessions() }
+        let first = try XCTUnwrap(ws.activeTabID)
+        _ = ws.sessionController // first tab is on screen → has a controller
+        ws.createTab()
+        ws.selectTab(first)
+        let second = try XCTUnwrap(ws.tabs.last?.id)
+
+        ws.closeTab(first)
+        XCTAssertEqual(ws.activeTabID, second)
+
+        // What `WorkspaceTabContainerView.body` does: lookup only. The second
+        // tab was never rendered, so no controller exists yet.
+        let revision = ws.sessionActivityRevision
+        XCTAssertNil(ws.existingSessionController)
+        XCTAssertEqual(ws.sessionActivityRevision, revision, "body lookup must not create the controller")
+
+        // The deferred `.task` fallback then creates it outside the update.
+        XCTAssertNotNil(ws.sessionController)
+        XCTAssertTrue(ws.existingSessionController === ws.existingController(forTabID: second, worktreePath: ws.activeWorktreePath))
     }
 
     // MARK: - closePane last-pane detection

@@ -7,8 +7,14 @@ import Foundation
 import Observation
 
 /// Manages multiple ShellSessions for a workspace's split pane layout.
-/// Each pane in the layout tree has a corresponding ShellSession that is
-/// lazily created and started when the pane first becomes visible.
+///
+/// Invariant: every pane in `layout` has a live entry in `sessions` as soon as
+/// the layout is mutated (`init`, `splitPane`), never while a view is being
+/// rendered. Views resolve sessions with the non-mutating `session(for:)`; they
+/// must not create one in `body`; starting a `ShellSession` registers with
+/// `AgentActivityCoordinator` and bumps observed state, which AttributeGraph
+/// rejects with "Modifying state during view update" (a fatal error) whenever
+/// the sidebar is part of the same update pass — e.g. when closing a tab.
 @MainActor
 @Observable
 final class WorkspaceSessionController {
@@ -42,6 +48,9 @@ final class WorkspaceSessionController {
         let initialPaneID = UUID()
         self.layout = .pane(PaneLeaf(paneID: initialPaneID))
         self.focusedPaneID = initialPaneID
+        // See the type-level invariant: the initial pane's session exists before
+        // any view renders this controller.
+        sessions[initialPaneID] = makeSession(for: initialPaneID)
     }
 
     /// Creates a controller restoring a previously saved layout and pane snapshots.
@@ -94,8 +103,17 @@ final class WorkspaceSessionController {
     // MARK: - Session management
 
     /// Returns the session for the given pane, creating and starting it if needed.
+    /// Only for event-time callers (menu actions, deferred `.task` fallbacks,
+    /// tests) — never call this from a view `body`; use `session(for:)` there.
     func ensureSession(for paneID: UUID) -> ShellSession {
         if let existing = sessions[paneID] { return existing }
+        let session = makeSession(for: paneID)
+        sessions[paneID] = session
+        return session
+    }
+
+    /// Builds and starts a fresh session for `paneID` without storing it.
+    private func makeSession(for paneID: UUID) -> ShellSession {
         let session = ShellSession(
             id: paneID,
             backendConfiguration: .defaultBackend(for: sshTarget),
@@ -103,7 +121,6 @@ final class WorkspaceSessionController {
         )
         configure(session, paneID: paneID)
         session.startIfNeeded()
-        sessions[paneID] = session
         return session
     }
 
@@ -135,6 +152,9 @@ final class WorkspaceSessionController {
     func splitPane(_ paneID: UUID, axis: SplitAxis, placement: PaneSplitPlacement = .after) {
         let newPaneID = UUID()
         if layout.split(paneID: paneID, axis: axis, newPaneID: newPaneID, placement: placement) {
+            // The new pane is rendered in the next update pass; its session must
+            // already exist by then (see the type-level invariant).
+            sessions[newPaneID] = makeSession(for: newPaneID)
             focusedPaneID = newPaneID
         }
         onPaneStateChanged?()
