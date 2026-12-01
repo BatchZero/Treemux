@@ -20,25 +20,25 @@ struct SSHRawConfigSheet: View {
             Text("Edit Raw Config File")
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)
-            Text(path).font(DesignFonts.chromeCaption).foregroundStyle(.secondary)
+            Text(path).font(DesignFonts.chromeCaption).foregroundStyle(theme.textSecondary)
 
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))   // intentional monospaced: data layer
                 .frame(minWidth: 520, minHeight: 360)
-                .border(.quaternary)
+                .border(theme.borderStrongColor)
 
             if let errorMessage {
-                Text(errorMessage).font(DesignFonts.chromeCaption).foregroundStyle(.red)
+                Text(errorMessage).font(DesignFonts.chromeCaption).foregroundStyle(theme.dangerColor)
             }
 
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
                 Button("Save") { save() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+                    .buttonStyle(.primary)
             }
         }
         .padding(Spacing.lg)

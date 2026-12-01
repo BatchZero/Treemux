@@ -1358,6 +1358,12 @@ private final class TreemuxGhosttySurfaceView: NSView {
         }
         self.surface = surface
         self.surfaceUserdataToken = surfaceUserdataToken
+        // Seed the layer with the loaded palette's background so the first
+        // frame matches the pane instead of flashing the pane surface tone
+        // until ghostty reports its first color change.
+        if surfaceBackgroundColor == nil {
+            surfaceBackgroundColor = runtime.currentTerminalBackground
+        }
         if let surfaceBackgroundColor {
             wantsLayer = true
             layer?.backgroundColor = surfaceBackgroundColor.cgColor

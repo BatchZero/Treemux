@@ -20,31 +20,37 @@ enum GhosttyHex {
 
 /// Builds ghostty config lines from a theme's terminal colors.
 enum GhosttyTerminalConfig {
-    static func lines(for colors: ThemeTerminalColors, cursorStyle: String) -> [String] {
+    /// Minimum contrast ghostty enforces between any cell's text and its
+    /// actual background. Ghostty replaces (not blends) colors below the
+    /// threshold with pure black/white, so this is a safety net for composite
+    /// backgrounds a static palette cannot predict (bright text over a filled
+    /// TUI block, tmux status bars), not a readability fix for the default
+    /// background: every palette entry already clears 3.0 on it.
+    static let minimumContrast = "3.0"
+
+    static func lines(for colors: ThemeTerminalColors, cursorStyle: String, appearance: ThemeAppearance) -> [String] {
         var lines: [String] = []
         lines.append("background = \(GhosttyHex.normalize(colors.background))")
         lines.append("foreground = \(GhosttyHex.normalize(colors.foreground))")
         lines.append("cursor-color = \(GhosttyHex.normalize(colors.cursor))")
-        if let cursorText = colors.cursorText {
-            lines.append("cursor-text = \(GhosttyHex.normalize(cursorText))")
-        }
+        lines.append("cursor-text = \(GhosttyHex.normalize(colors.cursorText))")
         lines.append("selection-background = \(GhosttyHex.normalize(colors.selection))")
-        if let selectionText = colors.selectionText {
-            lines.append("selection-foreground = \(GhosttyHex.normalize(selectionText))")
-        }
+        lines.append("selection-foreground = \(GhosttyHex.normalize(colors.selectionText))")
         for (i, hex) in colors.ansi.enumerated() {
             lines.append("palette = \(i)=\(GhosttyHex.normalize(hex))")
         }
-        // Light themes intentionally map "bright white" (ANSI 15) and the default
-        // foreground to the same dark color so white text stays readable on the light
-        // background. The downside: when a program paints bright white onto a dark fill
-        // (e.g. Claude Code's reverse-video user message box) the cell becomes
-        // dark-on-dark (contrast ratio 1.0) and unreadable. A static palette cannot
-        // satisfy both cases, so we let ghostty raise the foreground at render time to
-        // guarantee a minimum contrast ratio against whatever the actual cell background
-        // is. Normal dark-on-light text is already well above this threshold and stays
-        // untouched.
-        lines.append("minimum-contrast = 1.4")
+        // Derive the 16-255 cube and grayscale from the 16 base colors so
+        // xterm-256 programs (lsd, bat, fzf, lazygit) don't emit invisible
+        // slots such as #ffff00 on the light background.
+        lines.append("palette-generate = true")
+        // `palette-harmonious` reverses the derived order so the extended
+        // palette also reads on a light background. The dark palette already
+        // derives in the xterm-native direction; reversing it would only
+        // break legacy programs' assumptions.
+        if appearance == .light {
+            lines.append("palette-harmonious = true")
+        }
+        lines.append("minimum-contrast = \(minimumContrast)")
         lines.append("cursor-style = \(cursorStyle)")
         return lines
     }

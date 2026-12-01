@@ -28,9 +28,6 @@ packages:
     revision: a2922cef1ef6b1972549f1f7d02f4e40a8e34a78
   MarkdownUI:
     path: Packages/swift-markdown-ui
-  Yams:
-    url: https://github.com/jpsim/Yams
-    from: "5.1.0"
 
 settings:
   base:
@@ -68,8 +65,6 @@ targets:
         product: CodeEditSourceEditor
       - package: MarkdownUI
         product: MarkdownUI
-      - package: Yams
-        product: Yams
     postBuildScripts:
       - name: Copy Ghostty Resources
         script: |

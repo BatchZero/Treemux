@@ -7,6 +7,8 @@ import SwiftUI
 enum CodeHighlightTheme {
 
     /// Role → hex map resolved from a theme's ansi palette + ui colors.
+    /// `comment` is body text the user reads, so it takes `textSecondary`
+    /// (>= 4.5:1 on pane) rather than `textMuted` (icons / placeholders only).
     static func resolvedHex(ansi: [String], ui: ThemeUIColors) -> [String: String] {
         func a(_ i: Int) -> String { ansi.indices.contains(i) ? ansi[i] : ui.textPrimary }
         return [
@@ -16,7 +18,7 @@ enum CodeHighlightTheme {
             "number": a(3),
             "constant": a(3),
             "boolean": a(3),
-            "comment": ui.textMuted,
+            "comment": ui.textSecondary,
             "function": a(4),
             "type": a(6),
             "attribute": a(6),

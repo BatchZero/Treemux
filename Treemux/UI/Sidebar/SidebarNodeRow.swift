@@ -70,6 +70,89 @@ struct SidebarNodeRow: View {
     }
 }
 
+// MARK: - Row highlight layers
+
+/// Selection and hover highlights for a sidebar row, drawn in SwiftUI (the
+/// AppKit row view no longer paints anything). Both layers are always
+/// rendered and share the same geometry — the row inset by 8pt horizontally
+/// and 2pt vertically — so only opacity is animated and hover -> selected is
+/// a linear crossfade (design spec §2.3, §5.3, §6.3).
+///
+/// - hover: 5% overlay, visible only while hovered and not selected (on top
+///   of the raised face it would cancel the "lifted" look in the light theme).
+/// - selected: opaque `raised` face; the light appearance adds the selection
+///   drop shadow, the dark appearance none (dark surfaces separate by tone).
+///
+/// Text and icon colors are deliberately untouched by selection.
+private struct SidebarRowHighlight: View {
+    let theme: ThemeManager
+    let isHovered: Bool
+    let isSelected: Bool
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+    }
+
+    var body: some View {
+        ZStack {
+            shape
+                .fill(theme.hoverColor)
+                .opacity(isHovered && !isSelected ? 1 : 0)
+                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                // Clicking a hovered row swaps hover for selection; fade the
+                // hover layer out instead of snapping it off.
+                .animation(Motion.hover, value: isSelected)
+
+            selectionLayer
+                .opacity(isSelected ? 1 : 0)
+                .animation(Motion.hover, value: isSelected)
+        }
+        .padding(.horizontal, Spacing.p8)
+        .padding(.vertical, Spacing.p2)
+    }
+
+    @ViewBuilder
+    private var selectionLayer: some View {
+        if theme.activeTheme.appearance == .light {
+            shape
+                .fill(theme.raisedColor)
+                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
+        } else {
+            shape.fill(theme.raisedColor)
+        }
+    }
+}
+
+// MARK: - SidebarRowActionButton
+
+/// Hover-revealed "Open File Browser" action for a sidebar row. The glyph is
+/// always rendered and faded via opacity; it only accepts hits while visible
+/// so the invisible button never swallows clicks meant for the row.
+///
+/// Keeps `.buttonStyle(.plain)`: rows are hosted in an `NSHostingView` inside
+/// an `NSOutlineView`, where the custom `ButtonStyle` environments are not
+/// available.
+private struct SidebarRowActionButton: View {
+    let theme: ThemeManager
+    let isHovered: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "folder.badge.plus")
+                .font(DesignFonts.glyph(12))
+                .foregroundStyle(theme.textSecondary)
+                .frame(width: 20, height: 20)
+                .opacity(isHovered ? 1 : 0)
+                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(isHovered)
+        .help(LocalizedStringKey("Open File Browser"))
+        .padding(.trailing, Spacing.p2)
+    }
+}
+
 // MARK: - WorkspaceRowContent
 
 /// Displays workspace icon, name, and optional branch.
@@ -92,7 +175,7 @@ struct WorkspaceRowContent: View {
     private static let contentMinHeight: CGFloat = 24
 
     var body: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
                 size: 22,
@@ -101,41 +184,35 @@ struct WorkspaceRowContent: View {
                 activityRingColor: theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.p2) {
                 Text(workspace.name)
                     .font(DesignFonts.sectionTitle)
                     .foregroundStyle(theme.sidebarForeground)
                     .lineLimit(1)
                 if workspace.worktrees.count <= 1, let branch = workspace.currentBranch, !branch.isEmpty {
                     Text(branch)
-                        .font(DesignFonts.dataLayer(size: 11, weight: .medium))
+                        .font(DesignFonts.dataMeta)
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                 }
             }
             .frame(minHeight: Self.contentMinHeight)
             Spacer()
-            Button {
+            SidebarRowActionButton(theme: theme, isHovered: isHovered) {
                 let root = workspace.repositoryRoot?.path ?? workspace.activeWorktreePath
                 workspace.createFileBrowserTab(rootPath: root, rootKind: .project,
                                               title: workspace.name)
-            } label: {
-                Image(systemName: "folder.badge.plus")
-                    .font(DesignFonts.chrome(size: 11, weight: .medium))
-                    // Hidden until the row is hovered, then revealed.
-                    .foregroundStyle(theme.textSecondary.opacity(isHovered ? 1.0 : 0.0))
             }
-            .buttonStyle(.plain)
-            .help(LocalizedStringKey("Open File Browser"))
-            .padding(.trailing, 2)
         }
-        .padding(.vertical, Spacing.xs)
-        .padding(.leading, 2)
-        .padding(.trailing, Spacing.xxs)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.sm)
-                .fill(isHovered && !isSelected ? theme.sidebarSelection.opacity(0.3) : Color.clear)
-        )
+        .padding(.vertical, Spacing.p8)
+        .padding(.leading, Spacing.p2)
+        .padding(.trailing, Spacing.p4)
+        // Fill the row (its height comes from the coordinator's
+        // heightOfRow) so the highlight layers are sized from the row bounds,
+        // not from the content's own height.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
+        .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
         }
@@ -161,7 +238,7 @@ struct WorktreeRowContent: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
                 size: 16,
@@ -173,36 +250,26 @@ struct WorktreeRowContent: View {
             )
             .frame(width: 24, alignment: .leading)
             Text(worktree.branch ?? worktree.path.lastPathComponent)
-                .font(DesignFonts.chrome(size: 11, weight: .medium))
+                .font(DesignFonts.dataMeta)
                 .foregroundStyle(theme.sidebarForeground)
                 .lineLimit(1)
             Spacer()
             // Badge follows the active worktree, not the activity indicator,
             // so it remains visible even when terminal sessions are running.
             if isCurrentWorktree {
-                SidebarInfoBadge(text: "current", tone: .subtleSuccess)
+                SidebarInfoBadge(text: "current", tone: .subtleSuccess, theme: theme)
             }
-            Button {
+            SidebarRowActionButton(theme: theme, isHovered: isHovered) {
                 workspace.createFileBrowserTab(rootPath: worktree.path.path, rootKind: .worktree,
                                               title: worktree.path.lastPathComponent)
-            } label: {
-                Image(systemName: "folder.badge.plus")
-                    .font(DesignFonts.chrome(size: 11, weight: .medium))
-                    // Hidden until the row is hovered, then revealed.
-                    .foregroundStyle(theme.textSecondary.opacity(isHovered ? 1.0 : 0.0))
             }
-            .buttonStyle(.plain)
-            .help(LocalizedStringKey("Open File Browser"))
-            .padding(.trailing, 2)
         }
-        .padding(.vertical, Spacing.xxs)
-        .padding(.leading, Spacing.xxs)
-        .padding(.trailing, Spacing.xxs)
-        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.sm)
-                .fill(isHovered && !isSelected ? theme.sidebarSelection.opacity(0.3) : Color.clear)
-        )
+        .padding(.vertical, Spacing.p4)
+        .padding(.leading, Spacing.p4)
+        .padding(.trailing, Spacing.p4)
+        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity, alignment: .leading)
+        .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
+        .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
         }

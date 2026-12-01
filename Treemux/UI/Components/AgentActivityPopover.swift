@@ -48,23 +48,34 @@ struct AgentActivityPopover: View {
     var body: some View {
         let items = entries
         VStack(alignment: .leading, spacing: 0) {
+            // Header (spec §4.1): 16 top / 12 bottom, 13pt semibold title,
+            // badge-count for the number of entries.
             HStack {
                 Text("Agent Activity")
                     .font(DesignFonts.sectionTitle)
+                    .foregroundStyle(theme.textPrimary)
                 Spacer()
                 Text("\(items.count)")
-                    .font(DesignFonts.chromeCaption)
+                    .font(DesignFonts.dataMicro)
                     .foregroundStyle(theme.textSecondary)
+                    .frame(height: 14)
+                    .padding(.horizontal, Spacing.p4)
+                    .background(
+                        theme.controlColor,
+                        in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                    )
             }
-            .padding(.horizontal, Spacing.sm)
-            .padding(.vertical, Spacing.xs)
+            .padding(.horizontal, Spacing.p12)
+            .padding(.top, Spacing.p16)
+            .padding(.bottom, Spacing.p12)
             Divider()
+                .overlay(theme.hairlineColor)
             if items.isEmpty {
                 Text("Nothing needs your attention")
-                    .font(DesignFonts.chromeCaption)
+                    .font(DesignFonts.caption)
                     .foregroundStyle(theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Spacing.sm)
+                    .padding(Spacing.p12)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -72,9 +83,9 @@ struct AgentActivityPopover: View {
                             AgentActivityRow(entry: entry) { onReveal(entry.paneID) }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, Spacing.p4)
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: 400)
             }
         }
         .frame(width: 340)
@@ -90,14 +101,15 @@ private struct AgentActivityRow: View {
 
     var body: some View {
         Button(action: onReveal) {
-            HStack(spacing: Spacing.xs) {
+            HStack(spacing: Spacing.p8) {
+                // Leading icon: 14pt glyph (tool icon, status ring or bell).
                 if let tool = entry.tool {
-                    AgentToolIcon(tool: tool, size: 12)
+                    AgentToolIcon(tool: tool, size: 14)
                 } else if let status = entry.status {
-                    AgentStatusGlyph(status: status, size: 11)
+                    AgentStatusGlyph(status: status, size: 14)
                 } else {
                     Image(systemName: "bell.fill")
-                        .font(.system(size: 10))
+                        .font(DesignFonts.glyph(14))
                         .foregroundStyle(theme.textSecondary)
                 }
                 VStack(alignment: .leading, spacing: 1) {
@@ -106,20 +118,27 @@ private struct AgentActivityRow: View {
                         .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(DesignFonts.chromeCaption)
+                        .font(DesignFonts.caption)
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
+                // Trailing status indicator: static by design (2026-05 decision,
+                // no pulse); only the hover layer below animates.
                 if let status = entry.status {
                     AgentStatusGlyph(status: status, size: 11)
                 }
             }
-            .padding(.horizontal, Spacing.sm)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Spacing.p12)
+            .padding(.vertical, Spacing.p8)
+            .frame(minHeight: 40)
             .background(
-                RoundedRectangle(cornerRadius: Radius.sm)
-                    .fill(isHovered ? theme.sidebarSelection.opacity(0.3) : Color.clear)
+                // Always-rendered hover layer; only its opacity animates so
+                // status glyph changes inside the row stay unanimated.
+                RoundedRectangle(cornerRadius: Radius.md)
+                    .fill(theme.hoverColor)
+                    .opacity(isHovered ? 1 : 0)
+                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
             )
             .contentShape(Rectangle())
         }

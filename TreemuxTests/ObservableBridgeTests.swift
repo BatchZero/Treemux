@@ -7,6 +7,7 @@
 //  observers (WindowContext, AppDelegate) rely on: fires on every post-init
 //  assignment, never replays an initial value.
 
+import AppKit
 import XCTest
 import Combine
 import Observation
@@ -45,22 +46,68 @@ final class ObservationChangeCounter {
 @MainActor
 final class ObservableBridgeTests: XCTestCase {
 
-    func testActiveThemePublisherFiresOnSetActiveThemeAndReload() {
-        let manager = ThemeManager(activeThemeID: "treemux-dark")
+    private var savedAppAppearance: NSAppearance?
+
+    override func setUp() async throws {
+        ThemeManager._resetForTesting()
+        savedAppAppearance = NSApp?.appearance
+    }
+
+    override func tearDown() async throws {
+        NSApp?.appearance = savedAppAppearance
+        ThemeManager._resetForTesting()
+    }
+
+    private func makeThemeManager() -> ThemeManager {
+        ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+    }
+
+    /// `setAppearance` re-assigns `activeTheme` on every window before the
+    /// single `.themeDidChange`. The Combine bridge must deliver the new theme
+    /// exactly once per call and never replay the current one.
+    func testActiveThemePublisherFiresExactlyOnceOnSetAppearanceWithoutReplay() {
+        let manager = makeThemeManager()
         var received: [String] = []
         let sub = manager.activeThemePublisher.sink { received.append($0.id) }
         defer { sub.cancel() }
 
         XCTAssertEqual(received, [], "bridge must not replay the initial theme")
-        guard let other = manager.availableThemes.first(where: { $0.id != manager.activeTheme.id }) else {
-            return XCTFail("expected at least two available themes")
+
+        manager.setAppearance(.dark)
+        XCTAssertEqual(received, ["treemux-dark"],
+                       "one setAppearance -> exactly one bridge fire carrying the new theme")
+
+        manager.setAppearance(.light)
+        XCTAssertEqual(received, ["treemux-dark", "treemux-light"])
+    }
+
+    /// Two windows = two ThemeManagers. Setting the mode on one moves the
+    /// other (both the resolved theme and the mode), and the non-SwiftUI
+    /// observers still see a single notification for the whole switch.
+    func testSetAppearanceSyncsEveryWindowAndPostsOnce() {
+        let a = makeThemeManager()
+        let b = makeThemeManager()
+        XCTAssertEqual(b.activeTheme.id, "treemux-light")
+
+        var posts: [Theme] = []
+        let notificationSub = NotificationCenter.default.publisher(for: .themeDidChange).sink { note in
+            if let theme = note.object as? Theme { posts.append(theme) }
         }
-        manager.setActiveTheme(other.id)
-        XCTAssertEqual(received.last, other.id)
-        let countAfterSet = received.count
-        manager.reloadThemes()   // also assigns activeTheme -> must fire too
-        XCTAssertEqual(received.count, countAfterSet + 1,
-                       "reloadThemes assigns activeTheme and must fire the bridge")
+        var bReceived: [String] = []
+        let bridgeSub = b.activeThemePublisher.sink { bReceived.append($0.id) }
+        defer { notificationSub.cancel(); bridgeSub.cancel() }
+
+        a.setAppearance(.dark)
+
+        XCTAssertEqual(a.activeTheme.id, "treemux-dark")
+        XCTAssertEqual(a.appearance, .dark)
+        XCTAssertEqual(b.activeTheme.id, "treemux-dark", "the other window must follow")
+        XCTAssertEqual(b.appearance, .dark, "the other window must follow the mode too")
+        XCTAssertEqual(b.activeTheme, BuiltInThemes.dark)
+        XCTAssertEqual(bReceived, ["treemux-dark"], "the follower's bridge fires once with the new theme")
+        XCTAssertEqual(ThemeManager.currentAppearance, .dark)
+        XCTAssertEqual(posts.map(\.id), ["treemux-dark"],
+                       "one notification for all windows, carrying the new Theme")
     }
 
     func testLocalePublisherDeliversNewLocaleWithoutReplay() {

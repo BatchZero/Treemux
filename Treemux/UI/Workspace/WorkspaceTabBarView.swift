@@ -6,6 +6,10 @@ import SwiftUI
 
 /// Tab bar displayed above the terminal area when 2+ tabs exist.
 /// Shows tab buttons with title, pane count badge, close button, and drag-to-reorder.
+///
+/// Tab grammar (design spec §5.2): tabs are transparent by default, show a
+/// `hover` fill while hovered, and the selected tab is marked by a 2pt accent
+/// underline plus a semibold title — there is no selection fill.
 struct WorkspaceTabBarView: View {
     @Environment(ThemeManager.self) private var theme
     let workspace: WorkspaceModel
@@ -29,7 +33,7 @@ struct WorkspaceTabBarView: View {
         TabBarLayout.uniformWidth(
             viewport: viewportWidth,
             tabCount: tabCount,
-            reservedChrome: chromeWidth + Spacing.xs * 2,
+            reservedChrome: chromeWidth + Spacing.p8 * 2,
             minWidth: TabBarLayout.minTabWidth,
             maxWidth: TabBarLayout.maxTabWidth
         )
@@ -40,26 +44,26 @@ struct WorkspaceTabBarView: View {
     var body: some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 1) {
+                HStack(spacing: Spacing.p2) {
                     if !groups.files.isEmpty {
-                        TabGroupEyebrow(title: "Files", color: theme.accentColor)
+                        TabGroupEyebrow(title: "Files")
                             .background(chromeWidthReporter)
                         ForEach(groups.files) { tab in tabView(tab) }
                     }
                     if !groups.files.isEmpty && !groups.shell.isEmpty {
                         Rectangle()
-                            .fill(theme.dividerColor)
+                            .fill(theme.hairlineColor)
                             .frame(width: 1, height: 18)
-                            .padding(.horizontal, Spacing.xxs)
+                            .padding(.horizontal, Spacing.p4)
                             .background(chromeWidthReporter)
                     }
                     if !groups.shell.isEmpty {
-                        TabGroupEyebrow(title: "Shell", color: theme.accentColor)
+                        TabGroupEyebrow(title: "Shell")
                             .background(chromeWidthReporter)
                         ForEach(groups.shell) { tab in tabView(tab) }
                     }
                 }
-                .padding(.horizontal, Spacing.xs)
+                .padding(.horizontal, Spacing.p8)
                 .background(
                     GeometryReader { g in
                         Color.clear.preference(key: TabBarContentWidthKey.self, value: g.size.width)
@@ -87,25 +91,23 @@ struct WorkspaceTabBarView: View {
                 }
             )
 
-            // New tab button
+            // New tab button ("+"): the icon style supplies the 28pt tile, hover
+            // and pressed overlays; only the glyph size is set here.
             Button {
                 workspace.createTab()
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                    .font(DesignFonts.glyph(12))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.iconLarge)
             .help("New Tab (⌘T)")
-            .padding(.trailing, Spacing.xs)
+            .padding(.trailing, Spacing.p8)
         }
-        .frame(height: 38)
+        .frame(height: 36)
         .background(theme.tabBarBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.dividerColor)
+                .fill(theme.hairlineColor)
                 .frame(height: 1)
         }
     }
@@ -207,21 +209,28 @@ private struct TabButton: View {
     let onRename: () -> Void
     let width: CGFloat
 
+    /// Hover fill / clip shape: r8 continuous (design spec §5.2).
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
+
+    /// Close affordance is revealed on hover and stays visible on the selected tab.
+    private var showsClose: Bool { isHovered || isSelected }
+
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.p4) {
                 // Tab kind icon (folder for file browser, terminal for shell tabs).
                 Image(systemName: tab.kind == .fileBrowser ? "folder" : "terminal")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(DesignFonts.glyph(11))
                     .foregroundStyle(isSelected ? theme.textPrimary : theme.textMuted)
                 // Leading tool glyphs (Claude Code, Codex, pi …) for quick scanning.
                 ForEach(toolIcons, id: \.self) { tool in
                     AgentToolIcon(tool: tool, size: 10, emphasized: isSelected)
                 }
                 // Status dot: working (accent) or attention (warning / success / danger).
+                // Static by design — no pulse (spec §6.4).
                 if let dotKind {
                     TabActivityDot(kind: dotKind)
-                        .padding(.trailing, 2)
+                        .padding(.trailing, Spacing.p2)
                 }
                 // Dirty marker for unsaved file-browser edits.
                 if isDirty {
@@ -230,43 +239,51 @@ private struct TabButton: View {
                         .frame(width: 5, height: 5)
                 }
                 Text(tab.title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(isSelected ? DesignFonts.dataRowSelected : DesignFonts.dataRow)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                    .foregroundStyle(isSelected || isHovered ? theme.textPrimary : theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                // badge-count (spec §5.4): 14pt tall, r4, `control` fill.
                 if paneCount > 1 {
                     Text("\(paneCount)")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(isSelected ? .secondary : .tertiary)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
+                        .font(DesignFonts.dataMicro)
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(height: 14)
+                        .padding(.horizontal, Spacing.p4)
+                        .background(
+                            theme.controlColor,
+                            in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                        )
                 }
 
-                if isHovered {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(theme.textSecondary)
-                            .frame(width: 16, height: 16)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Color.clear
+                // Close button: always laid out (16pt frame, 20pt hit area) so the
+                // title width never shifts; only opacity and hit-testing follow
+                // hover / selection. An invisible button must not eat clicks.
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(DesignFonts.glyph(10, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 16, height: 16)
+                        .contentShape(Rectangle().inset(by: -2))
                 }
+                .buttonStyle(.plain)
+                .opacity(showsClose ? 1 : 0)
+                .allowsHitTesting(showsClose)
+                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                isSelected ? AnyShapeStyle(theme.sidebarSelection)
-                : isHovered ? AnyShapeStyle(theme.textPrimary.opacity(0.08))
-                : AnyShapeStyle(theme.textPrimary.opacity(0.05))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, Spacing.p8)
+            .frame(height: 28)
+            .background {
+                // Hover fill is always rendered; only its opacity animates so the
+                // interpolation is linear and cheap (spec §2.3 / §6.3).
+                shape
+                    .fill(theme.hoverColor)
+                    .opacity(isHovered ? 1 : 0)
+                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+            }
+            .clipShape(shape)
             .tabAccentIndicator(theme.accentColor, active: isSelected)
         }
         .buttonStyle(.plain)
@@ -334,17 +351,18 @@ private struct TabActivityDot: View {
 
 // MARK: - Group Eyebrow
 
-/// Tiny uppercase monospace label marking a tab-kind group ("Files" / "Shell").
+/// Tiny uppercase label marking a tab-kind group ("Files" / "Shell"):
+/// 10pt semibold SF, tracking 0.4, `textSecondary` (spec §4.1 / §2.8).
 private struct TabGroupEyebrow: View {
+    @Environment(ThemeManager.self) private var theme
     let title: LocalizedStringKey
-    let color: Color
 
     var body: some View {
         Text(title)
             .font(DesignFonts.eyebrow)
+            .tracking(DesignFonts.eyebrowTracking)
             .textCase(.uppercase)
-            .kerning(0.8)
-            .foregroundStyle(color)
+            .foregroundStyle(theme.textSecondary)
             .padding(.horizontal, 6)
     }
 }
@@ -352,6 +370,7 @@ private struct TabGroupEyebrow: View {
 // MARK: - Rename Field
 
 private struct TabRenameField: View {
+    @Environment(ThemeManager.self) private var theme
     @Binding var text: String
     let onCommit: () -> Void
     let onCancel: () -> Void
@@ -360,10 +379,14 @@ private struct TabRenameField: View {
     var body: some View {
         TextField("Tab name", text: $text)
             .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            .font(DesignFonts.dataRow)
+            .foregroundStyle(theme.textPrimary)
+            .padding(.horizontal, Spacing.p8)
+            .frame(height: 28)
+            .background(
+                theme.controlColor,
+                in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+            )
             .focused($isFocused)
             .onSubmit { onCommit() }
             .onExitCommand { onCancel() }
@@ -392,7 +415,7 @@ private struct TabDropDelegate: DropDelegate {
         // group so a cross-group drag can't silently interleave kinds in the
         // canonical workspace.tabs order.
         guard workspace.tabs[fromIndex].kind == workspace.tabs[toIndex].kind else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(Motion.reorder) {
             workspace.moveTab(
                 fromOffsets: IndexSet(integer: fromIndex),
                 toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex

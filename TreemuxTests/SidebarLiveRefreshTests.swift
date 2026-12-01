@@ -19,8 +19,9 @@ final class SidebarLiveRefreshTests: XCTestCase {
 
     // No state-directory cleanup here (same as SidebarDetachFilterTests): the
     // store's workspaces are assigned in memory, and wiping the directory
-    // would delete the built-in theme files that `BuiltInThemes` installs
-    // only once per process, breaking later ThemeManager-based tests.
+    // would delete on-disk state that other suites (WorkspaceStore*,
+    // PersistenceTests) assume they own. Themes are Swift literals now, so
+    // nothing theme-related lives on disk anymore.
     override func tearDown() async throws {
         window?.close()
         window = nil
@@ -47,7 +48,7 @@ final class SidebarLiveRefreshTests: XCTestCase {
         store.workspaces = [workspace]
         store.selectedWorkspaceID = workspace.id
 
-        let theme = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
         let rootView = WorkspaceSidebarView()
             .environment(store)
             .environment(theme)
@@ -123,7 +124,7 @@ final class SidebarLiveRefreshTests: XCTestCase {
         store.selectedWorkspaceID = alpha.id
         store.saveWorkspaceState()
 
-        let theme = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
         let rootView = WorkspaceSidebarView()
             .environment(store)
             .environment(theme)

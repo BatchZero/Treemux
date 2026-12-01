@@ -2,37 +2,51 @@
 //  ThemeManagerDerivedColorTests.swift
 //  TreemuxTests
 //
+//  Derived palette accessors resolved from the active built-in theme.
+//
 
+import AppKit
 import SwiftUI
 import XCTest
 @testable import Treemux
 
+@MainActor
 final class ThemeManagerDerivedColorTests: XCTestCase {
 
-    @MainActor
-    func testShellAccentIsAnsiIndex2() {
-        let manager = ThemeManager()  // defaults to treemux-dark
-        XCTAssertEqual(manager.shellAccent, manager.ansiColor(2))
+    private func makeManager(_ theme: Theme) -> ThemeManager {
+        ThemeManager(appearance: theme.appearance == .dark ? .dark : .light,
+                     systemAppearance: NSAppearance(named: .aqua))
     }
 
-    @MainActor
     func testAnsiColorMatchesThemePalette() {
-        let manager = ThemeManager()
-        let hex = manager.activeTheme.terminal.ansi[2]
-        XCTAssertEqual(manager.ansiColor(2), Color(hex: hex))
+        for builtIn in BuiltInThemes.all {
+            let manager = makeManager(builtIn)
+            for (index, hex) in builtIn.terminal.ansi.enumerated() {
+                XCTAssertEqual(manager.ansiColor(index), Color(hex: hex), "\(builtIn.id) ansi[\(index)]")
+            }
+        }
     }
 
-    @MainActor
     func testAnsiColorOutOfBoundsFallsBackToTextPrimary() {
-        let manager = ThemeManager()
+        let manager = makeManager(BuiltInThemes.light)
         XCTAssertEqual(manager.ansiColor(999), manager.textPrimary)
         XCTAssertEqual(manager.ansiColor(-1), manager.textPrimary)
+        XCTAssertEqual(manager.ansiColor(16), manager.textPrimary)
     }
 
-    @MainActor
     func testFileIconTintRoles() {
-        let manager = ThemeManager()
-        XCTAssertEqual(manager.fileIconTint(.folder), manager.accentColor)
-        XCTAssertEqual(manager.fileIconTint(.muted), manager.textSecondary)
+        for builtIn in BuiltInThemes.all {
+            let manager = makeManager(builtIn)
+            XCTAssertEqual(manager.fileIconTint(.folder), manager.accentColor, builtIn.id)
+            XCTAssertEqual(manager.fileIconTint(.muted), manager.textSecondary, builtIn.id)
+        }
+    }
+
+    func testSurfaceAliasesResolveToTheirTokens() {
+        let manager = makeManager(BuiltInThemes.dark)
+        XCTAssertEqual(manager.dividerColor, manager.hairlineColor)
+        XCTAssertEqual(manager.paneHeaderBackground, manager.paneBackground)
+        XCTAssertEqual(manager.tabBarBackground, manager.windowBackground)
+        XCTAssertEqual(manager.sidebarForeground, manager.textPrimary)
     }
 }

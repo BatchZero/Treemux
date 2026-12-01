@@ -6,6 +6,7 @@
 @preconcurrency import AppKit
 import Foundation
 import GhosttyKit
+import SwiftUI
 
 /// Singleton runtime that manages ghostty_config_t and ghostty_app_t.
 @MainActor
@@ -22,9 +23,10 @@ final class TreemuxGhosttyRuntime: NSObject {
     /// Default `false` here is overwritten by the init-time settings load below.
     private(set) var suspendHiddenSurfaces: Bool = false
 
-    /// Overrides disk resolution when a live theme switch posts a Theme via notification.object.
-    /// Nil at startup so the init path falls through to disk-based resolution.
-    private var activeThemeTerminalColors: ThemeTerminalColors?
+    /// The appearance whose terminal colors are currently loaded into the
+    /// ghostty config. Updated on `.themeDidChange`; the id compare there
+    /// keeps N windows from rewriting the config N times per change.
+    private(set) var activeTheme: Theme
 
     var needsConfirmQuit: Bool {
         guard let app else { return false }
@@ -32,6 +34,16 @@ final class TreemuxGhosttyRuntime: NSObject {
     }
 
     private override init() {
+        // Resolve the startup appearance before super.init: the theme must be
+        // set for every stored property by the time NSObject is initialized.
+        // The appearance comes from the settings file unless a window already
+        // picked a (possibly unsaved) mode, in which case that mode wins so new
+        // surfaces match the UI.
+        let loadedSettings = AppSettingsPersistence().load()
+        let startupAppearance = ThemeManager.currentAppearance ?? loadedSettings.appearance
+        self.activeTheme = BuiltInThemes.theme(
+            for: startupAppearance, systemAppearance: NSApp?.effectiveAppearance)
+
         super.init()
         TreemuxGhosttyBootstrap.initialize()
 
@@ -40,15 +52,9 @@ final class TreemuxGhosttyRuntime: NSObject {
         }
         ghostty_config_load_default_files(configuration)
 
-        // Override with Treemux terminal settings. Load AppSettings once and reuse
-        // it for both the terminal block and the active theme id (consumed by
-        // resolveActiveTerminalColors via writeTemporaryGhosttyConfig) instead of
-        // loading it twice on the startup path.
-        let loadedSettings = AppSettingsPersistence().load()
+        // Override with Treemux terminal settings.
         suspendHiddenSurfaces = loadedSettings.terminal.suspendHiddenSurfaces
-        if let tempURL = writeTemporaryGhosttyConfig(
-            for: loadedSettings.terminal, activeThemeID: loadedSettings.activeThemeID
-        ) {
+        if let tempURL = writeTemporaryGhosttyConfig(for: loadedSettings.terminal) {
             ghostty_config_load_file(configuration, tempURL.path)
             try? FileManager.default.removeItem(at: tempURL)
         }
@@ -83,24 +89,10 @@ final class TreemuxGhosttyRuntime: NSObject {
     /// active display's PPI via `AdaptiveFontSizeCalculator`. Pushing a single
     /// global `font-size` would fight with the per-surface override.
     /// Resolves the active theme's terminal colors.
-    /// Returns the in-memory override (set during a live theme switch) when present;
-    /// otherwise falls back to disk-based resolution using the caller-supplied active
-    /// theme id (the caller reads AppSettings once and passes it down, avoiding a
-    /// redundant load here).
-    private func resolveActiveTerminalColors(activeThemeID: String) -> ThemeTerminalColors {
-        if let override = activeThemeTerminalColors { return override }
-        let themesDir = treemuxStateDirectoryURL()
-            .appendingPathComponent("themes", isDirectory: true)
-        try? BuiltInThemes.ensureInstalled(in: themesDir)
-        let themes = ThemeLoader.load(from: themesDir).themes
-        if let match = themes.first(where: { $0.id == activeThemeID }) { return match.terminal }
-        if let dark = themes.first(where: { $0.id == "treemux-dark" }) { return dark.terminal }
-        return BuiltInThemes.fallbackDark().terminal
-    }
-
-    private func writeTemporaryGhosttyConfig(for terminal: TerminalSettings, activeThemeID: String) -> URL? {
-        let colors = resolveActiveTerminalColors(activeThemeID: activeThemeID)
-        let lines = GhosttyTerminalConfig.lines(for: colors, cursorStyle: terminal.cursorStyle)
+    private func writeTemporaryGhosttyConfig(for terminal: TerminalSettings) -> URL? {
+        let lines = GhosttyTerminalConfig.lines(
+            for: activeTheme.terminal, cursorStyle: terminal.cursorStyle,
+            appearance: activeTheme.appearance)
         let content = lines.joined(separator: "\n") + "\n"
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("treemux-ghostty-\(UUID().uuidString).conf")
@@ -114,6 +106,13 @@ final class TreemuxGhosttyRuntime: NSObject {
 
     func tick() {
         ghostty_app_tick(app)
+    }
+
+    /// Background of the loaded terminal palette. Used to seed a new surface's
+    /// layer so the pane surface never flashes a different tone before ghostty
+    /// reports its first color change.
+    var currentTerminalBackground: NSColor {
+        NSColor(Color(hex: activeTheme.terminal.background))
     }
 
     // MARK: - Notification observers
@@ -167,31 +166,24 @@ final class TreemuxGhosttyRuntime: NSObject {
     @objc private func terminalSettingsDidChange(_ notification: Notification) {
         guard let terminal = notification.object as? TerminalSettings else { return }
         suspendHiddenSurfaces = terminal.suspendHiddenSurfaces
-        // The notification only carries the terminal block, so the active theme id
-        // still needs a fresh load here (this is a runtime settings-change event,
-        // not the startup path the once-per-init dedup targets).
-        let activeThemeID = AppSettingsPersistence().load().activeThemeID
-        reloadGhosttyConfig(with: terminal, activeThemeID: activeThemeID)
+        reloadGhosttyConfig(with: terminal)
     }
 
     @objc private func themeDidChange(_ notification: Notification) {
-        // If the notification carries the new Theme, cache its terminal colors so
-        // resolveActiveTerminalColors() returns them even before the id is persisted
-        // (live preview path). Terminal non-color settings (cursor style, etc.) still
-        // come from the persisted AppSettings.
-        if let theme = notification.object as? Theme {
-            activeThemeTerminalColors = theme.terminal
-        }
-        // Single load reused for both the terminal block and the active theme id.
+        // Every window's ThemeManager posts once; only the first one for a new
+        // appearance needs to rewrite the config. Non-color terminal settings
+        // (cursor style, etc.) still come from the persisted AppSettings.
+        guard let theme = notification.object as? Theme, theme.id != activeTheme.id else { return }
+        activeTheme = theme
         let settings = AppSettingsPersistence().load()
-        reloadGhosttyConfig(with: settings.terminal, activeThemeID: settings.activeThemeID)
+        reloadGhosttyConfig(with: settings.terminal)
     }
 
-    private func reloadGhosttyConfig(with terminal: TerminalSettings, activeThemeID: String) {
+    private func reloadGhosttyConfig(with terminal: TerminalSettings) {
         guard let newConfig = ghostty_config_new() else { return }
         ghostty_config_load_default_files(newConfig)
 
-        if let tempURL = writeTemporaryGhosttyConfig(for: terminal, activeThemeID: activeThemeID) {
+        if let tempURL = writeTemporaryGhosttyConfig(for: terminal) {
             ghostty_config_load_file(newConfig, tempURL.path)
             try? FileManager.default.removeItem(at: tempURL)
         }

@@ -21,7 +21,7 @@ final class SidebarDetachFilterTests: XCTestCase {
         store.workspaces = [workspace]
         store.selectedWorkspaceID = workspace.id
 
-        let theme = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
         let language = LanguageManager(languageCode: "en")
         let manager = WindowManager(store: store)
         let root = WorkspaceSidebarView()

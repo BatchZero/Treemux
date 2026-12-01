@@ -191,6 +191,16 @@
         }
       }
     },
+    "Appearance": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外观"
+          }
+        }
+      }
+    },
     "Aqua": {
       "localizations": {
         "zh-Hans": {
@@ -217,6 +227,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "归档环"
+          }
+        }
+      }
+    },
+    "Auto": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "Auto follows the macOS appearance in System Settings.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自动」跟随「系统设置」中的 macOS 外观。"
           }
         }
       }
@@ -601,6 +631,16 @@
         }
       }
     },
+    "Dark": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色"
+          }
+        }
+      }
+    },
     "Desktop": {
       "localizations": {
         "zh-Hans": {
@@ -907,6 +947,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "薰衣草"
+          }
+        }
+      }
+    },
+    "Light": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色"
+          }
+        }
+      }
+    },
+    "Light or dark interface": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色或深色界面"
           }
         }
       }
@@ -1781,16 +1841,6 @@
         }
       }
     },
-    "Active Theme": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前主题"
-          }
-        }
-      }
-    },
     "Advanced": {
       "localizations": {
         "zh-Hans": {
@@ -2121,16 +2171,6 @@
         }
       }
     },
-    "Color themes and appearance": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "颜色主题和外观"
-          }
-        }
-      }
-    },
     "Comfortable": {
       "localizations": {
         "zh-Hans": {
@@ -2347,16 +2387,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除失败"
-          }
-        }
-      }
-    },
-    "Delete theme": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除主题"
           }
         }
       }
@@ -2587,16 +2617,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "安装 %@"
-          }
-        }
-      }
-    },
-    "Import Theme…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入主题…"
           }
         }
       }
@@ -3221,16 +3241,6 @@
         }
       }
     },
-    "Place custom theme JSON files in ~/.treemux/themes/": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将自定义主题 JSON 文件放入 ~/.treemux/themes/"
-          }
-        }
-      }
-    },
     "Port": {
       "localizations": {
         "zh-Hans": {
@@ -3467,16 +3477,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重置终端字号"
-          }
-        }
-      }
-    },
-    "Restore Built-in Themes": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "恢复内置主题"
           }
         }
       }
@@ -4047,46 +4047,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "字号会按显示器密度自动调整，使物理大小一致。使用 ⌘= / ⌘- / ⌘0 可以快速微调。"
-          }
-        }
-      }
-    },
-    "Theme": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主题"
-          }
-        }
-      }
-    },
-    "Theme files are stored as YAML in ~/.treemux/themes/": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主题文件以 YAML 形式存放在 ~/.treemux/themes/"
-          }
-        }
-      }
-    },
-    "Theme Load Errors": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主题加载错误"
-          }
-        }
-      }
-    },
-    "Themes": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主题"
           }
         }
       }

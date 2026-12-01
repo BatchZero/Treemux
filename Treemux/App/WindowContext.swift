@@ -269,6 +269,7 @@ extension EnvironmentValues {
 private struct WindowCommandHost: View {
     let content: AnyView
     @Bindable var commandContext: WindowCommandContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         content
@@ -279,8 +280,15 @@ private struct WindowCommandHost: View {
                         commandContext: commandContext,
                         isPresented: $commandContext.showCommandPalette
                     )
+                    // Large surface: fade + a 2% scale from the top edge; Reduce
+                    // Motion keeps the fade only. Dismissal is faster.
+                    .transition(.opacity.combined(with: reduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.98, anchor: .top)))
                 }
             }
+            .animation(commandContext.showCommandPalette ? Motion.emphasized : Motion.exit,
+                       value: commandContext.showCommandPalette)
     }
 }
 
@@ -326,7 +334,12 @@ final class WindowContext: NSObject, NSWindowDelegate {
         self.kind = kind
         self.commandContext = WindowCommandContext(store: store, kind: kind)
         let sp = PerfSignpost.begin("window-construct")
-        self.themeManager = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        // The first window seeds the shared mode from settings; later windows
+        // (detached) inherit whatever the main window currently shows, even if
+        // it is an unsaved preview.
+        self.themeManager = ThemeManager(
+            appearance: ThemeManager.currentAppearance ?? store.settings.appearance,
+            systemAppearance: NSApp.effectiveAppearance)
         self.languageManager = LanguageManager(languageCode: store.settings.language)
         self.windowConstructSignpost = sp
         super.init()
@@ -497,10 +510,14 @@ final class WindowContext: NSObject, NSWindowDelegate {
         return view
     }
 
-    /// Applies the active theme's appearance to the given window.
+    /// Applies the active theme's appearance to the given window and to the
+    /// application (menus, sheets, popovers). `.system` clears both so macOS
+    /// drives them.
     private func applyThemeAppearance(to window: NSWindow) {
-        window.appearance = themeManager.windowAppearance
+        let appearance = themeManager.windowAppearance
+        window.appearance = appearance
         window.backgroundColor = themeManager.nsWindowBackgroundColor
+        NSApp.appearance = appearance
     }
 
     /// Restores the themed titlebar layer after AppKit rebuilds it for full screen.

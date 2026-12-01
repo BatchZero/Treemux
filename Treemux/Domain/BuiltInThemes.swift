@@ -3,178 +3,136 @@
 //  Treemux
 //
 
+import AppKit
 import Foundation
-import Yams
 
-/// The two shipped themes. The YAML literals are the authoritative source;
-/// they are written to the user's themes directory on first run and can be
-/// restored after deletion/edit.
+/// The two shipped appearances. These Swift literals are the single source of
+/// truth for every color in the app (UI chrome and Ghostty terminal). The
+/// values follow the Rex Merino palettes with the handful of documented
+/// deviations in `docs/plans/2026-12-01-visual-refresh-light-dark-design.md`
+/// (§2.1, §3). Users cannot customize them; `AppSettings.appearance` only
+/// picks light, dark or system.
 enum BuiltInThemes {
 
-    static let ids = ["treemux-dark", "treemux-light"]
+    static let lightID = "treemux-light"
+    static let darkID = "treemux-dark"
 
-    static let fileNames: [String: String] = [
-        "treemux-dark": "treemux-dark.yaml",
-        "treemux-light": "treemux-light.yaml"
-    ]
+    static let light = Theme(
+        id: lightID,
+        name: "Treemux Light",
+        appearance: .light,
+        ui: ThemeUIColors(
+            window: "#f6f7f9",
+            sidebar: "#eceef2",
+            raised: "#fafbfc",
+            pane: "#f8f9fb",
+            hairline: "#e7e9eb",
+            borderStrong: "#d1d2d5",
+            control: "#1F232808",
+            hover: "#1F23280D",
+            selected: "#1F232814",
+            pressed: "#1F23281F",
+            textPrimary: "#1f2328",
+            textSecondary: "#666a6f",
+            textMuted: "#83878b",
+            accent: "#0667d8",
+            accentSolid: "#0969da",
+            onAccent: "#ffffff",
+            accentContainer: "#e6effc",
+            onAccentContainer: "#0667d8",
+            focusRing: "#0667d8",
+            success: "#116329",
+            successContainer: "#e5ede6",
+            warning: "#9d5c00",
+            warningContainer: "#f5ede5",
+            danger: "#cf222e",
+            dangerContainer: "#ffe9e7"
+        ),
+        terminal: ThemeTerminalColors(
+            foreground: "#1f2328",
+            background: "#ffffff",
+            cursor: "#0969da",
+            cursorText: "#ffffff",
+            selection: "#1f2328",
+            selectionText: "#ffffff",
+            ansi: [
+                "#24292f", "#cf222e", "#116329", "#9d5c00",
+                "#0969da", "#8250df", "#1b7c83", "#6e7781",
+                "#57606a", "#a40e26", "#1a7f37", "#c47a00",
+                "#218bff", "#a475f9", "#3192aa", "#8c959f",
+            ]
+        )
+    )
 
-    static let darkYAML = """
-    id: treemux-dark
-    name: Treemux Dark
-    author: BatchZero
-    appearance: dark
-    ui:
-      accent: "#FFFFFF"
-      accentOnDark: "#FFFFFF"
-      onAccent: "#0A0A0A"
-      window: "#0A0A0A"
-      sidebar: "#0C0C0D"
-      pane: "#0F0F10"
-      paneHeader: "#141518"
-      tabBar: "#0A0A0A"
-      statusBar: "#0A0A0A"
-      selection: "#1C1D20"
-      selectionStroke: "#FFFFFF"
-      hairline: "#FFFFFF14"
-      textPrimary: "#F5F6F7"
-      textSecondary: "#DADBDF"
-      textMuted: "#7D8187"
-      success: "#5FB87A"
-      warning: "#FF7A17"
-      danger: "#F2555A"
-    terminal:
-      foreground: "#DADBDF"
-      background: "#0A0A0A"
-      cursor: "#FFFFFF"
-      cursorText: "#0A0A0A"
-      selection: "#2A2C31"
-      selectionText: "#FFFFFF"
-      ansi:
-        - "#0A0A0A"
-        - "#FF6B5E"
-        - "#9DBF8A"
-        - "#E6A84D"
-        - "#A0C3EC"
-        - "#C4B5FD"
-        - "#8FD0C4"
-        - "#DADBDF"
-        - "#5A5E63"
-        - "#FF8A7E"
-        - "#B4D3A4"
-        - "#F0BE6B"
-        - "#BBD4F2"
-        - "#D6CBFE"
-        - "#A8DDD3"
-        - "#FFFFFF"
-    """
+    static let dark = Theme(
+        id: darkID,
+        name: "Treemux Dark",
+        appearance: .dark,
+        ui: ThemeUIColors(
+            window: "#0c0e11",
+            sidebar: "#131519",
+            raised: "#1e2023",
+            pane: "#0f1319",
+            hairline: "#2e3135",
+            borderStrong: "#424549",
+            control: "#E6EDF308",
+            hover: "#E6EDF30D",
+            selected: "#E6EDF314",
+            pressed: "#E6EDF31F",
+            textPrimary: "#e6edf3",
+            textSecondary: "#868b90",
+            textMuted: "#6b6f74",
+            accent: "#3485fa",
+            accentSolid: "#2f81f7",
+            onAccent: "#0d1117",
+            accentContainer: "#142134",
+            onAccentContainer: "#3485fa",
+            focusRing: "#3485fa",
+            success: "#3fb950",
+            successContainer: "#16281f",
+            warning: "#d29922",
+            warningContainer: "#272420",
+            danger: "#ff7b72",
+            dangerContainer: "#2e2125"
+        ),
+        terminal: ThemeTerminalColors(
+            foreground: "#e6edf3",
+            background: "#0d1117",
+            cursor: "#2f81f7",
+            cursorText: "#0d1117",
+            selection: "#e6edf3",
+            selectionText: "#0d1117",
+            ansi: [
+                "#484f58", "#ff7b72", "#3fb950", "#d29922",
+                "#58a6ff", "#bc8cff", "#39c5cf", "#b1bac4",
+                "#6e7681", "#ffa198", "#56d364", "#e3b341",
+                "#79c0ff", "#d2a8ff", "#56d4dd", "#ffffff",
+            ]
+        )
+    )
 
-    static let lightYAML = """
-    id: treemux-light
-    name: Treemux Light
-    author: BatchZero
-    appearance: light
-    ui:
-      accent: "#EA2804"
-      accentOnDark: "#FF6A3D"
-      onAccent: "#FFFFFF"
-      window: "#F9F7F3"
-      sidebar: "#F3F0E8"
-      pane: "#FFFFFF"
-      paneHeader: "#FAF8F3"
-      tabBar: "#F3F0E8"
-      statusBar: "#F3F0E8"
-      selection: "#FBDDD3"
-      selectionStroke: "#EA2804"
-      hairline: "#20202014"
-      textPrimary: "#202020"
-      textSecondary: "#575757"
-      textMuted: "#8D8D8D"
-      success: "#2B9A66"
-      warning: "#B5670A"
-      danger: "#C01F00"
-    terminal:
-      foreground: "#202020"
-      background: "#FCFAF6"
-      cursor: "#EA2804"
-      cursorText: "#FFFFFF"
-      selection: "#FBDDD3"
-      selectionText: "#202020"
-      ansi:
-        - "#202020"
-        - "#EA2804"
-        - "#2B9A66"
-        - "#B5670A"
-        - "#2563EB"
-        - "#B5407F"
-        - "#0E8A86"
-        - "#575757"
-        - "#8D8D8D"
-        - "#FF5A30"
-        - "#33B97B"
-        - "#C2710A"
-        - "#3B82F6"
-        - "#C75BA0"
-        - "#1FA39E"
-        - "#202020"
-    """
+    static let all: [Theme] = [light, dark]
 
-    private static func yaml(forID id: String) -> String {
-        id == "treemux-light" ? lightYAML : darkYAML
+    static func theme(for appearance: ThemeAppearance) -> Theme {
+        appearance == .dark ? dark : light
     }
 
-    // Startup calls ensureInstalled from ThemeManager and the Ghostty runtime;
-    // only the first call per directory should pay the directory scan.
-    // Failures are not cached so a transient error is retried next call.
-    // NSLock-guarded (see ensuredLock); the annotation documents that guard
-    // for future Swift 6 strict-concurrency mode, where a bare mutable
-    // `static var` on a nonisolated type is a compile error.
-    private static let ensuredLock = NSLock()
-    nonisolated(unsafe) private static var ensuredDirectories: Set<String> = []
-
-    #if DEBUG
-    /// Test-only seam to reset the once-guard so tests can verify rescans.
-    static func _resetEnsuredDirectoriesForTesting() {
-        ensuredLock.lock(); defer { ensuredLock.unlock() }
-        ensuredDirectories.removeAll()
-    }
-    #endif
-
-    /// Writes any missing built-in files without overwriting existing ones.
-    /// Only performs the directory scan once per `directory.path` within the
-    /// process; subsequent calls for an already-ensured path are a no-op.
-    static func ensureInstalled(in directory: URL, fileManager: FileManager = .default) throws {
-        let key = directory.path
-        ensuredLock.lock()
-        let done = ensuredDirectories.contains(key)
-        ensuredLock.unlock()
-        if done { return }
-
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        for id in ids {
-            let url = directory.appendingPathComponent(fileNames[id]!)
-            if !fileManager.fileExists(atPath: url.path) {
-                try yaml(forID: id).write(to: url, atomically: true, encoding: .utf8)
-            }
-        }
-
-        ensuredLock.lock()
-        ensuredDirectories.insert(key)
-        ensuredLock.unlock()
-    }
-
-    /// Force-rewrites both built-in files (overwriting edits/corruption).
-    static func restore(in directory: URL, fileManager: FileManager = .default) throws {
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        for id in ids {
-            let url = directory.appendingPathComponent(fileNames[id]!)
-            try yaml(forID: id).write(to: url, atomically: true, encoding: .utf8)
+    /// Resolves a user-facing appearance mode against the current system
+    /// appearance (`.system` follows macOS; the others are forced).
+    static func theme(for mode: AppearanceMode, systemAppearance: NSAppearance?) -> Theme {
+        switch mode {
+        case .light: return light
+        case .dark: return dark
+        case .system:
+            let resolved = resolveSystemAppearance(systemAppearance)
+            return theme(for: resolved)
         }
     }
 
-    /// In-memory dark theme for when no valid theme exists on disk.
-    static func fallbackDark() -> Theme {
-        // The literal is validated by tests; force-try is safe here.
-        // swiftlint:disable:next force_try
-        try! YAMLDecoder().decode(Theme.self, from: darkYAML)
+    /// Maps an `NSAppearance` onto the light/dark pair; anything that is not
+    /// explicitly dark counts as light.
+    static func resolveSystemAppearance(_ appearance: NSAppearance?) -> ThemeAppearance {
+        guard let appearance else { return .light }
+        return appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
     }
 }

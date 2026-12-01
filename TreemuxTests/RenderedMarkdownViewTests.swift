@@ -1,3 +1,4 @@
+import AppKit
 import MarkdownUI
 import SwiftUI
 import XCTest
@@ -1331,7 +1332,7 @@ final class RenderedMarkdownPerfTests: XCTestCase {
     private func host(_ content: String) -> Hosted {
         let document = PreviewDocument(content)
         let sync = ScrollSync(lineCount: MarkdownDocumentMetrics.logicalLineCount(in: content))
-        let theme = ThemeManager()
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
         let root = PreviewHost(document: document, sync: sync)
             .environment(theme)
         let hosted = NSWindow(
@@ -1402,16 +1403,16 @@ final class RenderedMarkdownPerfTests: XCTestCase {
     /// SwiftUI's environment value stays identical across unrelated re-renders.
     func testRenderCacheRebuildsHighlighterOnlyForNewThemeColors() {
         let cache = MarkdownRenderCache()
-        let theme = ThemeManager()
-        let dark = cache.codeHighlighter(for: theme.activeTheme, font: .body)
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let light = cache.codeHighlighter(for: theme.activeTheme, font: .body)
         for _ in 0..<16 {
-            XCTAssertEqual(cache.codeHighlighter(for: theme.activeTheme, font: .body), dark)
+            XCTAssertEqual(cache.codeHighlighter(for: theme.activeTheme, font: .body), light)
         }
 
-        theme.setActiveTheme("treemux-light")
-        let light = cache.codeHighlighter(for: theme.activeTheme, font: .body)
-        XCTAssertNotEqual(light, dark, "new capture colors must produce a new highlighter")
-        XCTAssertEqual(cache.codeHighlighter(for: theme.activeTheme, font: .body), light)
+        theme.setAppearance(.dark)
+        let dark = cache.codeHighlighter(for: theme.activeTheme, font: .body)
+        XCTAssertNotEqual(dark, light, "new capture colors must produce a new highlighter")
+        XCTAssertEqual(cache.codeHighlighter(for: theme.activeTheme, font: .body), dark)
     }
 
     /// A new document revision rebuilds MarkdownUI's whole subtree (the `.id`
@@ -1439,7 +1440,7 @@ final class RenderedMarkdownPerfTests: XCTestCase {
         spin(0.2)
         let highlights0 = TreeSitterCodeHighlighter.debugAttributedCallCount
 
-        hosted.theme.setActiveTheme("treemux-light")
+        hosted.theme.setAppearance(.dark)
         spin(0.5)
 
         XCTAssertEqual(

@@ -50,9 +50,23 @@ struct SidebarItemIconView: View {
         icon.palette.descriptor
     }
 
+    /// Symbol font from the icon-size table (design spec §5.9): the 22pt
+    /// workspace tile carries a 12pt semibold glyph, the 16pt worktree circle a
+    /// 10pt medium one. Sizes outside the table (settings previews, icon
+    /// picker) scale from the tile (~0.55x) and keep the semibold weight so
+    /// weights stay within the typography scale (no `.bold`).
+    private var glyphFont: Font {
+        if usesCircularShape {
+            return DesignFonts.glyph(10)
+        }
+        return DesignFonts.glyph(max(12, (size * 0.55).rounded()), weight: .semibold)
+    }
+
+    /// Tile shape: a circle for worktree rows, otherwise the 6pt radius
+    /// reserved for sidebar icon tiles (`Radius.sm`).
     private var backgroundShape: some InsettableShape {
         RoundedRectangle(
-            cornerRadius: usesCircularShape ? size / 2 : max(7, size * 0.34),
+            cornerRadius: usesCircularShape ? size / 2 : Radius.sm,
             style: .continuous
         )
     }
@@ -60,7 +74,7 @@ struct SidebarItemIconView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Image(systemName: icon.symbolName)
-                .font(.system(size: max(9, size * 0.48), weight: .bold))
+                .font(glyphFont)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(palette.foreground)
                 .frame(width: size, height: size)

@@ -48,9 +48,12 @@ struct TerminalPaneView: View {
     let session: ShellSession
     var onClose: () -> Void
     var onDrag: (() -> NSItemProvider)? = nil
-    @State private var isCloseHovered = false
-    @State private var isReconnectHovered = false
+    /// The focus ring only distinguishes panes from each other, so it is drawn
+    /// in split layouts only (a lone pane is always "focused").
+    var showsFocusRing: Bool = false
     @State private var showsReconnectConfirmation = false
+
+    private var drawsFocusRing: Bool { showsFocusRing && session.isFocusedInWorkspace }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,10 +71,16 @@ struct TerminalPaneView: View {
             // Terminal surface
             TerminalHostView(session: session, shouldRestoreFocus: true)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(theme.dividerColor, lineWidth: 1)
+            // One stroke for both states: a hairline at rest, a 1.5pt focusRing on
+            // the pane that owns keyboard focus. Only the color / width animate.
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                .strokeBorder(
+                    drawsFocusRing ? theme.focusRingColor : theme.hairlineColor,
+                    lineWidth: drawsFocusRing ? 1.5 : 1
+                )
+                .animation(Motion.hover, value: drawsFocusRing)
         )
         .padding(2)
         .confirmationDialog(
@@ -97,28 +106,17 @@ struct TerminalPaneView: View {
             Button {
                 showsReconnectConfirmation = true
             } label: {
-                Group {
-                    if session.isReconnecting {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(themeColor(for: TerminalReconnectPresentation.progressRole))
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9, weight: .medium))
-                    }
+                if session.isReconnecting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(themeColor(for: TerminalReconnectPresentation.progressRole))
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(DesignFonts.glyph(10))
                 }
-                .foregroundStyle(isReconnectHovered ? theme.accentColor : theme.textSecondary)
-                .frame(width: 16, height: 16)
-                .background(
-                    Circle()
-                        .fill(isReconnectHovered ? theme.dividerColor : .clear)
-                )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.iconSmall)
             .disabled(session.isReconnecting)
-            .onHover { hovering in
-                isReconnectHovered = hovering
-            }
             .help("Reconnect Pane")
             .accessibilityLabel("Reconnect Pane")
 
@@ -128,23 +126,20 @@ struct TerminalPaneView: View {
             // Close button
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(isCloseHovered ? theme.textPrimary : theme.textSecondary)
-                    .frame(width: 16, height: 16)
-                    .background(
-                        Circle()
-                            .fill(isCloseHovered ? theme.dividerColor : .clear)
-                    )
+                    .font(DesignFonts.glyph(10))
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isCloseHovered = hovering
-            }
+            .buttonStyle(.iconSmall)
             .help("Close Pane")
+            .accessibilityLabel("Close Pane")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
         .background(theme.paneHeaderBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.hairlineColor)
+                .frame(height: 1)
+        }
     }
 
     @ViewBuilder
@@ -163,21 +158,23 @@ struct TerminalPaneView: View {
                 .fill(statusColor)
                 .frame(width: 6, height: 6)
 
+            // badge-label: solid accentContainer with onAccentContainer content.
             if let tmuxSession = session.detectedTmuxSession {
                 HStack(spacing: 3) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 9))
+                        .font(DesignFonts.glyph(10))
                     Text("tmux: \(tmuxSession)")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(DesignFonts.dataMeta)
+                        .lineLimit(1)
                 }
-                .foregroundStyle(theme.accentColor)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(theme.accentColor.opacity(0.12), in: Capsule())
+                .foregroundStyle(theme.onAccentContainerColor)
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(theme.accentContainerColor, in: Capsule())
             }
 
             Text(session.displayTitle)
-                .font(.system(size: 11, weight: .medium))
+                .font(DesignFonts.dataLayer(size: 12, weight: .medium))
                 .lineLimit(1)
                 .help(session.title)
 
@@ -185,8 +182,8 @@ struct TerminalPaneView: View {
 
             if let cwd = session.reportedWorkingDirectory {
                 Text(abbreviatedPath(cwd))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.dataMeta)
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
             }
         }
@@ -197,28 +194,31 @@ struct TerminalPaneView: View {
     private var reconnectFailureBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle")
+                .font(DesignFonts.glyph(10))
                 .foregroundStyle(theme.dangerColor)
             Text(session.reconnectError ?? "")
-                .font(.system(size: 10))
+                .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
             Spacer()
             Button("Retry") {
                 session.retryReconnect()
             }
+            .font(DesignFonts.caption)
             .foregroundStyle(themeColor(for: TerminalReconnectPresentation.role(for: .retry)))
             Button("Start Shell") {
                 session.startShellAfterReconnectFailure()
             }
+            .font(DesignFonts.caption)
             .foregroundStyle(themeColor(for: TerminalReconnectPresentation.role(for: .startShell)))
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(theme.paneHeaderBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.dividerColor)
+                .fill(theme.hairlineColor)
                 .frame(height: 1)
         }
         .help(session.lastAttachExitReason ?? "")
@@ -229,29 +229,32 @@ struct TerminalPaneView: View {
     private func remoteServerNoticeBar(_ notice: RemoteServerNotice) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "server.rack")
+                .font(DesignFonts.glyph(10))
                 .foregroundStyle(theme.accentColor)
             Text("No Treemux Server or tmux on \(notice.displayName). Sessions on this server won’t survive disconnects.")
-                .font(.system(size: 10))
+                .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
             Spacer()
             Button("Install Treemux Server…") {
                 session.installRemoteServer(notice: notice)
             }
+            .font(DesignFonts.caption)
             .foregroundStyle(theme.accentColor)
             .disabled(RemoteServerInstaller.shared.isInstalling)
             Button("Not Now") {
                 session.dismissRemoteServerNotice()
             }
+            .font(DesignFonts.caption)
             .foregroundStyle(theme.textSecondary)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(theme.paneHeaderBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.dividerColor)
+                .fill(theme.hairlineColor)
                 .frame(height: 1)
         }
         .help("Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.")
@@ -265,17 +268,17 @@ struct TerminalPaneView: View {
                 .controlSize(.mini)
                 .tint(theme.accentColor)
             Text("Reconnecting to session…")
-                .font(.system(size: 10))
+                .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
             Spacer()
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(theme.paneHeaderBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.dividerColor)
+                .fill(theme.hairlineColor)
                 .frame(height: 1)
         }
         .help(session.lastAttachExitReason ?? "")

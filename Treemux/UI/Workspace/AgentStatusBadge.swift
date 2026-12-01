@@ -59,7 +59,7 @@ struct AgentStatusGlyph: View {
             .overlay(Circle().strokeBorder(color, lineWidth: 1))
             .overlay(
                 Image(systemName: symbol)
-                    .font(.system(size: size * 0.55, weight: .bold))
+                    .font(DesignFonts.glyph(size * 0.55, weight: .semibold))
                     .foregroundStyle(color)
             )
             .frame(width: size, height: size)
@@ -76,7 +76,7 @@ struct AgentToolIcon: View {
 
     var body: some View {
         Image(systemName: tool.descriptor.symbolName)
-            .font(.system(size: size, weight: .semibold))
+            .font(DesignFonts.glyph(size, weight: .semibold))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(emphasized ? theme.textPrimary : theme.textSecondary)
             .accessibilityLabel(tool.descriptor.displayName)
@@ -87,6 +87,7 @@ struct AgentToolIcon: View {
 /// message as tooltip / accessibility help. Renders nothing when there is
 /// neither an identified tool nor a status worth showing.
 struct AgentStatusBadge: View {
+    @Environment(ThemeManager.self) private var theme
     let activity: SessionActivityState
     var showsToolIcon = true
 
@@ -124,8 +125,8 @@ struct AgentStatusBadge: View {
 
     private var bell: some View {
         Image(systemName: "bell.fill")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .font(DesignFonts.glyph(9, weight: .semibold))
+            .foregroundStyle(theme.textSecondary)
     }
 
     private var tooltip: String {

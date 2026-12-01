@@ -35,10 +35,31 @@ enum TreeDensity: String, Codable, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// File-browser appearance settings. Distinct from the top-level
-/// `AppSettings.appearance` (system/dark/light) selector.
+/// File-browser appearance settings (row density). Distinct from the top-level
+/// `AppSettings.appearance` (light/dark/system) selector.
 struct FileTreeSettings: Codable, Equatable {
     var density: TreeDensity = .comfortable
+}
+
+// MARK: - Appearance
+
+/// Which of the two built-in appearances the UI uses. `.system` follows the
+/// macOS appearance; `ThemeManager` resolves it to `ThemeAppearance` at
+/// runtime and re-resolves when the system flips.
+enum AppearanceMode: String, Codable, CaseIterable, Identifiable, Equatable {
+    case light
+    case dark
+    case system
+
+    var id: String { rawValue }
+
+    var themeAppearance: ThemeAppearance? {
+        switch self {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return nil
+        }
+    }
 }
 
 // MARK: - Application Settings
@@ -47,8 +68,9 @@ struct FileTreeSettings: Codable, Equatable {
 struct AppSettings: Codable, Equatable {
     var version: Int = 1
     var language: String = "system"
-    var activeThemeID: String = "treemux-dark"
-    var appearance: String = "system"  // "system", "dark", "light"
+    /// Built-in appearance. Light is the product default; every install before
+    /// this field existed (which only had a theme id) is migrated to light too.
+    var appearance: AppearanceMode = .light
     var terminal: TerminalSettings = TerminalSettings()
     var startup: StartupSettings = StartupSettings()
     var ssh: SSHSettings = SSHSettings()
@@ -73,8 +95,12 @@ struct AppSettings: Codable, Equatable {
     /// Session persistence (the `treemux-server` daemon). See `SessionSettings`.
     var sessions: SessionSettings = SessionSettings()
 
+    private enum LegacyCodingKeys: String, CodingKey {
+        case activeThemeID
+    }
+
     enum CodingKeys: String, CodingKey {
-        case version, language, activeThemeID, appearance, terminal, startup, ssh,
+        case version, language, appearance, terminal, startup, ssh,
              shortcutOverrides, defaultLocalTerminalIcon, updates, showDefaultTerminal,
              enableCodeCompletion, fileTree, notifications, sessions
     }
@@ -85,8 +111,7 @@ struct AppSettings: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? "system"
-        activeThemeID = try container.decodeIfPresent(String.self, forKey: .activeThemeID) ?? "treemux-dark"
-        appearance = try container.decodeIfPresent(String.self, forKey: .appearance) ?? "system"
+        appearance = Self.decodeAppearance(from: decoder)
         terminal = try container.decodeIfPresent(TerminalSettings.self, forKey: .terminal) ?? TerminalSettings()
         startup = try container.decodeIfPresent(StartupSettings.self, forKey: .startup) ?? StartupSettings()
         ssh = try container.decodeIfPresent(SSHSettings.self, forKey: .ssh) ?? SSHSettings()
@@ -98,6 +123,25 @@ struct AppSettings: Codable, Equatable {
         fileTree = try container.decodeIfPresent(FileTreeSettings.self, forKey: .fileTree) ?? FileTreeSettings()
         notifications = try container.decodeIfPresent(NotificationSettings.self, forKey: .notifications) ?? NotificationSettings()
         sessions = try container.decodeIfPresent(SessionSettings.self, forKey: .sessions) ?? SessionSettings()
+    }
+
+    /// Settings written before the visual refresh carried a `activeThemeID`
+    /// (defaulting to the old dark theme) plus an ignored `appearance: "system"`
+    /// string. Those themes no longer exist and the old default cannot be told
+    /// apart from an explicit choice, so the presence of the legacy key resets
+    /// the file to the new default (light). Files in the new format decode
+    /// `appearance` as an `AppearanceMode`; unknown values fall back to light.
+    private static func decodeAppearance(from decoder: Decoder) -> AppearanceMode {
+        if let legacy = try? decoder.container(keyedBy: LegacyCodingKeys.self),
+           legacy.contains(.activeThemeID) {
+            return .light
+        }
+        guard let container = try? decoder.container(keyedBy: CodingKeys.self),
+              let raw = try? container.decodeIfPresent(String.self, forKey: .appearance),
+              let mode = AppearanceMode(rawValue: raw) else {
+            return .light
+        }
+        return mode
     }
 }
 

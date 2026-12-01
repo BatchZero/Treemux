@@ -58,7 +58,7 @@ struct OpenProjectSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                .buttonStyle(.secondary)
 
                 Button("Open") {
                     openProject()
@@ -66,7 +66,7 @@ struct OpenProjectSheet: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canOpen)
-                .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+                .buttonStyle(.primary)
             }
         }
         .padding(Spacing.lg)
@@ -82,22 +82,22 @@ struct OpenProjectSheet: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Text("Choose a local folder:")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary)
 
             HStack {
                 Text(localPath?.path ?? String(localized: "No folder selected", bundle: L10n.bundle))
-                    .foregroundStyle(localPath == nil ? .secondary : .primary)
+                    .foregroundStyle(localPath == nil ? theme.textSecondary : .primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
                 Button("Choose…") {
                     chooseLocalFolder()
                 }
-                .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                .buttonStyle(.secondary)
             }
             .padding(Spacing.xs)
-            .background(.quaternary.opacity(0.5))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .background(theme.controlColor)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
     }
 
@@ -110,7 +110,7 @@ struct OpenProjectSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Server:")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
 
                 HStack(spacing: 8) {
                     if isLoadingTargets {
@@ -119,7 +119,7 @@ struct OpenProjectSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else if sshTargets.isEmpty {
                         Text("No SSH hosts found in ~/.ssh/config")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Picker("", selection: $selectedTargetIndex) {
@@ -155,7 +155,7 @@ struct OpenProjectSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Remote Path:")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
 
                 HStack(spacing: 8) {
                     TextField("/home/user/project", text: $remotePath)
@@ -163,7 +163,7 @@ struct OpenProjectSheet: View {
                     Button("Choose…") {
                         showRemoteBrowser = true
                     }
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
                     .disabled(sshTargets.isEmpty)
                 }
             }

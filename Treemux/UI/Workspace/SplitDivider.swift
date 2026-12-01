@@ -15,37 +15,50 @@ struct SplitDivider: View {
     let onUpdate: (Double) -> Void
 
     @State private var dragStartFraction: Double?
+    @State private var isHovered = false
 
-    private let thickness: CGFloat = 6
+    /// Divider strip width. `SplitNodeBranchView` reads this same constant so the
+    /// layout reservation and the drawn strip can never drift apart.
+    static let thickness: CGFloat = 8
+
+    /// Hover handle length along the divider (the thin side is always 2pt).
+    private static let handleLength: CGFloat = 28
 
     var body: some View {
         ZStack {
-            // Hit target area (transparent, wider than visible divider)
+            // Invisible hit target covering the whole strip. Nothing is drawn at
+            // rest; the divider is only revealed on hover or while dragging.
             Rectangle()
                 .fill(Color.clear)
 
-            // Visible divider handle
+            // Hover handle: a centered 2 × 28 capsule (thin side along the
+            // divider's axis). Always rendered so only opacity fades, never scale.
             Capsule(style: .continuous)
-                .fill(theme.dividerColor.opacity(0.4))
+                .fill(theme.textSecondary.opacity(0.6))
                 .frame(
-                    width: axis == .horizontal ? 4 : 44,
-                    height: axis == .vertical ? 4 : 44
+                    width: axis == .horizontal ? 2 : Self.handleLength,
+                    height: axis == .vertical ? 2 : Self.handleLength
                 )
+                .opacity(isHovered ? 1 : 0)
+                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
 
-            // Inner accent line
-            Capsule(style: .continuous)
-                .fill(theme.dividerColor)
-                .frame(
-                    width: axis == .horizontal ? 2 : 16,
-                    height: axis == .vertical ? 2 : 16
-                )
+            // While dragging: a 2pt accent line spanning the full divider.
+            if dragStartFraction != nil {
+                Rectangle()
+                    .fill(theme.accentColor)
+                    .frame(
+                        width: axis == .horizontal ? 2 : nil,
+                        height: axis == .vertical ? 2 : nil
+                    )
+            }
         }
         .frame(
-            width: axis == .horizontal ? thickness : nil,
-            height: axis == .vertical ? thickness : nil
+            width: axis == .horizontal ? Self.thickness : nil,
+            height: axis == .vertical ? Self.thickness : nil
         )
         .contentShape(Rectangle())
         .onHover { inside in
+            isHovered = inside
             if inside {
                 (axis == .horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
             } else {

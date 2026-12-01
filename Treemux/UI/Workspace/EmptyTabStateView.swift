@@ -11,24 +11,26 @@ struct EmptyTabStateView: View {
     let onCreateTab: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "terminal")
-                .font(.system(size: 48, weight: .thin))
-                .foregroundStyle(.tertiary)
+        // 16 between icon and title, 12 on both sides of the hero button.
+        VStack(spacing: Spacing.p12) {
+            VStack(spacing: Spacing.p16) {
+                Image(systemName: "terminal")
+                    .font(DesignFonts.emptyGlyph)
+                    .foregroundStyle(theme.textMuted)
 
-            Text("No open terminals")
-                .font(.title3)
-                .foregroundStyle(.secondary)
+                Text("No open terminals")
+                    .font(DesignFonts.emptyTitle)
+                    .foregroundStyle(theme.textPrimary)
+            }
 
             Button(action: onCreateTab) {
                 Label("New Terminal", systemImage: "plus")
             }
-            .buttonStyle(PillButtonStyle(accent: theme.accentColor, onAccent: theme.onAccentColor))
-            .controlSize(.large)
+            .buttonStyle(.hero)
 
             Text("⌘T to create a new tab")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(DesignFonts.caption)
+                .foregroundStyle(theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

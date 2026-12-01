@@ -24,7 +24,9 @@ final class SidebarContainerView: NSView {
         outlineView.rowHeight = 36
         outlineView.indentationPerLevel = 12
         outlineView.floatsGroupRows = false
-        outlineView.selectionHighlightStyle = .regular
+        // Selection is painted by the SwiftUI row content (raised face, see
+        // SidebarNodeRow.swift); AppKit must not draw its own highlight.
+        outlineView.selectionHighlightStyle = .none
         outlineView.focusRingType = .none
         outlineView.backgroundColor = .clear
         outlineView.usesAlternatingRowBackgroundColors = false

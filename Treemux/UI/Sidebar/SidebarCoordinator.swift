@@ -68,15 +68,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     // MARK: - Theme Refresh
 
     @objc private func themeDidChangeRefresh(_ notification: Notification) {
-        guard let theme, let outlineView = container?.outlineView else { return }
-        let fill = theme.sidebarSelectionFillNS
-        let stroke = theme.sidebarSelectionStrokeNS
-        outlineView.enumerateAvailableRowViews { rowView, _ in
-            guard let row = rowView as? SidebarRowView else { return }
-            row.selectionFillColor = fill
-            row.selectionStrokeColor = stroke
-            row.needsDisplay = true
-        }
+        guard let outlineView = container?.outlineView else { return }
         // Cell content is a SwiftUI `SidebarNodeRow` that takes `theme` as a
         // plain value (not @ObservedObject), so it does not re-render on a
         // theme switch by itself. Re-apply cell content so text/icon colors
@@ -902,12 +894,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        let rowView = SidebarRowView()
-        if let theme {
-            rowView.selectionFillColor = theme.sidebarSelectionFillNS
-            rowView.selectionStrokeColor = theme.sidebarSelectionStrokeNS
-        }
-        return rowView
+        // Highlights live in the SwiftUI cell content, so the row view needs
+        // no theme configuration.
+        SidebarRowView()
     }
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {

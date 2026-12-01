@@ -52,8 +52,10 @@ struct TextEditorView: View {
                 wordIndex: controller.wordIndex,
                 isCompletionEnabled: { store.settings.enableCodeCompletion },
                 editorTheme: isMarkdown
-                    ? TreemuxEditorTheme.markdown(uiColors: themeManager.activeTheme.ui)
-                    : TreemuxEditorTheme.from(uiColors: themeManager.activeTheme.ui),
+                    ? TreemuxEditorTheme.markdown(uiColors: themeManager.activeTheme.ui,
+                                                   ansi: themeManager.activeTheme.terminal.ansi)
+                    : TreemuxEditorTheme.from(uiColors: themeManager.activeTheme.ui,
+                                              ansi: themeManager.activeTheme.terminal.ansi),
                 isMarkdown: isMarkdown,
                 scrollSync: scrollSync,
                 onChange: {
@@ -73,9 +75,9 @@ struct TextEditorView: View {
                 Circle().fill(themeManager.accentColor).frame(width: 6, height: 6)
             }
             Spacer()
-            Text(encodingDisplay).foregroundStyle(.secondary)
+            Text(encodingDisplay).foregroundStyle(themeManager.textSecondary)
         }
-        .font(.system(size: 11))
+        .font(DesignFonts.caption)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.thinMaterial)
@@ -287,13 +289,34 @@ private struct CodeEditorRepresentable: View {
 /// directly and re-renders correctly when the user switches themes (the
 /// editor's `Equatable` config diff fires because the NSColor values differ).
 private enum TreemuxEditorTheme {
-    static func from(uiColors ui: ThemeUIColors) -> EditorTheme {
+    /// Builds the editor theme from the active in-app theme.
+    ///
+    /// Syntax accents come from `CodeHighlightTheme.resolvedHex(ansi:ui:)` —
+    /// the same ansi → role table the tree-sitter highlighter reads — so the
+    /// terminal, tree-sitter and CodeEdit all agree on one palette. No
+    /// `NSColor.system*` is used: those are dynamic catalog colors that freeze
+    /// on the editor's layer (see the type comment) and sit at 2.2–4.0:1 on a
+    /// light pane.
+    ///
+    /// - Parameters:
+    ///   - ui: Structural colors (`textPrimary`, `pane`, `control`, …).
+    ///   - ansi: The theme's 16-entry ANSI palette driving syntax accents.
+    static func from(uiColors ui: ThemeUIColors, ansi: [String]) -> EditorTheme {
+        let syntax = CodeHighlightTheme.resolvedHex(ansi: ansi, ui: ui)
+        // Resolves a highlight role to a concrete sRGB color; unknown roles
+        // fall back to `textPrimary`.
+        func role(_ name: String) -> NSColor {
+            NSColor(Color(hex: syntax[name] ?? ui.textPrimary)).editorThemeColor
+        }
+
         let textPrimary = NSColor(Color(hex: ui.textPrimary)).editorThemeColor
-        let textSecondary = NSColor(Color(hex: ui.textSecondary)).editorThemeColor
         let textMuted = NSColor(Color(hex: ui.textMuted)).editorThemeColor
         let background = NSColor(Color(hex: ui.pane)).editorThemeColor
-        let lineHighlight = NSColor(Color(hex: ui.paneHeader)).editorThemeColor
-        let selection = NSColor.sRGBSelection(fromHex: ui.accent, alpha: 0.45)
+        // 3% overlay token; the 8-digit hex carries its own alpha byte.
+        let lineHighlight = NSColor(Color(hex: ui.control)).editorThemeColor
+        // Solid `accentContainer` fill (spec §2.8 / §3.5). Built directly in
+        // sRGB so the alpha cannot be dropped by the SwiftUI → NSColor bridge.
+        let selection = NSColor.sRGBSelection(fromHex: ui.accentContainer, alpha: 1)
 
         return EditorTheme(
             text: .init(color: textPrimary),
@@ -302,23 +325,23 @@ private enum TreemuxEditorTheme {
             background: background,
             lineHighlight: lineHighlight,
             selection: selection,
-            keywords: .init(color: NSColor.systemPink.editorThemeColor, bold: true),
-            commands: .init(color: NSColor.systemBlue.editorThemeColor),
-            types: .init(color: NSColor.systemTeal.editorThemeColor),
-            attributes: .init(color: NSColor.systemTeal.editorThemeColor),
-            variables: .init(color: textPrimary),
-            values: .init(color: NSColor.systemOrange.editorThemeColor),
-            numbers: .init(color: NSColor.systemOrange.editorThemeColor),
-            strings: .init(color: NSColor.systemRed.editorThemeColor),
-            characters: .init(color: NSColor.systemRed.editorThemeColor),
-            comments: .init(color: textSecondary, italic: true)
+            keywords: .init(color: role("keyword"), bold: true),
+            commands: .init(color: role("keyword")),
+            types: .init(color: role("type")),
+            attributes: .init(color: role("attribute")),
+            variables: .init(color: role("variable")),
+            values: .init(color: role("constant")),
+            numbers: .init(color: role("number")),
+            strings: .init(color: role("string")),
+            characters: .init(color: role("string")),
+            comments: .init(color: role("comment"), italic: true)
         )
     }
 
     /// Markdown reuses supported capture slots, with every visible color
     /// derived from the active theme or its existing code-token styling.
-    static func markdown(uiColors ui: ThemeUIColors) -> EditorTheme {
-        var theme = from(uiColors: ui)
+    static func markdown(uiColors ui: ThemeUIColors, ansi: [String]) -> EditorTheme {
+        var theme = from(uiColors: ui, ansi: ansi)
         let accent = NSColor(Color(hex: ui.accent)).editorThemeColor
         let primary = NSColor(Color(hex: ui.textPrimary)).editorThemeColor
         let secondary = NSColor(Color(hex: ui.textSecondary)).editorThemeColor

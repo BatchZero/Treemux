@@ -106,7 +106,6 @@
 		45E668209719DBE93C43D8D7 /* ProgramResume.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABDB847C12FEF9243D2ED476 /* ProgramResume.swift */; };
 		4603CCA2E939A7EE37183995 /* LocalFileBrowserDataSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 013F880772F0D64DBCEC5CC7 /* LocalFileBrowserDataSourceTests.swift */; };
 		4C4D25975369414B396738D0 /* FileTreeRowModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CFAEA5B20995E3A56A33784 /* FileTreeRowModel.swift */; };
-		4CFD874B8E87B31CFEBAA0B9 /* Yams in Frameworks */ = {isa = PBXBuildFile; productRef = CF2838B8CB12C8D289D7352A /* Yams */; };
 		4DE2CEAEC3114FC1C79E784C /* SSHServerEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7F3CF6F855DC00ADAB6764 /* SSHServerEditSheet.swift */; };
 		4F797B3482955657212C4A24 /* SSHConfigDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDABEBA6E29676427AB96F34 /* SSHConfigDocument.swift */; };
 		4F93E2B9A2A6EC003FCAB4BE /* SessionBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC87AA3FDA394146CBAB1546 /* SessionBackend.swift */; };
@@ -300,10 +299,8 @@
 		DB554B15A13593E2F610C00A /* BuiltInThemesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E2FCFD6BA414AA0146DE22 /* BuiltInThemesTests.swift */; };
 		DB86BA29857E1BF63F9B694B /* DocumentViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFFA26AEDAD07B69571B36D5 /* DocumentViewerView.swift */; };
 		DBB6B37E7EAF04BED46EB643 /* DaemonMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD08E7B01424EEE84196006 /* DaemonMessages.swift */; };
-		DC090F5DAC4E6A049EC586C2 /* ThemeLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 952DFCA114D8DE9B65E79BCC /* ThemeLoaderTests.swift */; };
 		DC7D5637E530F011CDDD2B28 /* MarkdownCodeSyntaxHighlighterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23E8273C2D170F424026FDA /* MarkdownCodeSyntaxHighlighterTests.swift */; };
 		DC9ACF54AC3F3266C869DD66 /* AgentStatusBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94552969EC13B3969C829FD1 /* AgentStatusBadge.swift */; };
-		DCA2B428177A4F1160393A30 /* ThemeLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF7573B19B3EC961B740564F /* ThemeLoader.swift */; };
 		DDB379227505CCDD96BB62C1 /* TreemuxKeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7DBEF3A8FDA651804A6D8A /* TreemuxKeyboardShortcuts.swift */; };
 		DDDEF7B960C5F076099D8E86 /* WorkspaceStoreBuiltInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2036C4C917DE175BEEF342C /* WorkspaceStoreBuiltInTests.swift */; };
 		DE6EAB7D7462C0840364D1F2 /* UnsavedQuitPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83FB54806051215EA124EE47 /* UnsavedQuitPrompt.swift */; };
@@ -557,7 +554,6 @@
 		938EF990581C5D5F78F501BA /* ScrollWheelHorizontalRedirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollWheelHorizontalRedirect.swift; sourceTree = "<group>"; };
 		94552969EC13B3969C829FD1 /* AgentStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStatusBadge.swift; sourceTree = "<group>"; };
 		952549886E5EC47896CBCF66 /* ShellCommandRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellCommandRunner.swift; sourceTree = "<group>"; };
-		952DFCA114D8DE9B65E79BCC /* ThemeLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeLoaderTests.swift; sourceTree = "<group>"; };
 		975926E847623D603A0E1384 /* AttachClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachClient.swift; sourceTree = "<group>"; };
 		9D8662706F495A0DA4CCB1F0 /* WindowContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowContext.swift; sourceTree = "<group>"; };
 		9EB94AB0C6075B7792E16FCC /* DaemonLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonLauncher.swift; sourceTree = "<group>"; };
@@ -601,7 +597,6 @@
 		BD8712A55B9F0C252E916F4E /* ButtonStylesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonStylesTests.swift; sourceTree = "<group>"; };
 		BE43F77B5BDC0AB70604EC9B /* TreemuxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxApp.swift; sourceTree = "<group>"; };
 		BF28F45ACFC8C05BE9BD98A9 /* SidebarCellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarCellView.swift; sourceTree = "<group>"; };
-		BF7573B19B3EC961B740564F /* ThemeLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeLoader.swift; sourceTree = "<group>"; };
 		BFCB1FCCBAF466E03F7A8DD8 /* ProcessTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTree.swift; sourceTree = "<group>"; };
 		BFFA26AEDAD07B69571B36D5 /* DocumentViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentViewerView.swift; sourceTree = "<group>"; };
 		C0F45E7CC9E1B346A3AA3656 /* EditorBufferIsolationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorBufferIsolationTests.swift; sourceTree = "<group>"; };
@@ -694,7 +689,6 @@
 				29F835B65E91D82E36B87BAC /* Sparkle in Frameworks */,
 				861758C31CCB50A6B7F1E98F /* CodeEditSourceEditor in Frameworks */,
 				C564CC7C44A3B30D2C8B96E8 /* MarkdownUI in Frameworks */,
-				4CFD874B8E87B31CFEBAA0B9 /* Yams in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -830,7 +824,6 @@
 				10117D1991BF4A2C772D8CB1 /* SSHMultiplexingTests.swift */,
 				AF9D68F15831BDF7B565B500 /* TabGroupingTests.swift */,
 				4489E7F91095788F21D65796 /* TextEncodingDetectorTests.swift */,
-				952DFCA114D8DE9B65E79BCC /* ThemeLoaderTests.swift */,
 				C737F9B167BD4376CBDA66A4 /* ThemeManagerDerivedColorTests.swift */,
 				6A819DB0837783D1D2411CB8 /* ThemeManagerOnAccentTests.swift */,
 				6C319BEBFF08316768F7BEBB /* ThemeModelTests.swift */,
@@ -1144,7 +1137,6 @@
 				8629D2D5813F897F85840289 /* SSHTarget.swift */,
 				3E4EF6D7547B58727542BA5A /* StoredShortcut.swift */,
 				1D785A9B26AEA5938D1D1759 /* Theme.swift */,
-				BF7573B19B3EC961B740564F /* ThemeLoader.swift */,
 				1B7DBEF3A8FDA651804A6D8A /* TreemuxKeyboardShortcuts.swift */,
 				83FB54806051215EA124EE47 /* UnsavedQuitPrompt.swift */,
 				BA1C208C2F03C2398D1F9492 /* WorkspaceModels.swift */,
@@ -1401,7 +1393,6 @@
 				0BA0168B1395D9FAD0C21BA8 /* Sparkle */,
 				C97849ADC35767BC3DF4C9E6 /* CodeEditSourceEditor */,
 				37BDF2850494D8742F465CC8 /* MarkdownUI */,
-				CF2838B8CB12C8D289D7352A /* Yams */,
 			);
 			productName = Treemux;
 			productReference = 6DD2CC0A8B9D60B36E1F8105 /* Treemux.app */;
@@ -1433,7 +1424,6 @@
 				007B26EA960650C68D5CAC88 /* XCRemoteSwiftPackageReference "CodeEditSourceEditor" */,
 				663AA795585A6D01BBB2A94E /* XCRemoteSwiftPackageReference "CodeEditTextView" */,
 				2C9A2C63248A592DF46B4F85 /* XCRemoteSwiftPackageReference "Sparkle" */,
-				5330727A76EAB669BD9AD4C1 /* XCRemoteSwiftPackageReference "Yams" */,
 				9272E724397BB00BCA0EFB6A /* XCLocalSwiftPackageReference "Packages/swift-markdown-ui" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -1655,7 +1645,6 @@
 				2809D4D799F01CA8ECDC252D /* TextEditorView.swift in Sources */,
 				8E0C9FA564FAABB50A80A96A /* TextEncodingDetector.swift in Sources */,
 				185B0A8FE78E63F77309318D /* Theme.swift in Sources */,
-				DCA2B428177A4F1160393A30 /* ThemeLoader.swift in Sources */,
 				5F96AB0D170D545A2C558022 /* ThemeManager.swift in Sources */,
 				A910D6B745A3E853DF75FEBC /* TitleNormalizer.swift in Sources */,
 				29B9BE6617E084063B96EFD7 /* TmuxService.swift in Sources */,
@@ -1788,7 +1777,6 @@
 				0F509493A420F6F50001BEF5 /* SidebarLiveRefreshTests.swift in Sources */,
 				D489C4C4FC19FD474C946FCB /* TabGroupingTests.swift in Sources */,
 				5F2888FA2D7296D2A8D63ECE /* TextEncodingDetectorTests.swift in Sources */,
-				DC090F5DAC4E6A049EC586C2 /* ThemeLoaderTests.swift in Sources */,
 				06E22E43AD282436F95AD810 /* ThemeManagerDerivedColorTests.swift in Sources */,
 				7F08C4629B13145CF7419682 /* ThemeManagerOnAccentTests.swift in Sources */,
 				C2DD27252465B30D8318C175 /* ThemeModelTests.swift in Sources */,
@@ -2176,14 +2164,6 @@
 				version = 2.9.6;
 			};
 		};
-		5330727A76EAB669BD9AD4C1 /* XCRemoteSwiftPackageReference "Yams" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/jpsim/Yams";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 5.1.0;
-			};
-		};
 		663AA795585A6D01BBB2A94E /* XCRemoteSwiftPackageReference "CodeEditTextView" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/BatchZero/CodeEditTextView";
@@ -2221,11 +2201,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 007B26EA960650C68D5CAC88 /* XCRemoteSwiftPackageReference "CodeEditSourceEditor" */;
 			productName = CodeEditSourceEditor;
-		};
-		CF2838B8CB12C8D289D7352A /* Yams */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 5330727A76EAB669BD9AD4C1 /* XCRemoteSwiftPackageReference "Yams" */;
-			productName = Yams;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

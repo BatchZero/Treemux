@@ -16,7 +16,7 @@ struct MainWindowView: View {
         @Bindable var store = store
         NavigationSplitView(columnVisibility: $columnVisibility) {
             WorkspaceSidebarView()
-                .navigationSplitViewColumnWidth(min: 180, ideal: 276, max: 400)
+                .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
         } detail: {
             VStack(spacing: 0) {
                 if store.selectedWorkspace != nil {
@@ -30,12 +30,16 @@ struct MainWindowView: View {
                     } description: {
                         Text("Select or open a project to get started")
                     }
+                    .foregroundStyle(theme.textSecondary)
                 }
             }
         }
         .navigationSplitViewStyle(.prominentDetail)
         .toolbar(removing: .sidebarToggle)
         .toolbar {
+            // Group 1 — navigation: the custom sidebar toggle (system button
+            // removed above so the collapse action can call
+            // NSSplitViewController.toggleSidebar directly).
             ToolbarItem(placement: .navigation) {
                 Button {
                     NSApp.keyWindow?.firstResponder?.tryToPerform(
@@ -49,13 +53,11 @@ struct MainWindowView: View {
                 .help("Toggle Sidebar")
             }
 
+            // Group 2 — primary actions. Native toolbar buttons: let the
+            // Tahoe glass capsule own sizing and tint; no custom style, no
+            // explicit font, no foreground tint (the system dims inactive
+            // items itself).
             ToolbarItemGroup(placement: .primaryAction) {
-                // Native (default) toolbar buttons: let the Tahoe glass capsule own
-                // sizing and vertical centering via the symbol's alignment rect.
-                // A custom ButtonStyle (font + manual padding + frame) places the
-                // glyph by its text layout box, which carries descender space and
-                // pushes the icon visually upward — so we drop it here and only
-                // tint via foregroundStyle.
                 Button {
                     if let sc = store.activeSessionController,
                        let focused = sc.focusedPaneID {
@@ -63,7 +65,6 @@ struct MainWindowView: View {
                     }
                 } label: {
                     Image(systemName: "rectangle.split.1x2")
-                        .foregroundStyle(theme.textSecondary)
                 }
                 .help("Split Down (⌘D)")
 
@@ -74,7 +75,6 @@ struct MainWindowView: View {
                     }
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
-                        .foregroundStyle(theme.textSecondary)
                 }
                 .help("Split Right (⌘⇧D)")
 
@@ -82,19 +82,26 @@ struct MainWindowView: View {
                     store.selectedWorkspace?.createTab()
                 } label: {
                     Image(systemName: "plus.rectangle")
-                        .foregroundStyle(theme.textSecondary)
                 }
                 .help("New Terminal (⌘T)")
+            }
 
+            // Group 3 — status / settings.
+            ToolbarItemGroup(placement: .secondaryAction) {
                 AgentActivityToolbarButton()
 
                 Button {
                     store.showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
-                        .foregroundStyle(store.showSettings ? theme.accentColor : theme.textSecondary)
                 }
                 .help("Settings (⌘,)")
+            }
+
+            // macOS 26 renders each group as its own glass capsule when a
+            // spacer separates them; the API does not typecheck on 15.
+            if #available(macOS 26, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
         }
         .sheet(isPresented: $store.showSettings) {

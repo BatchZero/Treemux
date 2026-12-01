@@ -5,7 +5,6 @@
 
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Sidebar-based settings sheet following macOS System Settings pattern.
 struct SettingsSheet: View {
@@ -22,7 +21,7 @@ struct SettingsSheet: View {
     }
 
     enum SettingsSection: String, CaseIterable, Identifiable {
-        case general, terminal, sessions, notifications, theme, sidebarIcons, ssh, shortcuts, updates
+        case general, terminal, sessions, notifications, appearance, sidebarIcons, ssh, shortcuts, updates
 
         var id: String { rawValue }
 
@@ -32,7 +31,7 @@ struct SettingsSheet: View {
             case .terminal: return "Terminal"
             case .sessions: return "Sessions"
             case .notifications: return "Notifications"
-            case .theme: return "Theme"
+            case .appearance: return "Appearance"
             case .sidebarIcons: return "Sidebar Icons"
             case .ssh: return "SSH"
             case .shortcuts: return "Shortcuts"
@@ -46,7 +45,7 @@ struct SettingsSheet: View {
             case .terminal: return "Shell, font, and cursor settings"
             case .sessions: return "Background sessions and the session daemon"
             case .notifications: return "Agent activity, long commands, and Dock badge"
-            case .theme: return "Color themes and appearance"
+            case .appearance: return "Light or dark interface"
             case .sidebarIcons: return "Customize icons for workspaces and worktrees"
             case .ssh: return "SSH config file paths"
             case .shortcuts: return "Customize keyboard shortcuts"
@@ -60,7 +59,7 @@ struct SettingsSheet: View {
             case .terminal: return "apple.terminal"
             case .sessions: return "rectangle.on.rectangle.angled"
             case .notifications: return "bell.badge"
-            case .theme: return "paintbrush"
+            case .appearance: return "circle.lefthalf.filled"
             case .sidebarIcons: return "paintpalette"
             case .ssh: return "network"
             case .shortcuts: return "keyboard"
@@ -79,24 +78,26 @@ struct SettingsSheet: View {
                     .tag(section)
             }
             .listStyle(.sidebar)
-            .frame(width: 180)
+            .scrollContentBackground(.hidden)
+            .frame(width: 220)
+            .background(theme.sidebarBackground)
             .hairline(.trailing)
 
             // Detail
             VStack(spacing: 0) {
                 // Header
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.p4) {
                     Text(selection.title)
-                        .font(DesignFonts.dialogTitle)
-                        .tracking(DesignFonts.dialogTitleTracking)
+                        .font(DesignFonts.pageTitle)
+                        .tracking(DesignFonts.pageTitleTracking)
                     Text(selection.subtitle)
-                        .font(DesignFonts.chromeCaption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(theme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Spacing.lg)
-                .padding(.vertical, 18)
-                .hairline(.bottom)
+                .padding(.horizontal, Spacing.p24)
+                .padding(.top, Spacing.p20)
+                .padding(.bottom, Spacing.p12)
 
                 // Content
                 ScrollView {
@@ -105,20 +106,18 @@ struct SettingsSheet: View {
                 }
 
                 // Footer with Save / Cancel
-                HStack {
+                HStack(spacing: Spacing.p8) {
                     Spacer()
                     Button("Cancel") {
-                        // Revert theme if it was changed during preview
-                        if draft.activeThemeID != originalSettings.activeThemeID {
-                            theme.setActiveTheme(originalSettings.activeThemeID)
+                        // Roll back the live appearance preview: every window
+                        // switched the moment a card was clicked.
+                        if draft.appearance != originalSettings.appearance {
+                            theme.setAppearance(originalSettings.appearance)
                         }
                         dismiss()
                     }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(UtilityButtonStyle(
-                        tint: theme.textSecondary,
-                        activeTint: theme.accentColor,
-                        border: theme.dividerColor))
+                    .buttonStyle(.treemux(.secondary, size: .large))
 
                     Button("Save") {
                         store.updateSettings(draft)
@@ -127,18 +126,15 @@ struct SettingsSheet: View {
                     }
                     .disabled(!hasChanges)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(UtilityButtonStyle(
-                        tint: theme.textSecondary,
-                        activeTint: theme.accentColor,
-                        border: theme.dividerColor,
-                        fill: theme.accentColor,
-                        onFill: theme.onAccentColor))
+                    .buttonStyle(.treemux(.primary, size: .large))
                 }
-                .padding(Spacing.lg)
+                .padding(.vertical, Spacing.p12)
+                .padding(.horizontal, Spacing.p20)
+                .frame(height: 56)
                 .hairline(.top)
             }
         }
-        .frame(width: 640, height: 460)
+        .frame(minWidth: 640, idealWidth: 720, maxWidth: 900, minHeight: 460, idealHeight: 520, maxHeight: 800)
         .task {
             draft = store.settings
             originalSettings = store.settings
@@ -158,8 +154,8 @@ struct SettingsSheet: View {
             SessionSettingsView(settings: $draft, daemonStatus: SessionDaemonController.shared.lastError)
         case .notifications:
             NotificationSettingsView(settings: $draft)
-        case .theme:
-            ThemeSettingsView(settings: $draft, themeManager: theme)
+        case .appearance:
+            AppearanceSettingsView(settings: $draft, themeManager: theme)
         case .sidebarIcons:
             SidebarIconsSettingsView(settings: $draft)
         case .ssh:
@@ -176,6 +172,7 @@ struct SettingsSheet: View {
 
 private struct GeneralSettingsView: View {
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
 
     var body: some View {
         Form {
@@ -194,16 +191,16 @@ private struct GeneralSettingsView: View {
                 Toggle("Show Default Terminal (~)", isOn: $settings.showDefaultTerminal)
             } footer: {
                 Text("Always shown when no other workspace exists.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
                 Toggle("Enable code completion in editor", isOn: $settings.enableCodeCompletion)
             } footer: {
                 Text("Suggestions are drawn from words already present in the buffer. LSP-based completion is not yet supported.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
@@ -214,8 +211,8 @@ private struct GeneralSettingsView: View {
                 }
             } footer: {
                 Text("Row height and font size in the file browser tree.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         .formStyle(.grouped)
@@ -234,6 +231,7 @@ private struct GeneralSettingsView: View {
 
 private struct TerminalSettingsView: View {
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
 
     private var offsetLabel: String {
         let offset = settings.terminal.fontSizeOffset
@@ -309,9 +307,9 @@ private struct TerminalSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Currently \(currentDisplayPointSize) pt on this display.")
                     Text("The font size adjusts automatically per display so physical size stays consistent. Use ⌘= / ⌘- / ⌘0 to adjust quickly.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                 }
-                .font(.system(size: 11))
+                .font(DesignFonts.caption)
             }
 
             Picker("Cursor Style", selection: $settings.terminal.cursorStyle) {
@@ -324,8 +322,8 @@ private struct TerminalSettingsView: View {
                 Toggle("Pause Rendering of Hidden Terminals", isOn: $settings.terminal.suspendHiddenSurfaces)
             } footer: {
                 Text("Reduces memory and GPU usage for terminals not currently visible on screen.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         .formStyle(.grouped)
@@ -337,6 +335,7 @@ private struct TerminalSettingsView: View {
 private struct SessionSettingsView: View {
     @Binding var settings: AppSettings
     let daemonStatus: String?
+    @Environment(ThemeManager.self) private var theme
 
     var body: some View {
         Form {
@@ -344,8 +343,8 @@ private struct SessionSettingsView: View {
                 Toggle("Keep terminals running when Treemux quits", isOn: $settings.sessions.keepSessionsAlive)
             } footer: {
                 Text("Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
@@ -353,8 +352,8 @@ private struct SessionSettingsView: View {
                     .disabled(!settings.sessions.keepSessionsAlive)
             } footer: {
                 Text("Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
@@ -365,8 +364,8 @@ private struct SessionSettingsView: View {
                 }
             } footer: {
                 Text("SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
@@ -380,15 +379,15 @@ private struct SessionSettingsView: View {
                 Text("Service")
             } footer: {
                 Text("Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             if let daemonStatus {
                 Section {
                     Label(daemonStatus, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
+                        .foregroundStyle(theme.textSecondary)
+                        .font(DesignFonts.caption)
                 } header: {
                     Text("Service Status")
                 }
@@ -403,6 +402,7 @@ private struct SessionSettingsView: View {
 
 private struct NotificationSettingsView: View {
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
 
     private var anyEnabled: Bool {
         settings.notifications.notifyOnDone
@@ -421,8 +421,8 @@ private struct NotificationSettingsView: View {
                 Text("AI Agent Activity")
             } footer: {
                 Text("State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
@@ -439,8 +439,8 @@ private struct NotificationSettingsView: View {
                 Text("Shell Commands")
             } footer: {
                 Text("Applies to plain shell commands. AI tools that report their own state are not notified twice.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Section {
@@ -451,8 +451,8 @@ private struct NotificationSettingsView: View {
                 Text("Delivery")
             } footer: {
                 Text("Clicking a notification reveals the pane it came from.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         .formStyle(.grouped)
@@ -469,99 +469,158 @@ private struct NotificationSettingsView: View {
     }
 }
 
-// MARK: - Theme Settings
+// MARK: - Appearance Settings
 
-private struct ThemeSettingsView: View {
+/// Light / Dark / Auto selector. Every card is drawn with the tokens of the
+/// appearance it represents (never the active theme), so the previews stay
+/// stable while the user previews another look. Clicking a card switches all
+/// windows immediately; the sheet's Cancel rolls that live preview back.
+private struct AppearanceSettingsView: View {
     @Binding var settings: AppSettings
     let themeManager: ThemeManager
 
-    @State private var importError: String?
+    @Namespace private var ringNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let ringID = "appearance-ring"
+
+    /// Reduce Motion keeps the ring in place and crossfades it (spec §6.5).
+    private var matchedRingID: String? { reduceMotion ? nil : Self.ringID }
+    private var ringAnimation: Animation { reduceMotion ? Motion.reduced : Motion.move }
 
     var body: some View {
         Form {
             Section {
-                ForEach(themeManager.availableThemes) { theme in
-                    HStack {
-                        Image(systemName: settings.activeThemeID == theme.id
-                              ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(settings.activeThemeID == theme.id
-                                             ? themeManager.accentColor : Color.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(theme.name)
-                            if let author = theme.author {
-                                Text(author)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        if !BuiltInThemes.ids.contains(theme.id) {
-                            Button(role: .destructive) {
-                                try? themeManager.deleteTheme(theme.id)
-                                settings.activeThemeID = themeManager.activeTheme.id
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .help(Text("Delete theme"))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        settings.activeThemeID = theme.id
-                        themeManager.setActiveTheme(theme.id)
+                HStack(spacing: Spacing.p16) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        appearanceCard(for: mode)
                     }
                 }
+                .animation(ringAnimation, value: settings.appearance)
             } header: {
-                Text("Themes")
-            }
-
-            Section {
-                Button("Import Theme…") { importTheme() }
-                Button("Restore Built-in Themes") {
-                    themeManager.resetBuiltIns()
-                    settings.activeThemeID = themeManager.activeTheme.id
-                }
-                Text("Theme files are stored as YAML in ~/.treemux/themes/")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let importError {
-                Section {
-                    Label(importError, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                        .font(.caption)
-                }
-            }
-
-            if !themeManager.loadErrors.isEmpty {
-                Section {
-                    ForEach(themeManager.loadErrors, id: \.fileName) { err in
-                        Label("\(err.fileName): \(err.message)",
-                              systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                            .font(.caption)
-                    }
-                } header: {
-                    Text("Theme Load Errors")
+                Text("Appearance")
+            } footer: {
+                if settings.appearance == .system {
+                    Text("Auto follows the macOS appearance in System Settings.")
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(themeManager.textSecondary)
                 }
             }
         }
         .formStyle(.grouped)
     }
 
-    private func importTheme() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "yaml")!]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try themeManager.importTheme(from: url)
-            importError = nil
-        } catch {
-            importError = error.localizedDescription
+    private func appearanceCard(for mode: AppearanceMode) -> some View {
+        let isSelected = settings.appearance == mode
+        let label = Self.label(for: mode)
+        return Button {
+            settings.appearance = mode
+            themeManager.setAppearance(mode)
+        } label: {
+            VStack(spacing: Spacing.p8) {
+                AppearancePreview(mode: mode, borderColor: themeManager.borderStrongColor)
+                    .padding(Spacing.p2)
+                    .background { selectionRing(isSelected: isSelected) }
+
+                Text(label)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(themeManager.textPrimary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
+        .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
+    }
+
+    /// 2pt accent ring around the selected card, concentric with it
+    /// (Radius.lg on the 2pt-padded frame around the Radius.md card). The ring
+    /// exists only on the selected card so `matchedGeometryEffect` slides it
+    /// between cards; without a matched id it simply fades in place.
+    @ViewBuilder
+    private func selectionRing(isSelected: Bool) -> some View {
+        if isSelected {
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                .strokeBorder(themeManager.accentColor, lineWidth: 2)
+                .matchedGeometryEffect(id: matchedRingID, in: ringNamespace)
+        }
+    }
+
+    private static func label(for mode: AppearanceMode) -> LocalizedStringKey {
+        switch mode {
+        case .light: return "Light"
+        case .dark: return "Dark"
+        case .system: return "Auto"
+        }
+    }
+}
+
+/// Miniature window for one appearance, drawn only from that appearance's own
+/// `BuiltInThemes` tokens (so `Color(hex:)` never sees a non-token value). The
+/// Auto card is two half-width windows side by side: Light left, Dark right.
+private struct AppearancePreview: View {
+    /// Preview size from the design spec (§4.1 "外观预览卡").
+    static let size = CGSize(width: 120, height: 76)
+
+    let mode: AppearanceMode
+    /// Card stroke; the active theme's `borderStrong` is shared by all cards.
+    let borderColor: Color
+
+    var body: some View {
+        content
+            .frame(width: Self.size.width, height: Self.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 1)
+            )
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if mode == .system {
+            let half = Self.size.width / 2
+            HStack(spacing: 0) {
+                miniWindow(BuiltInThemes.light, width: half).frame(width: half)
+                miniWindow(BuiltInThemes.dark, width: half).frame(width: half)
+            }
+        } else {
+            miniWindow(
+                BuiltInThemes.theme(for: mode, systemAppearance: NSApp?.effectiveAppearance),
+                width: Self.size.width
+            )
+        }
+    }
+
+    /// Sidebar strip on the left, terminal area with a tab strip and two text
+    /// lines on the right. Horizontal metrics scale with `width` so the
+    /// half-width Auto card keeps the same proportions.
+    private func miniWindow(_ palette: Theme, width: CGFloat) -> some View {
+        let scale = width / Self.size.width
+        let sidebarWidth = 28 * scale
+        let inset = Spacing.p8 * scale
+        let textWidth = width - sidebarWidth - inset * 2
+        return HStack(spacing: 0) {
+            Color(hex: palette.ui.sidebar)
+                .frame(width: sidebarWidth)
+
+            VStack(spacing: 0) {
+                Color(hex: palette.ui.pane)
+                    .frame(height: 10)
+
+                VStack(alignment: .leading, spacing: Spacing.p8) {
+                    Capsule()
+                        .fill(Color(hex: palette.ui.textSecondary))
+                        .frame(width: textWidth * 0.6, height: 3)
+                    Capsule()
+                        .fill(Color(hex: palette.ui.textSecondary))
+                        .frame(width: textWidth * 0.4, height: 3)
+                }
+                .padding(.leading, inset)
+                .padding(.top, Spacing.p12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(hex: palette.terminal.background))
         }
     }
 }
@@ -570,6 +629,7 @@ private struct ThemeSettingsView: View {
 
 private struct SSHSettingsView: View {
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
 
     @State private var entries: [ManagedSSHEntry] = []
     @State private var editSheet: SSHServerEditSheet.Mode?
@@ -590,7 +650,7 @@ private struct SSHSettingsView: View {
             Section("SSH Servers") {
                 if entries.isEmpty {
                     Text("No SSH hosts found")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                 }
                 ForEach(entries) { entry in
                     serverRow(entry)
@@ -658,10 +718,10 @@ private struct SSHSettingsView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.draft.alias)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(DesignFonts.body.weight(.medium))
                 Text(subtitle(for: entry))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
             Spacer()
             if entry.isEditable {
@@ -673,8 +733,8 @@ private struct SSHSettingsView: View {
                 .buttonStyle(.borderless)
             } else {
                 Text("Read-only · edit in raw file")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(DesignFonts.footnote)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         .opacity(entry.isEditable ? 1 : 0.55)
@@ -726,6 +786,7 @@ private struct ShortcutsSettingsView: View {
 private struct ShortcutRow: View {
     let action: ShortcutAction
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
 
     private var state: ShortcutState {
         TreemuxKeyboardShortcuts.state(for: action, in: settings)
@@ -740,10 +801,10 @@ private struct ShortcutRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LocalizedStringKey(action.title))
-                        .font(.system(size: 13))
+                        .font(DesignFonts.body)
                     Text(LocalizedStringKey(action.subtitle))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textSecondary)
                 }
 
                 Spacer()
@@ -767,14 +828,14 @@ private struct ShortcutRow: View {
                     Button("Reset") {
                         TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
                     }
-                    .font(.system(size: 11))
+                    .font(DesignFonts.caption)
                 }
 
                 if state != .disabled {
                     Button("Disable") {
                         TreemuxKeyboardShortcuts.disableShortcut(for: action, in: &settings)
                     }
-                    .font(.system(size: 11))
+                    .font(DesignFonts.caption)
                 }
             }
         }
@@ -786,6 +847,7 @@ private struct ShortcutRow: View {
 
 private struct UpdateSettingsView: View {
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
 
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
@@ -807,7 +869,7 @@ private struct UpdateSettingsView: View {
                     Text("Version")
                     Spacer()
                     Text(appVersion)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                 }
 
                 Button("Check for Updates…") {
@@ -862,6 +924,7 @@ private struct SidebarIconsSettingsView: View {
 /// A clickable row showing a workspace's current icon. Tapping opens the customization sheet.
 private struct WorkspaceIconRow: View {
     @Environment(WorkspaceStore.self) private var store
+    @Environment(ThemeManager.self) private var theme
     let workspace: WorkspaceModel
 
     var body: some View {
@@ -873,11 +936,11 @@ private struct WorkspaceIconRow: View {
             HStack(spacing: 10) {
                 SidebarItemIconView(icon: store.sidebarIcon(for: workspace), size: 22)
                 Text(workspace.name)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(DesignFonts.callout.weight(.medium))
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(DesignFonts.glyph(10, weight: .semibold))
+                    .foregroundStyle(theme.textMuted)
             }
         }
         .buttonStyle(.plain)
@@ -887,6 +950,7 @@ private struct WorkspaceIconRow: View {
 /// A clickable row showing a worktree's current icon. Tapping opens the customization sheet.
 private struct WorktreeIconRow: View {
     @Environment(WorkspaceStore.self) private var store
+    @Environment(ThemeManager.self) private var theme
     let workspace: WorkspaceModel
     let worktree: WorktreeModel
 
@@ -900,11 +964,11 @@ private struct WorktreeIconRow: View {
                 SidebarItemIconView(icon: store.sidebarIcon(for: worktree, in: workspace), size: 18)
                     .padding(.leading, 12)
                 Text(worktree.branch ?? worktree.path.lastPathComponent)
-                    .font(.system(size: 12))
+                    .font(DesignFonts.callout)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(DesignFonts.glyph(10, weight: .semibold))
+                    .foregroundStyle(theme.textMuted)
             }
         }
         .buttonStyle(.plain)

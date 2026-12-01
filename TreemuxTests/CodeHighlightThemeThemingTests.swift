@@ -2,6 +2,8 @@
 //  CodeHighlightThemeThemingTests.swift
 //  TreemuxTests
 //
+//  Role → hex resolution from the theme's ANSI palette and UI tokens.
+//
 
 import SwiftUI
 import XCTest
@@ -17,12 +19,15 @@ final class CodeHighlightThemeThemingTests: XCTestCase {
         "#0C0C0C", "#0D0D0D", "#0E0E0E", "#0F0F0F"
     ]
     private let ui = ThemeUIColors(
-        accent: "#AA0000", accentOnDark: "#AA0001", onAccent: "#FFFFFF",
-        window: "#111111", sidebar: "#121212", pane: "#131313",
-        paneHeader: "#141414", tabBar: "#151515", statusBar: "#161616",
-        selection: "#171717", selectionStroke: nil, hairline: "#181818",
+        window: "#111111", sidebar: "#121212", raised: "#191919", pane: "#131313",
+        hairline: "#181818", borderStrong: "#1A1A1A",
+        control: "#FFFFFF08", hover: "#FFFFFF0D", selected: "#FFFFFF14", pressed: "#FFFFFF1F",
         textPrimary: "#AAAAAA", textSecondary: "#BBBBBB", textMuted: "#CCCCCC",
-        success: "#00AA00", warning: "#AAAA00", danger: "#AA0000")
+        accent: "#AA0000", accentSolid: "#AA0002", onAccent: "#FFFFFF",
+        accentContainer: "#1B1B1B", onAccentContainer: "#AA0003", focusRing: "#AA0004",
+        success: "#00AA00", successContainer: "#1C1C1C",
+        warning: "#AAAA00", warningContainer: "#1D1D1D",
+        danger: "#AA0000", dangerContainer: "#1E1E1E")
 
     func testResolvedHexMapsRolesToAnsiAndUI() {
         let map = CodeHighlightTheme.resolvedHex(ansi: ansi, ui: ui)
@@ -37,10 +42,18 @@ final class CodeHighlightThemeThemingTests: XCTestCase {
         XCTAssertEqual(map["attribute"], ansi[6])
         XCTAssertEqual(map["label"], ansi[3])
         XCTAssertEqual(map["tag"], ansi[5])
-        XCTAssertEqual(map["comment"], ui.textMuted)
+        XCTAssertEqual(map["comment"], ui.textSecondary)
         XCTAssertEqual(map["variable"], ui.textPrimary)
         XCTAssertEqual(map["property"], ui.textPrimary)
         XCTAssertEqual(map["punctuation"], ui.textSecondary)
+    }
+
+    func testCommentIsTextSecondaryForBothBuiltIns() {
+        for theme in BuiltInThemes.all {
+            let map = CodeHighlightTheme.resolvedHex(ansi: theme.terminal.ansi, ui: theme.ui)
+            XCTAssertEqual(map["comment"], theme.ui.textSecondary, theme.id)
+            XCTAssertNotEqual(map["comment"], theme.ui.textMuted, theme.id)
+        }
     }
 
     func testMatchLongestPrefix() {
@@ -53,6 +66,7 @@ final class CodeHighlightThemeThemingTests: XCTestCase {
     func testTableProducesColorsForKnownCaptures() {
         let table = CodeHighlightTheme.table(ansi: ansi, ui: ui)
         XCTAssertEqual(table["keyword"], Color(hex: ansi[5]))
+        XCTAssertEqual(table["comment"], Color(hex: ui.textSecondary))
         XCTAssertNotNil(CodeHighlightTheme.color(forCapture: "string.special", in: table))
     }
 }

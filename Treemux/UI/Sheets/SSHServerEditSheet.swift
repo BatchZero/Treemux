@@ -82,21 +82,21 @@ struct SSHServerEditSheet: View {
                 GridRow {
                     Text("Alias (Host)")
                         .gridColumnAlignment(.trailing)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                     TextField("e.g. my-server", text: $draft.alias)
                 }
                 GridRow {
                     Text("Host (HostName)")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                     TextField("example.com or 10.0.0.1", text: $draft.hostName)
                 }
                 GridRow {
                     Text("User")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                     HStack(spacing: 8) {
                         TextField("Optional", text: $draft.user)
                         Text("Port")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.textSecondary)
                         TextField("22", text: $portText)
                             .frame(width: 56)
                             .multilineTextAlignment(.center)
@@ -104,11 +104,11 @@ struct SSHServerEditSheet: View {
                 }
                 GridRow {
                     Text("Identity File")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary)
                     HStack(spacing: 8) {
                         TextField("Optional", text: $draft.identityFile)
                         Button("Choose…") { chooseIdentityFile() }
-                            .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                            .buttonStyle(.secondary)
                     }
                 }
             }
@@ -117,28 +117,28 @@ struct SSHServerEditSheet: View {
             if let testResult {
                 Text(testResult)
                     .font(DesignFonts.chromeCaption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let saveError {
                 Text(saveError)
                     .font(DesignFonts.chromeCaption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(theme.dangerColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             HStack {
                 Button("Test Connection") { Task { await testConnection() } }
                     .disabled(isTesting || draft.hostName.isEmpty)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
                 Button("Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+                    .buttonStyle(.primary)
             }
         }
         .padding(Spacing.lg)
