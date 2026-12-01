@@ -32,6 +32,8 @@
 | D4 | 退出时默认保留会话（`keepRunningOnQuit`）并保留首次一次性说明；"空白窗口"（`restoreLastSession = false`）模式下退出时直接终止全部会话（没有布局可恢复就不保留进程）。 |
 | D5 | **远端要有我们自己的常驻服务**（对标 Rex Server / T3 runtime），不只依赖 tmux。SSH 连上时自动识别：有我们的常驻服务就自动使用；没有就询问是否使用 tmux，并告知可以安装 Treemux Server。详见 §5 W1。 |
 | D6 | 守护进程拉起方式：GUI 连接 socket 失败再 `posix_spawn + setsid` 拉起（launchd 无 socket activation，不用 `SMAppService`）；不用 `-static-stdlib`（Apple 平台不支持，也不必要：Swift 运行时由系统提供，helper 不链接 App 包内任何库）。 |
+| D7 | **退出学 Rex（2026-12-01）**：退出即 detach，不弹任何说明；退出时向守护进程发 `STOP {ifIdle}`，没有存活会话就立即退出。"退出并终止全部"改为 App 菜单 Quit 的 Option 备选项（⌥⌘Q）。修订 D4（一次性说明删除）。见 `docs/plans/2026-12-01-quit-like-rex.md`。 |
+| D8 | **Undo Close 学 Rex（2026-12-01）**：关闭面板 / 标签不再立刻终止守护进程会话，而是保留 60 s 供 ⌥⌘T（Reopen Closed Pane，可改键）原位恢复；到期 / 被跳过 / 退出 App 时才终止。修订 D3（"关闭 = 终止"改为"60 s 后终止"）；不引入任何事前确认或后台会话 UI。见 `docs/plans/2026-12-01-undo-close.md`。 |
 
 ## 2. 当前实现总览（main @ 891892d）
 
@@ -62,7 +64,8 @@ Treemux.app（GUI）
 | UI | `Treemux/UI/Workspace/AgentStatusBadge.swift`（面板头徽标）、`WorkspaceTabBarView`（工具图标 + 状态点）、`SidebarItemIconView`（`.attention`）、`Treemux/UI/Components/AgentActivityPopover.swift`（工具栏铃铛 → 活动视图）、`TerminalPaneView.reattachBar`（W3："正在重新连接会话…"）。D2 已删除横幅与侧边栏"后台会话"分组 |
 | 设置 | `AppSettings.notifications: NotificationSettings`（按状态通知、长命令阈值、仅不可见、声音、角标、限速）；`AppSettings.sessions: SessionSettings`（`keepSessionsAlive`、`keepRunningOnQuit`、`daemonIdleMinutes`、`replayLogMiB`、`remotePersistence`；`showQuitHint` 已于 D5 删除）；`AppSettings.startup.restoreLastSession`（"空白窗口"，W2 起真正接线）；Settings UI：`SettingsSheet.swift` 的 `SessionSettingsView` / `NotificationSettingsView` |
 | 持久化 | `PaneSnapshot.sessionID`（旧文件缺省 nil）；`TerminalLaunchConfiguration.daemonSessionID`；`WorkspaceModel.persistRequest`（pane 的守护进程 id 变化 → 去抖写盘） |
-| 退出流程 | D5（2026-12-01，学 Rex）：`AppDelegate.applicationShouldTerminate` → `settleDaemonSessionsOnQuit` → `QuitSessionsPolicy.decide(...)`（守护进程关闭 → `.daemonDisabled`；`keepRunningOnQuit` 关 / 空白窗口 / "退出并终止全部" → `.killAttached` = `killAllAttachedSync()`；否则 `.leaveRunning`），随后 `stopIfIdleSync()` 发 `STOP {ifIdle}`：守护进程没有存活会话且无其它控制客户端时立即退出，否则继续运行。不再弹任何说明。详见 `docs/plans/2026-12-01-quit-like-rex.md` |
+| 退出流程 | D7（2026-12-01，学 Rex）：`AppDelegate.applicationShouldTerminate` → `settleDaemonSessionsOnQuit` → `QuitSessionsPolicy.decide(...)`（守护进程关闭 → `.daemonDisabled`；`keepRunningOnQuit` 关 / 空白窗口 / "退出并终止全部" → `.killAttached` = `killAllAttachedSync()`；否则 `.leaveRunning`），随后 `stopIfIdleSync()` 发 `STOP {ifIdle}`：守护进程没有存活会话且无其它控制客户端时立即退出，否则继续运行。不再弹任何说明。详见 `docs/plans/2026-12-01-quit-like-rex.md` |
+| 撤销关闭 | D8：`WorkspaceSessionController.closePane` 经 `holdClosingPane` 钩子 → `WorkspaceModel.holdForReopen` 记录标签快照 → `ClosedPaneHistory.shared`（内存撤销栈，≤10 条，每条 60 s 过期后 KILL）；`ShellSession.release()` 拆面板但不 KILL；`WorkspaceModel.reopen(_:)` 精确还原 split tree / 回退 split / 重建标签；退出时 `terminateHeld()` 同步 KILL |
 
 ### 2.3 与 Rex / T3 已对齐的能力
 
@@ -131,7 +134,8 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 - 关闭面板 / 标签 = 终止其中的进程（D3）；不再有"保留在后台"。
 - 不再有侧边栏"后台会话"分组和主窗口横幅（D2）。
 - attach 客户端意外掉线而守护进程会话仍存活：面板顶部"正在重新连接会话…"，按 1/2/5/30/30 s 退避自动重连（W3）。
-- Cmd-Q：退出即 detach，不弹窗（D5）。`keepRunningOnQuit` 开且"恢复上次会话"开 → 会话原样存活，下次启动回到面板；"空白窗口"模式或 `keepRunningOnQuit` 关 → 直接终止全部已附着会话（D4）。退出后向守护进程发 `STOP {ifIdle}`，没有存活会话时守护进程立即退出（不再等空闲计时器）。一次性全部终止：按住 Option 选 "退出并终止全部"（⌥⌘Q）。
+- Cmd-Q：退出即 detach，不弹窗（D7）。`keepRunningOnQuit` 开且"恢复上次会话"开 → 会话原样存活，下次启动回到面板；"空白窗口"模式或 `keepRunningOnQuit` 关 → 直接终止全部已附着会话（D4）。退出后向守护进程发 `STOP {ifIdle}`，没有存活会话时守护进程立即退出（不再等空闲计时器）。一次性全部终止：按住 Option 选 "退出并终止全部"（⌥⌘Q）。
+- 关闭面板 / 标签（D8）：守护进程持有的进程不立刻终止，`ClosedPaneHistory` 保留 60 s；⌥⌘T / Pane 菜单 "Reopen Closed Pane" / Command Palette 恢复（标签还在且布局未变 → 原位；布局变了 → 焦点面板右侧；标签没了 → 原索引重建）。到期、被跳过、退出 App 时 KILL。非守护进程面板（守护进程关闭时）关闭仍是终态。
 - 启动时：守护进程里存活、带 GUI 绑定、创建于本次启动之前、且没有被任何快照引用也没被任何面板附着的会话 → 直接 KILL（W2 泄漏清理；CLI 创建的无 binding 会话不动）。
 - SSH 面板：首次连接一台主机时 BatchMode 探测（Server + tmux，一次 ssh）；有 Treemux Server → 自动经 relay 使用（`relayStateChanged` 事件驱动"正在重新连接会话…"）；只有 tmux → 按 `remotePersistence` 询问一次（使用 tmux / 安装 Treemux Server… / 不保持）；都没有 → 一次性可关闭提示条（安装 Treemux Server… / 暂不）+ 普通 ssh。记录在 `~/.treemux(-debug)/remote-hosts.json`（旧 `remote-tmux.json` 自动迁移）。
 - Treemux Server 安装：提示条 / 询问框 → `treemux-helper server install <target>`（上传对应架构静态二进制到 `~/.treemux/server/versions/<v>/`，`current` 软链，systemd user unit 可用则启用并 `loginctl enable-linger`，否则由 relay 按需拉起；完成后弹窗显示输出）。
@@ -160,7 +164,7 @@ xcodebuild -project Treemux.xcodeproj -scheme Treemux -configuration Debug \
 - ✅ 退出：`restoreLastSession == false`（"空白窗口"）或 `keepRunningOnQuit == false` 时 `applicationShouldTerminate` 直接 `killAllAttachedSync()` 不弹说明；否则保留首次说明（文案不再提侧边栏分组）。`restoreLastSession` 此前从未接线，W2 起 `WorkspaceStore.loadWorkspaceState` 以 `WorkspaceModel(from:restoreTabs:)` 实现：保留工作区，每个 worktree 用新的默认标签。
 - ✅ 启动清理：`WorkspaceStore.init` 到 `terminateLeakedDaemonSessions()` 到 `SessionDaemonController.terminateLeakedSessions(referenced:)`：`ensureConnected(launchIfNeeded: false)`（不拉起守护进程）到 LIST 到 `leakedSessions(in:referenced:attached:launchedAt:)` = alive 且 binding != nil 且 createdAt 早于 GUI 启动 且未被 `WorkspaceStore.referencedDaemonSessionIDs`（所有工作区所有 worktree 的快照 `sessionID`）引用 且未被本 GUI 面板附着，命中则 KILL。无 binding 的 CLI 会话不动。
 - ✅ 删除 `PaneClosePolicyTests`、`SessionPersistenceCodingTests` 中 daemonCommand 用例、17 个 zh-Hans 条目；README / Phase 1 记录加了更新说明。新增 `SessionCloseSimplificationTests`（4）。
-- 注意：`SessionDaemonController.attachedSessionIDs` 仍被 W3 自愈、`killAllAttachedSync()` 使用，保留；`attachedAliveCount` 随 D5 删除退出提示后已无调用方，已移除。
+- 注意：`SessionDaemonController.attachedSessionIDs` 仍被 W3 自愈、`killAllAttachedSync()` 使用，保留；`attachedAliveCount` 随 D7 删除退出提示后已无调用方，已移除。
 
 ### W3 attach 客户端自愈 + 退出日志 + 根因（P0）— ✅ 已完成（根因待现场日志）
 

@@ -46,6 +46,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
     case focusNextPane
     case focusPreviousPane
     case zoomPane
+    case reopenClosedPane
     case terminalFontSizeIncrease
     case terminalFontSizeDecrease
     case terminalFontSizeReset
@@ -59,7 +60,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .newTab, .newFileBrowserTab, .closeTab, .nextTab, .previousTab:
             return .tabs
         case .splitHorizontal, .splitVertical, .closePane,
-             .focusNextPane, .focusPreviousPane, .zoomPane:
+             .focusNextPane, .focusPreviousPane, .zoomPane, .reopenClosedPane:
             return .panes
         case .terminalFontSizeIncrease,
              .terminalFontSizeDecrease,
@@ -85,6 +86,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .focusNextPane: return "Next Pane"
         case .focusPreviousPane: return "Previous Pane"
         case .zoomPane: return "Zoom Pane"
+        case .reopenClosedPane: return "Reopen Closed Pane"
         case .terminalFontSizeIncrease: return "Increase Terminal Font Size"
         case .terminalFontSizeDecrease: return "Decrease Terminal Font Size"
         case .terminalFontSizeReset: return "Reset Terminal Font Size"
@@ -108,6 +110,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .focusNextPane: return "Move focus to the next pane."
         case .focusPreviousPane: return "Move focus to the previous pane."
         case .zoomPane: return "Zoom or unzoom the focused pane."
+        case .reopenClosedPane: return "Bring back the pane you closed most recently, with its process. Available for a minute after closing."
         case .terminalFontSizeIncrease: return "Make terminal text larger across all displays."
         case .terminalFontSizeDecrease: return "Make terminal text smaller across all displays."
         case .terminalFontSizeReset: return "Restore terminal font size to the default offset."
@@ -146,6 +149,9 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
             return StoredShortcut(key: "[", command: true, shift: false, option: false, control: false)
         case .zoomPane:
             return StoredShortcut(key: "\r", command: true, shift: true, option: false, control: false)
+        case .reopenClosedPane:
+            // ⌘T / ⇧⌘T are taken (new tab / new file browser tab); Option keeps it in the family.
+            return StoredShortcut(key: "t", command: true, shift: false, option: true, control: false)
         case .terminalFontSizeIncrease:
             return StoredShortcut(key: "=", command: true, shift: false, option: false, control: false)
         case .terminalFontSizeDecrease:

@@ -1,9 +1,9 @@
-# D5 — 退出流程学 Rex：退出即 detach，守护进程空闲即退
+# D7 — 退出流程学 Rex：退出即 detach，守护进程空闲即退
 
 - 日期：2026-12-01
 - 分支 / worktree：`feat/quit-like-rex` → `.worktrees/feat+quit-like-rex`
 - 背景：`applicationShouldTerminate` 首次带活动会话退出时弹一次性说明（"N 个会话将在后台继续运行"），用户问为什么有这个提示、Rex / T3 Code 有没有类似提示。
-- 决策记录：handoff 文档 §5 的 D5；取代 Phase 1 记录里的 Q1。
+- 决策记录：handoff 文档 §5 的 D7；取代 Phase 1 记录里的 Q1。
 
 ## 1. 调研：Rex（0.1.0-preview.25）的退出 / 关闭模型
 
