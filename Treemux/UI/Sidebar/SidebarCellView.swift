@@ -21,16 +21,26 @@ import SwiftUI
 final class SidebarCellView: NSTableCellView {
     private var hostingView: NSHostingView<AnyView>?
 
-    /// Wraps row content so SwiftUI draws no background of its own. An
-    /// `NSHostingView` inside a selected `NSTableRowView` otherwise paints the
+    /// Wraps row content for table hosting.
+    ///
+    /// An `NSHostingView` inside a selected `NSTableRowView` paints the
     /// platform list-row selection (the sidebar capsule: gray when the row is
-    /// not emphasized, accent blue when it is) on top of the row view's face
-    /// layers. The face is drawn by `SidebarRowView`; the cell stays clear.
-    private static func clearBackground(_ content: AnyView) -> AnyView {
+    /// not emphasized, accent blue when it is) — and on macOS 26 it does so
+    /// regardless of `selectionHighlightStyle`, `listRowBackground`, and the
+    /// row view's own drawing. Whatever draws it, SwiftUI guarantees that the
+    /// row background sits *under the row content*. So a selected row's
+    /// content carries an opaque background in the face color, inset 2pt
+    /// vertically to match the face `SidebarRowView` draws at full row width;
+    /// the capsule ends up beneath it and invisible. Unselected rows stay
+    /// clear so the hover face (drawn by the row view) shows through.
+    private static func hosted(
+        _ content: AnyView,
+        selectionBackground: Color?
+    ) -> AnyView {
         AnyView(
             content
                 .listRowBackground(Color.clear)
-                .background(Color.clear)
+                .background { (selectionBackground ?? Color.clear).padding(.vertical, Spacing.p2) }
         )
     }
 
@@ -44,8 +54,8 @@ final class SidebarCellView: NSTableCellView {
         focusRingType = .none
     }
 
-    func apply(content: AnyView) {
-        let content = Self.clearBackground(content)
+    func apply(content: AnyView, selectionBackground: Color? = nil) {
+        let content = Self.hosted(content, selectionBackground: selectionBackground)
         if let hostingView {
             hostingView.rootView = content
         } else {
