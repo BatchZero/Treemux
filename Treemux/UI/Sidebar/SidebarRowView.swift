@@ -85,8 +85,22 @@ final class SidebarRowView: NSTableRowView {
         render(animated: false)
     }
 
+    /// Real selection state, mirrored from what AppKit assigns.
+    private var selectionState = false
+
+    /// AppKit marks the row through the setter; the face follows it. The
+    /// getter reports `false` to other readers on purpose: an `NSHostingView`
+    /// in the cell paints the platform list-row selection capsule whenever it
+    /// sees its enclosing row as selected (gray / accent blue), on top of the
+    /// face layers. `SidebarCellView` also clears that background; this is
+    /// the second lock on the same door.
     override var isSelected: Bool {
-        didSet { if oldValue != isSelected { render(animated: true) } }
+        get { false }
+        set {
+            guard newValue != selectionState else { return }
+            selectionState = newValue
+            render(animated: true)
+        }
     }
 
     override func layout() {
@@ -126,7 +140,7 @@ final class SidebarRowView: NSTableRowView {
 
     // MARK: Rendering
 
-    private var showsHover: Bool { isHovered && !isSelected }
+    private var showsHover: Bool { isHovered && !selectionState }
 
     /// Fades both faces to their current state (hover in 120ms, out 80ms;
     /// selection 120ms — the Motion tokens, applied through Core Animation).
@@ -139,7 +153,7 @@ final class SidebarRowView: NSTableRowView {
             CATransaction.setDisableActions(true)
         }
         hoverLayer.opacity = showsHover ? 1 : 0
-        selectionLayer.opacity = isSelected ? 1 : 0
+        selectionLayer.opacity = selectionState ? 1 : 0
         CATransaction.commit()
     }
 

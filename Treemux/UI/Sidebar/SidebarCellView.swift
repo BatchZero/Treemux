@@ -21,6 +21,19 @@ import SwiftUI
 final class SidebarCellView: NSTableCellView {
     private var hostingView: NSHostingView<AnyView>?
 
+    /// Wraps row content so SwiftUI draws no background of its own. An
+    /// `NSHostingView` inside a selected `NSTableRowView` otherwise paints the
+    /// platform list-row selection (the sidebar capsule: gray when the row is
+    /// not emphasized, accent blue when it is) on top of the row view's face
+    /// layers. The face is drawn by `SidebarRowView`; the cell stays clear.
+    private static func clearBackground(_ content: AnyView) -> AnyView {
+        AnyView(
+            content
+                .listRowBackground(Color.clear)
+                .background(Color.clear)
+        )
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         focusRingType = .none
@@ -32,6 +45,7 @@ final class SidebarCellView: NSTableCellView {
     }
 
     func apply(content: AnyView) {
+        let content = Self.clearBackground(content)
         if let hostingView {
             hostingView.rootView = content
         } else {
