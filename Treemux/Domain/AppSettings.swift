@@ -186,7 +186,7 @@ struct NotificationSettings: Codable, Equatable {
 struct TerminalSettings: Equatable {
     var defaultShell: String
     /// User-facing terminal font offset. Always within
-    /// `AdaptiveFontSizeCalculator.offsetRange` (-8 ... +36); enforced on
+    /// `AdaptiveFontSizeCalculator.offsetRange` (-10 ... +39); enforced on
     /// construction and on every Codable decode.
     var fontSizeOffset: Int
     var cursorStyle: String
@@ -235,7 +235,10 @@ extension TerminalSettings: Codable {
         if let stored = try container.decodeIfPresent(Int.self, forKey: .fontSizeOffset) {
             offset = stored
         } else if let legacy = try container.decodeIfPresent(Int.self, forKey: .fontSize) {
-            offset = legacy - 14
+            // The legacy key was an absolute point size at reference PPI. Convert
+            // it relative to the *current* base (not a frozen 14) so the rendered
+            // size a legacy user picked is preserved after migration.
+            offset = legacy - AdaptiveFontSizeCalculator.base
         } else {
             offset = 0
         }
