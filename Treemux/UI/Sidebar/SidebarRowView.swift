@@ -90,17 +90,56 @@ final class SidebarRowView: NSTableRowView {
     /// background, but it also told AppKit that recycled rows were never
     /// selected, so it skipped deselecting them and every row kept its face.)
     override var isSelected: Bool {
-        didSet { if oldValue != isSelected { render(animated: true) } }
+        didSet {
+            if oldValue != isSelected { render(animated: true) }
+            suppressSystemSelectionViews()
+        }
+    }
+
+    /// Emphasis (window key + first responder) re-tints the system view; it
+    /// may also bring it back, so hide it again on every change.
+    override var isEmphasized: Bool {
+        didSet { suppressSystemSelectionViews() }
+    }
+
+    private func suppressSystemSelectionViews() {
+        for subview in subviews { suppressSystemSelectionView(subview) }
+    }
+
+    /// On macOS 26 AppKit inserts an `NSVisualEffectView` with material
+    /// `.selection` into a row the moment it becomes selected (lazily, so it
+    /// is absent from an offscreen dump), positioned 10pt inside the row and
+    /// above every layer of ours: a BehindWindow material that reads gray when
+    /// the window is not key and accent blue when it is — the "capsule" that
+    /// sat inside the face. The face is the highlight; hide it on arrival.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        suppressSystemSelectionView(subview)
+    }
+
+    private func suppressSystemSelectionView(_ view: NSView) {
+        guard let effect = view as? NSVisualEffectView, effect.material == .selection else { return }
+        effect.isHidden = true
     }
 
     override func layout() {
         super.layout()
+        suppressSystemSelectionViews()
         let face = bounds.insetBy(dx: Spacing.p2, dy: Spacing.p2)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         hoverLayer.frame = face
         selectionLayer.frame = face
         CATransaction.commit()
+        // The content cell (and its clipped SwiftUI host) is exactly as tall
+        // as the face, so nothing SwiftUI paints can land above or below it.
+        // AppKit re-assigns cell frames before layout; this runs after.
+        for subview in subviews where subview is SidebarCellView {
+            var frame = subview.frame
+            frame.origin.y = bounds.minY + Spacing.p2
+            frame.size.height = bounds.height - Spacing.p2 * 2
+            if subview.frame != frame { subview.frame = frame }
+        }
     }
 
     // MARK: Hover
