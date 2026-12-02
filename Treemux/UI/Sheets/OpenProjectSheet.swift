@@ -47,13 +47,16 @@ struct OpenProjectSheet: View {
             .padding(.top, Spacing.p20)
             .padding(.bottom, Spacing.p12)
 
-            // Content
-            VStack(spacing: Spacing.p16) {
+            // Content: one leading-aligned column on the header's left edge
+            // (the 24pt inset); fields fill the column so nothing floats in
+            // the middle of the sheet.
+            VStack(alignment: .leading, spacing: Spacing.p16) {
                 Picker("", selection: $mode) {
                     Text("Local Project").tag(ProjectMode.local)
                     Text("Remote Server").tag(ProjectMode.remote)
                 }
                 .pickerStyle(.segmented)
+                .fixedSize()
 
                 if mode == .local {
                     localModeView
@@ -61,6 +64,7 @@ struct OpenProjectSheet: View {
                     remoteModeView
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Spacing.p24)
 
             // Footer
@@ -99,12 +103,14 @@ struct OpenProjectSheet: View {
                 .foregroundStyle(theme.textSecondary)
 
             HStack(spacing: Spacing.p8) {
-                // Read-only path on the same field surface as the remote path.
+                // Read-only path on the same field surface as the remote path,
+                // filling the column up to the button.
                 Text(localPath?.path ?? String(localized: "No folder selected", bundle: L10n.bundle))
                     .font(DesignFonts.dataRow)
                     .foregroundStyle(localPath == nil ? theme.textSecondary : theme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .treemuxField()
                 Button("Choose…") {
                     chooseLocalFolder()
@@ -164,6 +170,7 @@ struct OpenProjectSheet: View {
                         }
                     }
                     .labelsHidden()
+                    .frame(maxWidth: .infinity)
                 }
             }
 

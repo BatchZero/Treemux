@@ -121,6 +121,17 @@ final class UIPreviewRenderTests: XCTestCase {
                 to: "\(outDir)/window-\(skin).png"
             )
 
+            // Open Project sheet (content column alignment), local mode.
+            render(
+                OpenProjectSheet()
+                    .environment(store).environment(theme).environment(language)
+                    .background(theme.raisedColor)
+                    .frame(width: 420, height: 240),
+                size: CGSize(width: 420, height: 240),
+                appearance: nsAppearance,
+                to: "\(outDir)/open-project-\(skin).png"
+            )
+
             // Single tab with the built-in workspace ("~").
             builtin.tabs = [.makeDefault(workingDirectory: NSHomeDirectory(), title: "zsh")]
             builtin.activeTabID = builtin.tabs[0].id

@@ -143,10 +143,15 @@ final class SidebarRowView: NSTableRowView {
         CATransaction.commit()
     }
 
-    // The faces replace the system highlight entirely; AppKit's own
-    // selection / background drawing (including the Tahoe sidebar capsule,
-    // which it paints around the row even with `selectionHighlightStyle =
-    // .none`) must stay off.
+    // The faces replace the system highlight entirely, so AppKit's own row
+    // drawing must stay off. On macOS 26 the sidebar selection capsule is
+    // painted even with `selectionHighlightStyle = .none`, and not only via
+    // `drawSelection`, so the whole `draw` pass is skipped: nothing the row
+    // view would paint itself may land on top of the face layers. The
+    // disclosure triangle is an NSButton subview, not drawn here, so it is
+    // unaffected (verified with an offscreen render).
+    override func draw(_ dirtyRect: NSRect) {}
+
     override func drawSelection(in dirtyRect: NSRect) {}
 
     override func drawBackground(in dirtyRect: NSRect) {}
