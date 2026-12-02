@@ -70,7 +70,13 @@ struct SingleWorkspaceWindowView: View {
         let _ = AgentActivityCoordinator.shared.activityRevision
         let _ = store.workspaces
         NavigationSplitView {
-            List(selection: $localSelection) {
+            // No `selection:` binding: rows draw their own hover and selection
+            // faces (see `SidebarRowHighlight`), so the system selection and
+            // the Tahoe row hover would only compete with them. A tap on a row
+            // sets `localSelection` directly. Row insets are zeroed so the
+            // row's own 8pt face + 8pt content inset put the icon at x = 16,
+            // like the outline view in the main window.
+            List {
                 sidebarRow(
                     SidebarNodeItem(kind: .workspace(workspace)),
                     id: workspace.id,
@@ -78,15 +84,24 @@ struct SingleWorkspaceWindowView: View {
                 )
 
                 ForEach(visibleWorktrees) { worktree in
+                    // One outline level (16pt), mirroring NSOutlineView's
+                    // indentationPerLevel.
                     sidebarRow(
                         SidebarNodeItem(kind: .worktree(workspace, worktree)),
                         id: worktree.id,
-                        activity: workspace.sidebarActivityIndicator(forWorktreePath: worktree.path.path)
+                        activity: workspace.sidebarActivityIndicator(forWorktreePath: worktree.path.path),
+                        indent: Spacing.p16
                     )
                 }
             }
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .background(theme.sidebarBackground)
             .navigationTitle(workspace.name)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 276, max: 400)
+            .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
         } detail: {
             if let worktree = selectedWorktree {
                 if scopedWorktreeID == nil {
@@ -106,21 +121,7 @@ struct SingleWorkspaceWindowView: View {
             }
         }
         .navigationSplitViewStyle(.prominentDetail)
-        .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    NSApp.keyWindow?.firstResponder?.tryToPerform(
-                        #selector(NSSplitViewController.toggleSidebar(_:)),
-                        with: nil
-                    )
-                } label: {
-                    Image(systemName: "sidebar.leading")
-                }
-                .accessibilityLabel("Toggle Sidebar")
-                .help("Toggle Sidebar")
-            }
-        }
+        .treemuxWindowToolbar()
         .onAppear {
             normalizeSelection()
         }
@@ -151,7 +152,8 @@ struct SingleWorkspaceWindowView: View {
     private func sidebarRow(
         _ node: SidebarNodeItem,
         id: UUID,
-        activity: SidebarIconActivityIndicator
+        activity: SidebarIconActivityIndicator,
+        indent: CGFloat = 0
     ) -> some View {
         SidebarNodeRow(
             node: node,
@@ -162,7 +164,7 @@ struct SingleWorkspaceWindowView: View {
             icon: SidebarNodeRow.icon(for: node, store: store),
             isCurrentWorktree: node.worktree.map { currentWorktreePath == $0.path.path } ?? false
         )
-        .tag(id)
+        .padding(.leading, indent)
         .contentShape(Rectangle())
         .onTapGesture {
             localSelection = id

@@ -25,13 +25,15 @@ struct RemoteDirectoryBrowser: View {
         VStack(spacing: 0) {
             titleBar
             pathBar
-                .hairline(.top)
                 .hairline(.bottom)
             directoryContent
             bottomBar
                 .hairline(.top)
         }
         .frame(width: 480, height: 420)
+        // Theme surface behind the plain list (`scrollContentBackground` is
+        // hidden) and the chrome, so the two never show a system band.
+        .background(theme.raisedColor)
         .task {
             await viewModel.connect()
         }
@@ -43,30 +45,35 @@ struct RemoteDirectoryBrowser: View {
     // MARK: - Title Bar
 
     private var titleBar: some View {
-        HStack {
-            Text("Select Remote Directory")
-                .font(DesignFonts.dialogTitle)
-                .tracking(DesignFonts.dialogTitleTracking)
-            Spacer()
-        }
-        .padding(.horizontal, Spacing.p24)
-        .padding(.vertical, Spacing.p12)
+        Text("Select Remote Directory")
+            .font(DesignFonts.pageTitle)
+            .tracking(DesignFonts.pageTitleTracking)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.p24)
+            .padding(.top, Spacing.p20)
+            .padding(.bottom, Spacing.p12)
     }
 
     // MARK: - Path Bar
 
+    /// Disabled until a session is open: typing a path while the connection
+    /// is still being established (or waiting for a password) would raise a
+    /// connection error that hides the password prompt.
     private var pathBar: some View {
         HStack(spacing: Spacing.p8) {
             Image(systemName: "folder")
+                .font(DesignFonts.glyph(13, weight: .regular))
                 .foregroundStyle(theme.textSecondary)
             TextField("/path/to/directory", text: $viewModel.pathBarText)
-                .textFieldStyle(.roundedBorder)
+                .font(DesignFonts.dataRow)
+                .treemuxField()
                 .onSubmit {
                     Task { await viewModel.navigateTo(path: viewModel.pathBarText) }
                 }
         }
+        .disabled(!viewModel.isConnected)
         .padding(.horizontal, Spacing.p24)
-        .padding(.vertical, Spacing.p12)
+        .padding(.bottom, Spacing.p12)
     }
 
     // MARK: - Directory Content
@@ -97,6 +104,8 @@ struct RemoteDirectoryBrowser: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// The password is submitted from the footer's "Connect" button (or
+    /// Return in the field), so there is a single primary action per state.
     private var passwordPromptView: some View {
         VStack(spacing: Spacing.p12) {
             Image(systemName: "lock.shield")
@@ -105,51 +114,48 @@ struct RemoteDirectoryBrowser: View {
             Text("Password Required")
                 .font(DesignFonts.sectionTitle)
             Text("Key-based authentication failed. Enter password to connect.")
-                .font(DesignFonts.caption)
+                .font(DesignFonts.callout)
                 .foregroundStyle(theme.textSecondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+                .padding(.horizontal, Spacing.p48)
 
             SecureField("Password", text: $viewModel.password)
-                .textFieldStyle(.roundedBorder)
+                .treemuxField()
                 .frame(width: 240)
                 .onSubmit {
                     Task { await viewModel.connectWithPassword() }
                 }
 
-            Button("Connect") {
-                Task { await viewModel.connectWithPassword() }
+            // A rejected password leaves an error behind while the prompt
+            // stays up; surface it instead of silently re-prompting.
+            if let error = viewModel.connectionError {
+                Text(error)
+                    .font(DesignFonts.callout)
+                    .foregroundStyle(theme.dangerColor)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Spacing.p20)
             }
-            .keyboardShortcut(.defaultAction)
-            .disabled(viewModel.password.isEmpty)
-            .buttonStyle(.primary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Retry lives in the footer; the inline copy only explains the failure.
     private func errorView(_ error: String) -> some View {
         VStack(spacing: Spacing.p12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(DesignFonts.glyph(24, weight: .regular))
-                .foregroundStyle(theme.textSecondary)
+                .foregroundStyle(theme.warningColor)
             Text(error)
                 .font(DesignFonts.callout)
-                .foregroundStyle(theme.textSecondary)
+                .foregroundStyle(theme.dangerColor)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Spacing.p20)
-            Button("Retry") {
-                Task { await viewModel.connect() }
-            }
-            .buttonStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyView: some View {
-        Text("No directories found")
-            .font(DesignFonts.callout)
-            .foregroundStyle(theme.textSecondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        TreemuxEmptyState(title: "No directories found", systemImage: "tray")
     }
 
     private var directoryTree: some View {
@@ -159,43 +165,72 @@ struct RemoteDirectoryBrowser: View {
                 selectedPath: $viewModel.selectedPath,
                 accentColor: theme.accentColor,
                 selectedColor: theme.selectedColor,
+                hoverColor: theme.hoverColor,
                 dangerColor: theme.dangerColor,
                 secondaryTextColor: theme.textSecondary,
                 expandAction: { n in
                     Task { await viewModel.expandNode(n) }
                 }
             )
+            .listRowInsets(EdgeInsets(
+                top: Spacing.p2, leading: Spacing.p12, bottom: Spacing.p2, trailing: Spacing.p12
+            ))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
-        .listStyle(.sidebar)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(theme.raisedColor)
     }
 
     // MARK: - Bottom Bar
 
     private var bottomBar: some View {
         HStack(spacing: Spacing.p8) {
-            if let selected = viewModel.selectedPath {
-                Image(systemName: "folder.fill")
-                    .font(DesignFonts.chromeCaption)
-                    .foregroundStyle(theme.textSecondary)
-                Text(selected)
-                    .font(DesignFonts.chromeStrong)
-                    .foregroundStyle(theme.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            } else {
-                Text("No directory selected")
-                    .font(DesignFonts.chromeStrong)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
             Spacer()
-
             Button("Cancel") {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
-            .buttonStyle(.secondary)
+            .buttonStyle(.treemux(.secondary, size: .large))
 
+            footerPrimary
+        }
+        .padding(.horizontal, Spacing.p24)
+        .padding(.top, Spacing.p16)
+        .padding(.bottom, Spacing.p20)
+    }
+
+    private enum FooterPrimaryAction {
+        case connect, retry, open
+    }
+
+    /// Mirrors the content area's state precedence (password before error) so
+    /// the default button always acts on what the user is looking at.
+    private var footerPrimaryAction: FooterPrimaryAction {
+        if viewModel.needsPassword { return .connect }
+        if viewModel.connectionError != nil { return .retry }
+        return .open
+    }
+
+    @ViewBuilder
+    private var footerPrimary: some View {
+        switch footerPrimaryAction {
+        case .connect:
+            Button("Connect") {
+                Task { await viewModel.connectWithPassword() }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(viewModel.password.isEmpty || viewModel.isConnecting)
+            .buttonStyle(.treemux(.primary, size: .large))
+        case .retry:
+            Button("Retry") {
+                Task { await viewModel.connect() }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(viewModel.isConnecting)
+            .buttonStyle(.treemux(.primary, size: .large))
+        case .open:
             Button("Open") {
                 if let path = viewModel.selectedPath {
                     onSelect(path)
@@ -203,11 +238,9 @@ struct RemoteDirectoryBrowser: View {
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(viewModel.selectedPath == nil)
-            .buttonStyle(.primary)
+            .disabled(viewModel.selectedPath == nil || viewModel.isConnecting)
+            .buttonStyle(.treemux(.primary, size: .large))
         }
-        .padding(.horizontal, Spacing.p24)
-        .padding(.vertical, Spacing.p12)
     }
 }
 
@@ -225,12 +258,16 @@ struct DirectoryNodeRow: View {
     /// Themed neutral `selected` fill for the row, injected like `accentColor`.
     /// Selection is never blue — accent is reserved for interactive signals.
     let selectedColor: Color
+    /// Themed hover fill, injected like `accentColor`.
+    let hoverColor: Color
     /// Themed danger tint for per-node error markers, injected like
     /// `accentColor`.
     let dangerColor: Color
     /// Themed secondary text, injected like `accentColor`.
     let secondaryTextColor: Color
     let expandAction: (DirectoryNode) -> Void
+
+    @State private var isHovered = false
 
     private var isSelected: Bool {
         selectedPath == node.path
@@ -249,7 +286,7 @@ struct DirectoryNodeRow: View {
             )
         ) {
             if node.isLoading {
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.p8) {
                     ProgressView()
                         .controlSize(.mini)
                     Text("Loading…")
@@ -279,6 +316,7 @@ struct DirectoryNodeRow: View {
                     selectedPath: $selectedPath,
                     accentColor: accentColor,
                     selectedColor: selectedColor,
+                    hoverColor: hoverColor,
                     dangerColor: dangerColor,
                     secondaryTextColor: secondaryTextColor,
                     expandAction: expandAction
@@ -287,8 +325,11 @@ struct DirectoryNodeRow: View {
         }
     }
 
+    /// 24pt row: hover and selection faces are always rendered (`Radius.md`,
+    /// continuous) and only their opacity animates.
     private var nodeLabel: some View {
-        HStack(spacing: 6) {
+        let face = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+        return HStack(spacing: Spacing.p8) {
             // Folder tint follows the theme accent (same role as
             // `ThemeManager.fileIconTint(.folder)`), via the injected color.
             Image(systemName: "folder.fill")
@@ -305,14 +346,23 @@ struct DirectoryNodeRow: View {
                     .help(error)
             }
         }
-        .padding(.vertical, Spacing.p2)
-        .padding(.horizontal, Spacing.p4)
+        .padding(.vertical, Spacing.p4)
+        .padding(.horizontal, Spacing.p8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .background(
-            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
-                .fill(isSelected ? selectedColor : Color.clear)
+            face
+                .fill(selectedColor)
+                .opacity(isSelected ? 1 : 0)
         )
+        .background(
+            face
+                .fill(hoverColor)
+                .opacity(isHovered && !isSelected ? 1 : 0)
+        )
+        .animation(Motion.hover, value: isSelected)
+        .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+        .onHover { isHovered = $0 }
         .onTapGesture {
             selectedPath = node.path
         }

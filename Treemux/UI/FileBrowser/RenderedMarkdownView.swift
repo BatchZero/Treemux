@@ -731,19 +731,25 @@ struct RenderedMarkdownView: View {
         Self.debugBodyCount += 1
         let activeTheme = theme.activeTheme
         return ScrollView {
-            Markdown(renderCache.content(for: content))
-                .id(scrollSync?.documentRevision ?? 0)
-                .markdownImageProvider(DataURIImageProvider())
-                .markdownInlineImageProvider(DataURIInlineImageProvider())
-                .markdownCodeSyntaxHighlighter(renderCache.codeHighlighter(
-                    for: activeTheme,
-                    font: DesignFonts.dataRow))
-                .markdownTextStyle {
-                    ForegroundColor(theme.textPrimary)
-                }
-                .textSelection(.enabled)
-                .padding(Self.topInset)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownThemeSurface(
+                themeID: activeTheme.id,
+                source: content,
+                documentRevision: scrollSync?.documentRevision
+            ) {
+                Markdown(renderCache.content(for: content))
+                    .id(scrollSync?.documentRevision ?? 0)
+                    .markdownImageProvider(DataURIImageProvider())
+                    .markdownInlineImageProvider(DataURIInlineImageProvider())
+                    .markdownCodeSyntaxHighlighter(renderCache.codeHighlighter(
+                        for: activeTheme,
+                        font: DesignFonts.dataBody))
+                    .textSelection(.enabled)
+                    .padding(Self.topInset)
+            }
+            .equatable()
+            // Reading column: 760pt cap (incl. the 16pt insets), centered.
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .scrollPosition($scrollPosition)
         .onAppear {
@@ -897,6 +903,84 @@ struct RenderedMarkdownView: View {
         cancelSettlementTask()
         guard let scrollSync else { return }
         renderSyncState.finishOwnedSettlement(sync: scrollSync)
+    }
+}
+
+/// Applies the MarkdownUI theme once per (theme, document) instead of once per
+/// `body` evaluation. `Theme` carries view-builder closures, so SwiftUI has no
+/// equality for it and would treat every fresh value as a change — re-running
+/// every block view (including `CodeBlockView`, which calls into the tree-sitter
+/// highlighter) on each scroll-sync frame in Split mode. `EquatableView` lets
+/// the parent re-render freely while this subtree stays put.
+private struct MarkdownThemeSurface<Content: View>: View, Equatable {
+    let themeID: String
+    let source: String
+    let documentRevision: Int?
+    @Environment(ThemeManager.self) private var theme
+    @ViewBuilder let content: () -> Content
+
+    static func == (
+        lhs: MarkdownThemeSurface<Content>,
+        rhs: MarkdownThemeSurface<Content>
+    ) -> Bool {
+        lhs.themeID == rhs.themeID
+            && lhs.source == rhs.source
+            && lhs.documentRevision == rhs.documentRevision
+    }
+
+    var body: some View {
+        content()
+            .markdownTheme(treemuxMarkdownTheme)
+    }
+
+    /// `.basic` plus the tokens that MarkdownUI cannot derive on its own:
+    /// surface-filled code blocks with horizontal scrolling, a hairline rule
+    /// for thematic breaks, a leading-rule blockquote and accent links.
+    /// (Qualified as `MarkdownUI.Theme`: the module-local `Theme` model shadows
+    /// the imported type in this file.)
+    private var treemuxMarkdownTheme: MarkdownUI.Theme {
+        MarkdownUI.Theme.basic
+            .text {
+                ForegroundColor(theme.textPrimary)
+            }
+            .link {
+                ForegroundColor(theme.accentColor)
+            }
+            .codeBlock { configuration in
+                // The label's font is owned by the syntax highlighter
+                // (`MarkdownCodeSyntaxHighlighter.font`); `.font` here would be
+                // overridden by the explicit `Text` font on highlighted runs.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    configuration.label
+                        .fixedSize(horizontal: false, vertical: true)
+                        .relativeLineSpacing(.em(0.15))
+                        .padding(Spacing.p12)
+                }
+                .background(
+                    theme.raisedColor,
+                    in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                )
+                .markdownMargin(top: Spacing.p16, bottom: Spacing.p16)
+            }
+            .blockquote { configuration in
+                configuration.label
+                    .padding(.leading, Spacing.p12)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(theme.hairlineColor)
+                            .frame(width: 3)
+                    }
+            }
+            .thematicBreak {
+                Rectangle()
+                    .fill(theme.hairlineColor)
+                    .frame(height: 1)
+                    .markdownMargin(top: Spacing.p16, bottom: Spacing.p16)
+            }
     }
 }
 

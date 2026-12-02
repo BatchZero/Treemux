@@ -94,11 +94,10 @@ struct SettingsSheet: View {
                 .padding(.top, Spacing.p20)
                 .padding(.bottom, Spacing.p12)
 
-                // Content
-                ScrollView {
-                    settingsContent(for: selection)
-                        .padding(Spacing.p4)
-                }
+                // Content. Every page scrolls itself: the grouped forms paint
+                // an opaque system canvas that has to run edge to edge
+                // (spec §5.8), so there is no outer scroll view or padding.
+                settingsContent(for: selection)
 
                 // Footer with Save / Cancel
                 HStack(spacing: Spacing.p8) {
@@ -128,17 +127,29 @@ struct SettingsSheet: View {
                 .frame(height: 56)
                 .hairline(.top)
             }
-            // Theme surface behind the detail column. The grouped forms keep
-            // their system drawing; only the gaps around them follow the skin
-            // instead of showing the raw window color.
-            .background(theme.raisedColor)
+            // The grouped forms paint an opaque system canvas (measured
+            // #ffffff light / #282828 dark), so the header, the footer and the
+            // Form-less Appearance page sit on that very system color. A theme
+            // `raised` here stepped under the header in dark and left a 4pt
+            // frame around every Form. This is the one system color standing
+            // in for a theme surface: it *is* the Form's canvas.
+            .background(Self.formCanvasColor)
         }
-        .frame(minWidth: 640, idealWidth: 720, maxWidth: 900, minHeight: 460, idealHeight: 520, maxHeight: 800)
+        // 660 keeps the Appearance page (3 x 120pt cards + Spacing.p16 gaps +
+        // Spacing.p12 padding = 416pt) inside the detail column next to the
+        // 220pt sidebar with room to spare.
+        .frame(minWidth: 660, idealWidth: 720, maxWidth: 900, minHeight: 460, idealHeight: 520, maxHeight: 800)
         .task {
             draft = store.settings
             originalSettings = store.settings
         }
     }
+
+    /// Canvas of a grouped `Form`. Probed offscreen in both appearances: it
+    /// renders identically to the Form's own background through SwiftUI's
+    /// resolution path (`textBackgroundColor` / `controlBackgroundColor` tie;
+    /// the raw AppKit catalog value does not).
+    private static let formCanvasColor = Color(nsColor: .windowBackgroundColor)
 
     // MARK: - Section Content
 
@@ -231,6 +242,11 @@ private struct SettingsSidebar: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focusedSection, equals: section)
+        // Tab moves keyboard focus without triggering the row action, so
+        // focus drives selection too; the selection face is the indicator.
+        .onChange(of: focusedSection) { _, next in
+            if let next { selection = next }
+        }
         .onKeyPress(.downArrow) { moveSelection(from: section, offset: 1) }
         .onKeyPress(.upArrow) { moveSelection(from: section, offset: -1) }
         .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
@@ -247,6 +263,9 @@ private struct SettingsSidebar: View {
                     .opacity(isSelected ? 1 : 0)
                     .animation(Motion.hover, value: isSelected)
             }
+            // Vertical inset so neighbouring faces never touch: the row stays
+            // 28pt, the face is 24pt (the main sidebar's (8, 2) inset).
+            .padding(.vertical, Spacing.p2)
         }
         .onHover { setHovered($0, for: section) }
     }
@@ -303,36 +322,36 @@ private struct GeneralSettingsView: View {
                 Text("中文").tag("zh-Hans")
             }
 
-            Picker("On Startup", selection: $settings.startup.restoreLastSession) {
+            Picker("On startup", selection: $settings.startup.restoreLastSession) {
                 Text("Restore Last Session").tag(true)
                 Text("Blank Window").tag(false)
             }
 
             Section {
-                Toggle("Show Default Terminal (~)", isOn: $settings.showDefaultTerminal)
+                Toggle("Show default terminal (~)", isOn: $settings.showDefaultTerminal)
             } footer: {
                 Text("Always shown when no other workspace exists.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
 
             Section {
-                Toggle("Enable code completion in editor", isOn: $settings.enableCodeCompletion)
+                Toggle("Enable code completion in the editor", isOn: $settings.enableCodeCompletion)
             } footer: {
                 Text("Suggestions are drawn from words already present in the buffer. LSP-based completion is not yet supported.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
 
             Section {
-                Picker("File Tree Density", selection: $settings.fileTree.density) {
+                Picker("File tree density", selection: $settings.fileTree.density) {
                     ForEach(TreeDensity.allCases) { density in
                         Text(densityTitle(density)).tag(density)
                     }
                 }
             } footer: {
                 Text("Row height and font size in the file browser tree.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
         }
@@ -385,41 +404,51 @@ private struct TerminalSettingsView: View {
 
     var body: some View {
         Form {
-            TextField("Default Shell", text: $settings.terminal.defaultShell)
+            TextField("Default shell", text: $settings.terminal.defaultShell)
 
             Section {
-                Slider(
-                    value: offsetSliderBinding,
-                    in: Double(AdaptiveFontSizeCalculator.offsetRange.lowerBound)
-                        ... Double(AdaptiveFontSizeCalculator.offsetRange.upperBound),
-                    step: 1
-                )
-
+                // One row: the slider, icon steppers around the mono offset,
+                // and a quiet Reset. The steppers keep their text labels for
+                // accessibility and tooltips.
                 HStack(spacing: Spacing.p8) {
+                    Slider(
+                        value: offsetSliderBinding,
+                        in: Double(AdaptiveFontSizeCalculator.offsetRange.lowerBound)
+                            ... Double(AdaptiveFontSizeCalculator.offsetRange.upperBound),
+                        step: 1
+                    )
+
                     Button {
                         settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset - 1)
                     } label: {
-                        Label("Smaller", systemImage: "textformat.size.smaller")
+                        Image(systemName: "minus.magnifyingglass")
                     }
+                    .buttonStyle(.iconSmall)
                     .disabled(!canDecrease)
+                    .accessibilityLabel(Text("Smaller"))
+                    .help(Text("Smaller"))
 
                     Text(offsetLabel)
-                        .monospacedDigit()
-                        .frame(minWidth: 32)
+                        .font(DesignFonts.dataMeta)
+                        .frame(minWidth: Spacing.p32)
                         .multilineTextAlignment(.center)
 
                     Button {
                         settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset + 1)
                     } label: {
-                        Label("Larger", systemImage: "textformat.size.larger")
+                        Image(systemName: "plus.magnifyingglass")
                     }
+                    .buttonStyle(.iconSmall)
                     .disabled(!canIncrease)
+                    .accessibilityLabel(Text("Larger"))
+                    .help(Text("Larger"))
 
                     Spacer()
 
                     Button("Reset") {
                         settings.terminal.fontSizeOffset = 0
                     }
+                    .buttonStyle(.ghost)
                     .disabled(settings.terminal.fontSizeOffset == 0)
                 }
             } header: {
@@ -428,22 +457,22 @@ private struct TerminalSettingsView: View {
                 VStack(alignment: .leading, spacing: Spacing.p2) {
                     Text("Currently \(currentDisplayPointSize) pt on this display.")
                     Text("The font size adjusts automatically per display so physical size stays consistent. Use ⌘= / ⌘- / ⌘0 to adjust quickly.")
-                        .foregroundStyle(theme.textSecondary)
                 }
-                .font(DesignFonts.caption)
+                .font(DesignFonts.callout)
+                .foregroundStyle(theme.textSecondary)
             }
 
-            Picker("Cursor Style", selection: $settings.terminal.cursorStyle) {
+            Picker("Cursor style", selection: $settings.terminal.cursorStyle) {
                 Text("Block").tag("block")
                 Text("Bar").tag("bar")
                 Text("Underline").tag("underline")
             }
 
             Section {
-                Toggle("Pause Rendering of Hidden Terminals", isOn: $settings.terminal.suspendHiddenSurfaces)
+                Toggle("Pause rendering of hidden terminals", isOn: $settings.terminal.suspendHiddenSurfaces)
             } footer: {
                 Text("Reduces memory and GPU usage for terminals not currently visible on screen.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
         }
@@ -464,58 +493,62 @@ private struct SessionSettingsView: View {
                 Toggle("Keep terminals running when Treemux quits", isOn: $settings.sessions.keepSessionsAlive)
             } footer: {
                 Text("Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
 
-            Section {
-                Toggle("Keep sessions running when quitting", isOn: $settings.sessions.keepRunningOnQuit)
-                    .disabled(!settings.sessions.keepSessionsAlive)
-            } footer: {
-                Text("Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.")
-                    .font(DesignFonts.caption)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
-            Section {
-                Picker("Keep remote sessions alive", selection: $settings.sessions.remotePersistence) {
-                    Text("Ask once per server about tmux").tag(RemotePersistenceMode.ask)
-                    Text("Always use tmux when available").tag(RemotePersistenceMode.always)
-                    Text("Never").tag(RemotePersistenceMode.never)
-                }
-            } footer: {
-                Text("SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.")
-                    .font(DesignFonts.caption)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
-            Section {
-                Stepper(value: $settings.sessions.daemonIdleMinutes, in: 1...240) {
-                    Text("Background service exits after \(settings.sessions.daemonIdleMinutes) idle minutes")
-                }
-                Stepper(value: $settings.sessions.replayLogMiB, in: 1...256) {
-                    Text("Replay log limit: \(settings.sessions.replayLogMiB) MiB per session")
-                }
-            } header: {
-                Text("Service")
-            } footer: {
-                Text("Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.")
-                    .font(DesignFonts.caption)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
-            if let daemonStatus {
+            // Only the dependent sections follow the switch. Disabling the
+            // whole Form also disabled the Toggle above, so the page locked
+            // the moment "Keep terminals running" was turned off.
+            Group {
                 Section {
-                    Label(daemonStatus, systemImage: "exclamationmark.triangle")
+                    Toggle("Reopen panes on next launch", isOn: $settings.sessions.keepRunningOnQuit)
+                } footer: {
+                    Text("Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.")
+                        .font(DesignFonts.callout)
                         .foregroundStyle(theme.textSecondary)
-                        .font(DesignFonts.caption)
+                }
+
+                Section {
+                    Picker("Keep remote sessions alive", selection: $settings.sessions.remotePersistence) {
+                        Text("Ask once per server about tmux").tag(RemotePersistenceMode.ask)
+                        Text("Always use tmux when available").tag(RemotePersistenceMode.always)
+                        Text("Never").tag(RemotePersistenceMode.never)
+                    }
+                } footer: {
+                    Text("SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.")
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(theme.textSecondary)
+                }
+
+                Section {
+                    Stepper(value: $settings.sessions.daemonIdleMinutes, in: 1...240) {
+                        Text("Background service exits after \(settings.sessions.daemonIdleMinutes) idle minutes")
+                    }
+                    Stepper(value: $settings.sessions.replayLogMiB, in: 1...256) {
+                        Text("Replay log limit: \(settings.sessions.replayLogMiB) MiB per session")
+                    }
                 } header: {
-                    Text("Service Status")
+                    Text("Service")
+                } footer: {
+                    Text("Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.")
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(theme.textSecondary)
+                }
+
+                if let daemonStatus {
+                    Section {
+                        Label(daemonStatus, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(theme.warningColor)
+                            .font(DesignFonts.callout)
+                    } header: {
+                        Text("Service Status")
+                    }
                 }
             }
+            .disabled(!settings.sessions.keepSessionsAlive)
         }
         .formStyle(.grouped)
-        .disabled(!settings.sessions.keepSessionsAlive)
     }
 }
 
@@ -542,7 +575,7 @@ private struct NotificationSettingsView: View {
                 Text("AI Agent Activity")
             } footer: {
                 Text("State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
 
@@ -560,7 +593,7 @@ private struct NotificationSettingsView: View {
                 Text("Shell Commands")
             } footer: {
                 Text("Applies to plain shell commands. AI tools that report their own state are not notified twice.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
 
@@ -572,7 +605,7 @@ private struct NotificationSettingsView: View {
                 Text("Delivery")
             } footer: {
                 Text("Clicking a notification reveals the pane it came from.")
-                    .font(DesignFonts.caption)
+                    .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
             }
         }
@@ -611,7 +644,7 @@ private struct AppearanceSettingsView: View {
 
     /// Plain layout (no `Form`): the page title already says "Appearance", so
     /// a grouped section header would repeat it, and the cards sit directly on
-    /// the detail surface with the Auto hint beneath them.
+    /// the Form canvas with the Auto hint beneath them.
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.p16) {
             HStack(spacing: Spacing.p16) {
@@ -619,6 +652,10 @@ private struct AppearanceSettingsView: View {
                     appearanceCard(for: mode)
                 }
             }
+            // The row spans the column and keeps the cards leading. At the
+            // sheet's 660pt minimum the 392pt of cards still clear the
+            // Spacing.p12 padding on both sides.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .animation(ringAnimation, value: settings.appearance)
 
             if settings.appearance == .system {
@@ -627,8 +664,8 @@ private struct AppearanceSettingsView: View {
                     .foregroundStyle(themeManager.textSecondary)
             }
         }
-        .padding(.horizontal, Spacing.p20)
-        .padding(.top, Spacing.p20)
+        .padding(.horizontal, Spacing.p12)
+        .padding(.top, Spacing.p24)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -658,13 +695,13 @@ private struct AppearanceSettingsView: View {
     }
 
     /// 2pt accent ring around the selected card, concentric with it
-    /// (Radius.lg on the 2pt-padded frame around the Radius.md card). The ring
+    /// (Radius.md + the Spacing.p2 padding around the Radius.md card). The ring
     /// exists only on the selected card so `matchedGeometryEffect` slides it
     /// between cards; without a matched id it simply fades in place.
     @ViewBuilder
     private func selectionRing(isSelected: Bool) -> some View {
         if isSelected {
-            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.md + Spacing.p2, style: .continuous)
                 .strokeBorder(themeManager.accentColor, lineWidth: 2)
                 .matchedGeometryEffect(id: matchedRingID, in: ringNamespace)
         }
@@ -840,13 +877,18 @@ private struct SSHSettingsView: View {
 
     @ViewBuilder
     private func serverRow(_ entry: ManagedSSHEntry) -> some View {
+        // Read-only rows are marked by muted text only: the former 0.55
+        // opacity pulled the alias down to ≈2.3:1 on the Form canvas.
+        let primary = entry.isEditable ? theme.textPrimary : theme.textMuted
+        let secondary = entry.isEditable ? theme.textSecondary : theme.textMuted
         HStack {
             VStack(alignment: .leading, spacing: Spacing.p2) {
                 Text(entry.draft.alias)
                     .font(DesignFonts.body.weight(.medium))
+                    .foregroundStyle(primary)
                 Text(subtitle(for: entry))
                     .font(DesignFonts.caption)
-                    .foregroundStyle(theme.textSecondary)
+                    .foregroundStyle(secondary)
             }
             Spacer()
             if entry.isEditable {
@@ -860,10 +902,9 @@ private struct SSHSettingsView: View {
             } else {
                 Text("Read-only · edit in raw file")
                     .font(DesignFonts.footnote)
-                    .foregroundStyle(theme.textSecondary)
+                    .foregroundStyle(theme.textMuted)
             }
         }
-        .opacity(entry.isEditable ? 1 : 0.55)
     }
 
     private func subtitle(for entry: ManagedSSHEntry) -> String {
@@ -923,47 +964,56 @@ private struct ShortcutRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.p4) {
-            HStack {
-                VStack(alignment: .leading, spacing: Spacing.p2) {
-                    Text(LocalizedStringKey(action.title))
-                        .font(DesignFonts.body)
-                    Text(LocalizedStringKey(action.subtitle))
-                        .font(DesignFonts.caption)
-                        .foregroundStyle(theme.textSecondary)
+        // One row: title, secondary actions, then the 120pt recorder they act
+        // on, so Reset / Disable never drift away from the binding.
+        HStack(spacing: Spacing.p8) {
+            VStack(alignment: .leading, spacing: Spacing.p2) {
+                Text(LocalizedStringKey(action.title))
+                    .font(DesignFonts.body)
+                Text(LocalizedStringKey(action.subtitle))
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
+            }
+
+            Spacer(minLength: 0)
+
+            if state == .custom {
+                Button {
+                    TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
+                } label: {
+                    Text("Reset")
+                        .font(DesignFonts.callout)
                 }
+                .buttonStyle(.ghost)
+            }
 
-                Spacer()
+            if state != .disabled {
+                Button {
+                    TreemuxKeyboardShortcuts.disableShortcut(for: action, in: &settings)
+                } label: {
+                    Text("Disable")
+                        .font(DesignFonts.callout)
+                }
+                .buttonStyle(.ghost)
+            }
 
-                ShortcutRecorderButton(
-                    shortcut: Binding(
-                        get: { effectiveShortcut },
-                        set: { newShortcut in
-                            if let shortcut = newShortcut {
-                                TreemuxKeyboardShortcuts.setShortcut(shortcut, for: action, in: &settings)
-                            }
+            ShortcutRecorderButton(
+                shortcut: Binding(
+                    get: { effectiveShortcut },
+                    set: { newShortcut in
+                        if let shortcut = newShortcut {
+                            TreemuxKeyboardShortcuts.setShortcut(shortcut, for: action, in: &settings)
                         }
-                    ),
-                    emptyTitle: String(localized: "Not Set", bundle: L10n.bundle)  // NSButton requires String
-                )
-                .frame(width: 120)
-            }
-
-            HStack(spacing: Spacing.p8) {
-                if state == .custom {
-                    Button("Reset") {
-                        TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
                     }
-                    .font(DesignFonts.caption)
-                }
-
-                if state != .disabled {
-                    Button("Disable") {
-                        TreemuxKeyboardShortcuts.disableShortcut(for: action, in: &settings)
-                    }
-                    .font(DesignFonts.caption)
-                }
-            }
+                ),
+                // A disabled binding is nil, so the recorder has to say so
+                // instead of reading like an unbound action.
+                emptyTitle: state == .disabled
+                    ? String(localized: "Disabled", bundle: L10n.bundle)
+                    : String(localized: "Not Set", bundle: L10n.bundle),
+                isDisabled: state == .disabled
+            )
+            .frame(width: 120)
         }
         .padding(.vertical, Spacing.p2)
     }
@@ -1071,6 +1121,7 @@ private struct WorkspaceIconRow: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .modifier(IconRowHover())
     }
 }
 
@@ -1100,5 +1151,29 @@ private struct WorktreeIconRow: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .modifier(IconRowHover())
+    }
+}
+
+/// Hover feedback for the plain-styled sidebar-icon rows: an always-rendered
+/// r8 `hover` face whose opacity animates (spec §2.3), inset Spacing.p2
+/// vertically so it never touches the section box edges.
+private struct IconRowHover: ViewModifier {
+    @Environment(ThemeManager.self) private var theme
+    @State private var isHovered = false
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape
+                    .fill(theme.hoverColor)
+                    .opacity(isHovered ? 1 : 0)
+                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                    .padding(.vertical, Spacing.p2)
+            }
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
     }
 }

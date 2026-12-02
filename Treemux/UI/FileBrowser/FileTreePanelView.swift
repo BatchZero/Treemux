@@ -49,7 +49,7 @@ struct FileTreePanelView: View {
         VStack(spacing: 0) {
             FileTreeErrorBanner(controller: controller)
             FileTreeToolbar(controller: controller, searchFocused: $searchFocused)
-            Divider()
+                .hairline(.bottom)
             ScrollView {
                 // A plain VStack (not LazyVStack) gives the ScrollView a
                 // deterministic content height, so offset-based scroll
@@ -209,9 +209,14 @@ private struct FileTreeToolbar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Header: 24pt icon buttons + 4pt vertical padding = 32pt, so the
+            // tree's bottom hairline sits at the same y as the sub-tab bar's
+            // across the divider.
             HStack(spacing: Spacing.p8) {
+                // Paths and file names are data layer (mono `dataMeta`).
                 Text(URL(fileURLWithPath: controller.rootPath).lastPathComponent)
-                    .font(DesignFonts.chromeStrong)
+                    .font(DesignFonts.dataMeta)
+                    .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
@@ -224,7 +229,7 @@ private struct FileTreeToolbar: View {
                 } label: {
                     Image(systemName: "folder.badge.plus")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.iconMedium)
                 .help(LocalizedStringKey("New Folder"))
 
                 Button {
@@ -234,7 +239,7 @@ private struct FileTreeToolbar: View {
                 } label: {
                     Image(systemName: "doc.badge.plus")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.iconMedium)
                 .help(LocalizedStringKey("New File"))
 
                 Button {
@@ -242,7 +247,7 @@ private struct FileTreeToolbar: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.iconMedium)
                 .help(LocalizedStringKey("Refresh"))
 
                 Button {
@@ -250,14 +255,14 @@ private struct FileTreeToolbar: View {
                 } label: {
                     Image(systemName: controller.showsHiddenFiles ? "eye" : "eye.slash")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.iconMedium)
                 .help(LocalizedStringKey("Toggle Hidden Files"))
             }
             .padding(.horizontal, Spacing.p8)
-            .padding(.vertical, 6)
+            .padding(.vertical, Spacing.p4)
             .background(
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(isRootUploadTargeted ? theme.accentColor.opacity(0.10) : Color.clear)
+                    .fill(isRootUploadTargeted ? theme.accentColor.opacity(0.08) : Color.clear)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
@@ -280,7 +285,7 @@ private struct FileTreeToolbar: View {
     /// The search field row: magnifying-glass icon, text field bound to
     /// `controller.searchQuery`, and a clear (×) button when non-empty.
     private var searchRow: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.p8) {
             Image(systemName: "magnifyingglass")
                 .font(DesignFonts.glyph(10, weight: .regular))
                 .foregroundStyle(theme.textMuted)
@@ -313,14 +318,14 @@ private struct FileTreeToolbar: View {
                  : LocalizedStringKey("Press ⏎ to search all files"))
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, Spacing.p8)
                 .padding(.bottom, Spacing.p4)
         }
         if controller.isSearching {
             Text(LocalizedStringKey("Searching…"))
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, Spacing.p8)
                 .padding(.bottom, Spacing.p4)
         } else if controller.showingRecursiveResults {
             Text(controller.searchResults.isEmpty
@@ -328,14 +333,14 @@ private struct FileTreeToolbar: View {
                  : LocalizedStringKey("\(controller.searchResults.count) matches"))
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, Spacing.p8)
                 .padding(.bottom, Spacing.p4)
         }
         if let err = controller.searchError {
             Text(err)
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.dangerColor)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, Spacing.p8)
                 .padding(.bottom, Spacing.p4)
                 .lineLimit(2)
         }
@@ -351,11 +356,15 @@ private struct FileTreeErrorBanner: View {
         Group {
             switch controller.loadError {
             case .generic(let message):
+                // Danger banner: container fill + bottom hairline; the icon
+                // carries the semantic color, the message stays readable in
+                // `textPrimary`.
                 HStack(spacing: Spacing.p8) {
                     Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(theme.warningColor)
+                        .foregroundStyle(theme.dangerColor)
                     Text(message)
                         .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textPrimary)
                         .lineLimit(2)
                     Spacer()
                     Button(LocalizedStringKey("Retry")) {
@@ -364,18 +373,21 @@ private struct FileTreeErrorBanner: View {
                     .controlSize(.small)
                 }
                 .padding(Spacing.p8)
-                .background(.thickMaterial)
+                .background(theme.dangerContainerColor)
+                .hairline(.bottom)
 
             case .needsPassword(let host):
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
+                // Warning banner: container fill + bottom hairline.
+                VStack(alignment: .leading, spacing: Spacing.p8) {
+                    HStack(spacing: Spacing.p8) {
                         Image(systemName: "lock")
                             .foregroundStyle(theme.warningColor)
                         Text(String.localizedStringWithFormat(
                             String(localized: "Cannot connect to %@", bundle: L10n.bundle), host))
                             .font(DesignFonts.caption.weight(.medium))
+                            .foregroundStyle(theme.warningColor)
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: Spacing.p8) {
                         SecureField(LocalizedStringKey("Enter Password"), text: $password)
                             .textFieldStyle(.roundedBorder)
                             .controlSize(.small)
@@ -389,7 +401,8 @@ private struct FileTreeErrorBanner: View {
                     }
                 }
                 .padding(Spacing.p8)
-                .background(.thickMaterial)
+                .background(theme.warningContainerColor)
+                .hairline(.bottom)
 
             case .none:
                 EmptyView()
@@ -468,13 +481,17 @@ private struct FileTreeRow: View, Equatable {
             } else {
                 Spacer().frame(width: 12)
             }
-            // 4×4 git-status dot (clear placeholder keeps name alignment stable).
+            // 6pt git-status dot (spec §5.4) in an 8pt slot, ringed with 1pt
+            // of the parent background so it reads over hover/selection fills;
+            // a clear placeholder keeps name alignment stable.
             if let status = row.status {
                 Circle()
                     .fill(color(for: status))
-                    .frame(width: 4, height: 4)
+                    .frame(width: 6, height: 6)
+                    .padding(1)
+                    .background(Circle().fill(theme.paneBackground))
             } else {
-                Color.clear.frame(width: 4, height: 4)
+                Color.clear.frame(width: 8, height: 8)
             }
             iconView(node)
                 .frame(width: density.fontSize + 3, height: density.fontSize + 3)
@@ -507,7 +524,7 @@ private struct FileTreeRow: View, Equatable {
                     .fill(theme.selectedColor)
                     .opacity(row.isSelected ? 1 : 0)
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(theme.accentColor.opacity(0.10))
+                    .fill(theme.accentColor.opacity(0.08))
                     .opacity(isUploadTargeted ? 1 : 0)
             }
             .animation(Motion.hoverAnimation(isHovered), value: isHovered)
@@ -638,7 +655,7 @@ private struct FileTransferProgressView: View {
     @Environment(ThemeManager.self) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.p8) {
             HStack {
                 Text(LocalizedStringKey(
                     coordinator.state == .paused ? "Transfer paused" : "Transferring files…"
@@ -675,7 +692,7 @@ private struct FileTransferProgressView: View {
         }
         .padding(Spacing.p12)
         .background(theme.paneBackground)
-        .overlay(alignment: .top) { Divider() }
+        .hairline(.top)
     }
 }
 
@@ -687,7 +704,8 @@ private struct FileTransferSummaryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.p12) {
             Text(LocalizedStringKey("Transfer Summary"))
-                .font(.headline)
+                .font(DesignFonts.pageTitle)
+                .tracking(DesignFonts.pageTitleTracking)
                 .foregroundStyle(theme.textPrimary)
             Text(String.localizedStringWithFormat(
                 String(localized: "%lld completed, %lld skipped, %lld failed, %lld cancelled", bundle: L10n.bundle),
@@ -696,9 +714,11 @@ private struct FileTransferSummaryView: View {
                 Int64(summary.failedItems),
                 Int64(summary.cancelledItems)
             ))
+                .font(DesignFonts.body)
                 .foregroundStyle(theme.textSecondary)
             if summary.cancelled {
                 Text(LocalizedStringKey("The remaining transfer was cancelled."))
+                    .font(DesignFonts.body)
                     .foregroundStyle(theme.textSecondary)
             }
             if !summary.failures.isEmpty {
@@ -790,7 +810,7 @@ private struct NewEntryEditorRow: View {
                         .padding(.trailing, 13)
                 }
                 Spacer().frame(width: 12)                    // disclosure gutter
-                Color.clear.frame(width: 4, height: 4)       // git-dot gutter
+                Color.clear.frame(width: 8, height: 8)       // git-dot gutter (6pt dot + ring)
                 Image(iconAsset)
                     .resizable().renderingMode(.template).scaledToFit()
                     .frame(width: density.fontSize + 3, height: density.fontSize + 3)

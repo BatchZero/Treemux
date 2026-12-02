@@ -17,6 +17,9 @@ enum TabBarLayout {
     static let minTabWidth: CGFloat = 96
     /// Largest a main tab grows to when there is spare room.
     static let maxTabWidth: CGFloat = 220
+    /// Widest a fill item (the lone-pane cwd label) grows to. Unlike tabs it
+    /// only ever takes leftover strip width, never room a tab could use.
+    static let maxFillWidth: CGFloat = 280
 
     /// Resolves the laid-out width of each tab.
     ///
@@ -72,6 +75,13 @@ struct TabBarItemKey: LayoutValueKey {
     static let defaultValue = true
 }
 
+/// Marks a strip item that only takes the width left over after the tabs and
+/// fixed chrome have been sized (the lone-pane cwd label). It never shrinks a
+/// tab and collapses to zero width once the tabs already overflow.
+struct TabBarFillItemKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
 /// Horizontal strip layout that applies `TabBarLayout`: tabs at their ideal
 /// width, shrunk proportionally once the strip overflows `availableWidth`,
 /// with chrome kept at its natural width. Lives inside a horizontal
@@ -115,19 +125,25 @@ struct AdaptiveTabBarLayout: Layout {
     }
 
     /// One width per subview: chrome at its natural width, tabs through
-    /// `TabBarLayout.resolveWidths` with the chrome and gaps taken out first.
+    /// `TabBarLayout.resolveWidths` with the chrome and gaps taken out first,
+    /// fill items with whatever is left (up to `TabBarLayout.maxFillWidth`).
     private func resolvedWidths(_ subviews: Subviews) -> [CGFloat] {
         var ideals: [CGFloat] = []
         var fixed: [Int: CGFloat] = [:]
+        var fills: [Int: CGFloat] = [:]
         for (index, subview) in subviews.enumerated() {
             let width = subview.sizeThatFits(.unspecified).width
-            if subviews[index][TabBarItemKey.self] {
+            if subviews[index][TabBarFillItemKey.self] {
+                fills[index] = min(width, TabBarLayout.maxFillWidth)
+            } else if subviews[index][TabBarItemKey.self] {
                 ideals.append(min(max(width, minTabWidth), maxTabWidth))
             } else {
                 fixed[index] = width
             }
         }
 
+        // Tabs are sized as if the fill items took no room; only the remainder
+        // goes to them, in strip order.
         let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
         let fixedWidth = fixed.values.reduce(0, +)
         let resolved = TabBarLayout.resolveWidths(
@@ -136,11 +152,17 @@ struct AdaptiveTabBarLayout: Layout {
             spacing: 0,
             minWidth: minTabWidth
         )
+        let measured = availableWidth > 0
+        var leftover = max(0, availableWidth - fixedWidth - gaps - resolved.reduce(0, +))
 
         var widths: [CGFloat] = []
         var tabIndex = 0
         for index in subviews.indices {
             if let width = fixed[index] {
+                widths.append(width)
+            } else if let ideal = fills[index] {
+                let width = measured ? min(leftover, ideal) : ideal
+                leftover -= width
                 widths.append(width)
             } else {
                 widths.append(resolved[tabIndex])

@@ -101,7 +101,7 @@ struct AgentStatusBadge: View {
 
     var body: some View {
         if let tool = activity.tool {
-            HStack(spacing: 3) {
+            HStack(spacing: Spacing.p4) {
                 if showsToolIcon {
                     AgentToolIcon(tool: tool, size: 10)
                 }

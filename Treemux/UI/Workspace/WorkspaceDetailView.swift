@@ -89,6 +89,10 @@ struct WorkspaceTabContainerView: View {
 struct WorkspaceSessionDetailView: View {
     let controller: WorkspaceSessionController
     var onCloseTab: () -> Void
+    /// See `SplitNodeView.showsSinglePaneHeader`: true for hosts without a
+    /// tab bar, where the lone pane's header is the only place for its title,
+    /// cwd and close control.
+    var showsSinglePaneHeader: Bool = false
 
     var body: some View {
         SplitNodeView(
@@ -99,7 +103,8 @@ struct WorkspaceSessionDetailView: View {
                 if wasLast {
                     onCloseTab()
                 }
-            }
+            },
+            showsSinglePaneHeader: showsSinglePaneHeader
         )
         // Pane canvas (design spec §4.1 / §5.6): the pane cards float on the
         // window background with a 4pt top and 8pt side / bottom inset. The

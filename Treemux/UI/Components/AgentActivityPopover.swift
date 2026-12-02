@@ -70,8 +70,7 @@ struct AgentActivityPopover: View {
             .padding(.horizontal, Spacing.p12)
             .padding(.top, Spacing.p16)
             .padding(.bottom, Spacing.p12)
-            Divider()
-                .overlay(theme.hairlineColor)
+            .hairline(.bottom)
             if items.isEmpty {
                 Text("Nothing needs your attention")
                     .font(DesignFonts.caption)
@@ -91,8 +90,11 @@ struct AgentActivityPopover: View {
             }
         }
         .frame(width: 340)
-        // Popovers are `raised` surfaces (spec §2.2), not pane chrome.
+        // Popovers are `raised` surfaces (spec §2.2), not pane chrome. The
+        // presentation background repaints the system arrow/ring too, which
+        // would otherwise keep the material color and show a seam in dark.
         .background(theme.raisedColor)
+        .presentationBackground(theme.raisedColor)
     }
 }
 
@@ -105,15 +107,15 @@ private struct AgentActivityRow: View {
     var body: some View {
         Button(action: onReveal) {
             HStack(spacing: Spacing.p8) {
-                // Leading icon: 14pt glyph (tool icon, status ring or bell).
+                // Leading icon: the tool that owns the pane, else a bell for a
+                // pending terminal bell, else a plain terminal glyph. The status
+                // glyph is trailing-only, so it is never drawn twice.
                 if let tool = entry.tool {
                     AgentToolIcon(tool: tool, size: 14)
-                } else if let status = entry.status {
-                    AgentStatusGlyph(status: status, size: 14)
                 } else {
-                    Image(systemName: "bell.fill")
+                    Image(systemName: entry.bellPending ? "bell" : "terminal")
                         .font(DesignFonts.glyph(14))
-                        .foregroundStyle(theme.textSecondary)
+                        .foregroundStyle(theme.textMuted)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.title)

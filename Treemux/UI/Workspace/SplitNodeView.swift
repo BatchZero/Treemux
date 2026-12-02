@@ -21,9 +21,17 @@ struct SplitNodeView: View {
     let sessionController: WorkspaceSessionController
     let node: SessionLayoutNode
     var onClosePane: (UUID) -> Void
+    /// Hosts without a tab bar (the detached single-worktree window) have no
+    /// other place to show the pane header information, so a lone pane keeps
+    /// its header there. In the main window the tab carries it (spec §4.1).
+    var showsSinglePaneHeader: Bool = false
 
     @State private var draggedPaneID: UUID?
     @State private var dropTarget: PaneDropTarget?
+    /// Panes this view has already rendered. A pane new to the set fades in;
+    /// one that merely moved to another place in the tree appears in place
+    /// (see `SplitNodeBranchView.paneTransition(_:)`).
+    @State private var knownPaneIDs: Set<UUID> = []
 
     private var isSplit: Bool {
         if case .split = node { return true }
@@ -45,10 +53,11 @@ struct SplitNodeView: View {
                     onClosePane: onClosePane,
                     draggedPaneID: $draggedPaneID,
                     dropTarget: $dropTarget,
-                    // Panes only need a focus ring and their own header when
-                    // there is more than one of them.
+                    // Panes only need a focus ring when there is more than
+                    // one of them; the header follows the tab-bar rule above.
                     showsFocusRing: isSplit,
-                    showsHeader: isSplit
+                    showsHeader: isSplit || showsSinglePaneHeader,
+                    knownPaneIDs: knownPaneIDs
                 )
             }
         }
@@ -57,6 +66,9 @@ struct SplitNodeView: View {
         // the whole node so divider drags (which mutate the fraction every
         // frame) are never animated, and disabled during pane drags.
         .animation(reduceMotion || draggedPaneID != nil ? nil : Motion.emphasized, value: node.paneIDs)
+        .onChange(of: node.paneIDs, initial: true) { _, paneIDs in
+            knownPaneIDs.formUnion(paneIDs)
+        }
     }
 }
 
@@ -70,6 +82,7 @@ private struct SplitNodeBranchView: View {
     @Binding var dropTarget: PaneDropTarget?
     var showsFocusRing: Bool = false
     var showsHeader: Bool = true
+    var knownPaneIDs: Set<UUID> = []
 
     @ViewBuilder
     var body: some View {
@@ -84,14 +97,26 @@ private struct SplitNodeBranchView: View {
                 showsFocusRing: showsFocusRing,
                 showsHeader: showsHeader
             )
-            // Panes appear / disappear as a fade; frames are never interpolated
-            // (the Ghostty surface must not be scaled mid-transition).
-            .transition(.opacity)
+            .transition(paneTransition(for: leaf.paneID))
         case .split(let splitNode):
             GeometryReader { geometry in
                 splitBody(splitNode, in: geometry.size)
             }
         }
+    }
+
+    /// Panes fade out when they leave the tree, but only panes this view has
+    /// never rendered fade in. A re-parented pane (`.pane` → `.split` on a
+    /// split, a drop rearrange, a merge) lands in the other branch of the node
+    /// switch and so gets a new identity: `TerminalHostView.makeNSView` moves
+    /// `session.nsView` into its new container at once, the outgoing container
+    /// fades out empty and a symmetric fade-in would show the live terminal at
+    /// zero opacity for the whole 240ms. Known panes therefore appear in place.
+    private func paneTransition(for paneID: UUID) -> AnyTransition {
+        .asymmetric(
+            insertion: knownPaneIDs.contains(paneID) ? .identity : .opacity,
+            removal: .opacity
+        )
     }
 
     @ViewBuilder
@@ -155,7 +180,8 @@ private struct SplitNodeBranchView: View {
             draggedPaneID: $draggedPaneID,
             dropTarget: $dropTarget,
             showsFocusRing: showsFocusRing,
-            showsHeader: showsHeader
+            showsHeader: showsHeader,
+            knownPaneIDs: knownPaneIDs
         )
     }
 }
@@ -329,6 +355,9 @@ private struct PaneDropPreview: View {
                 }
             }
         }
+        // The overlay sits outside the pane card's r12 clip shape, so the
+        // edge zones are clipped here to stay inside the card's corners.
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .allowsHitTesting(false)
     }
 }

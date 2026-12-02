@@ -129,12 +129,17 @@ private struct SidebarRowHighlight: View {
 /// always rendered and faded via opacity; it only accepts hits while visible
 /// so the invisible button never swallows clicks meant for the row.
 ///
+/// `background` fills a 20pt circle behind the glyph: the worktree row
+/// overlays the button on its trailing edge, on top of the "current" badge,
+/// and passes the face color so the glyph stays legible.
+///
 /// Keeps `.buttonStyle(.plain)`: rows are hosted in an `NSHostingView` inside
 /// an `NSOutlineView`, where the custom `ButtonStyle` environments are not
 /// available.
 private struct SidebarRowActionButton: View {
     let theme: ThemeManager
     let isHovered: Bool
+    var background: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -143,13 +148,18 @@ private struct SidebarRowActionButton: View {
                 .font(DesignFonts.glyph(12, weight: .regular))
                 .foregroundStyle(theme.textSecondary)
                 .frame(width: 20, height: 20)
+                .background {
+                    if let background {
+                        Circle().fill(background)
+                    }
+                }
                 .opacity(isHovered ? 1 : 0)
                 .animation(Motion.hoverAnimation(isHovered), value: isHovered)
         }
         .buttonStyle(.plain)
         .allowsHitTesting(isHovered)
+        .accessibilityLabel("Open File Browser")
         .help(LocalizedStringKey("Open File Browser"))
-        .padding(.trailing, Spacing.p2)
     }
 }
 
@@ -181,7 +191,7 @@ struct WorkspaceRowContent: View {
                 size: 22,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
-                activityRingColor: theme.sidebarBackground,
+                activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
             // The name is the primary label and the branch is metadata. The
@@ -215,6 +225,7 @@ struct WorkspaceRowContent: View {
                 workspace.createFileBrowserTab(rootPath: root, rootKind: .project,
                                               title: workspace.name)
             }
+            .padding(.trailing, Spacing.p2)
         }
         // 8pt on each side keeps the icon and the action inside the selection
         // face (itself inset 8pt), i.e. the icon starts at x = 16 (§4.1
@@ -263,7 +274,7 @@ struct WorktreeRowContent: View {
                 usesCircularShape: true,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
-                activityRingColor: theme.sidebarBackground,
+                activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
             // Same priority rule as the workspace name: the label takes the
@@ -279,10 +290,6 @@ struct WorktreeRowContent: View {
             if isCurrentWorktree {
                 SidebarInfoBadge(text: "current", tone: .subtleSuccess, theme: theme)
             }
-            SidebarRowActionButton(theme: theme, isHovered: isHovered) {
-                workspace.createFileBrowserTab(rootPath: worktree.path.path, rootKind: .worktree,
-                                              title: worktree.path.lastPathComponent)
-            }
         }
         // Same 8pt side insets as the workspace row (§4.1 "行内 inset").
         .padding(.leading, Spacing.p8)
@@ -291,6 +298,20 @@ struct WorktreeRowContent: View {
         // is centered inside it.
         .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
         .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
+        // The action overlays the trailing edge instead of taking stack room,
+        // so at rest the badge sits 8pt from the face edge. On hover the
+        // button fades in above it on a 20pt face-colored circle.
+        .overlay(alignment: .trailing) {
+            SidebarRowActionButton(
+                theme: theme,
+                isHovered: isHovered,
+                background: isSelected ? theme.raisedColor : theme.sidebarBackground
+            ) {
+                workspace.createFileBrowserTab(rootPath: worktree.path.path, rootKind: .worktree,
+                                              title: worktree.path.lastPathComponent)
+            }
+            .padding(.trailing, Spacing.p8)
+        }
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
@@ -323,10 +344,12 @@ struct SectionHeaderRow: View {
             Spacer()
         }
         // Leading 16 lines the label up with the row icons (8pt face inset +
-        // 8pt content inset). The 8pt above the label are part of the 28pt
-        // row (§4.1 "section 行高", "含 top 8"), so the label is pinned to
+        // 8pt content inset); trailing 16 keeps remote group titles
+        // (`user@host`) off the edge. The 8pt above the label are part of the
+        // 28pt row (§4.1 "section 行高", "含 top 8"), so the label is pinned to
         // the top instead of being centered in the row.
         .padding(.leading, Spacing.p16)
+        .padding(.trailing, Spacing.p16)
         .padding(.top, Spacing.p8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

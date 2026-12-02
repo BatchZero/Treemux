@@ -4,6 +4,7 @@
 
 import SwiftUI
 
+/// Inline confirm state shown in the viewer pane before a large file is loaded.
 struct LargeFileConfirmView: View {
     let path: String
     let sizeBytes: Int64
@@ -16,20 +17,29 @@ struct LargeFileConfirmView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(DesignFonts.glyph(28, weight: .regular))
-                .foregroundStyle(theme.warningColor)
-            Text(LocalizedStringKey("Large File"))
-                .font(.headline)
-            Text("\(URL(fileURLWithPath: path).lastPathComponent) — \(sizeMB) MB")
-                .foregroundStyle(theme.textSecondary)
-            HStack {
+        VStack(spacing: Spacing.p16) {
+            VStack(spacing: Spacing.p12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(DesignFonts.emptyGlyph)
+                    .foregroundStyle(theme.warningColor)
+                Text(LocalizedStringKey("Large File"))
+                    .font(DesignFonts.pageTitle)
+                    .tracking(DesignFonts.pageTitleTracking)
+                Text("\(URL(fileURLWithPath: path).lastPathComponent) — \(sizeMB) MB")
+                    .font(DesignFonts.callout)
+                    .foregroundStyle(theme.textSecondary)
+            }
+
+            HStack(spacing: Spacing.p8) {
                 Button(LocalizedStringKey("Cancel"), action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.secondary)
                 Button(LocalizedStringKey("Open Anyway"), action: onConfirm)
                     .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.primary)
             }
         }
-        .padding(Spacing.p24)
+        .padding(Spacing.p32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

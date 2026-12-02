@@ -53,9 +53,13 @@ struct TextEditorView: View {
                 isCompletionEnabled: { store.settings.enableCodeCompletion },
                 editorTheme: isMarkdown
                     ? TreemuxEditorTheme.markdown(uiColors: themeManager.activeTheme.ui,
-                                                   ansi: themeManager.activeTheme.terminal.ansi)
+                                                   ansi: themeManager.activeTheme.terminal.ansi,
+                                                   isDark: themeManager.isDarkAppearance)
                     : TreemuxEditorTheme.from(uiColors: themeManager.activeTheme.ui,
-                                              ansi: themeManager.activeTheme.terminal.ansi),
+                                              ansi: themeManager.activeTheme.terminal.ansi,
+                                              isDark: themeManager.isDarkAppearance),
+                stripeColor: NSColor(Color(hex: themeManager.activeTheme.ui.warning)).editorThemeColor,
+                completionIconColor: themeManager.textSecondary,
                 isMarkdown: isMarkdown,
                 scrollSync: scrollSync,
                 onChange: {
@@ -63,24 +67,31 @@ struct TextEditorView: View {
                     onLiveChange?($0)
                 }
             )
-            Divider()
             statusBar
+                .hairline(.top)
         }
     }
 
+    /// Data-layer status strip: file name in the mono meta role, dirty dot
+    /// (static, 6pt), encoding on the trailing edge. Painted on the pane
+    /// surface with a top hairline instead of a material + `Divider`.
     private var statusBar: some View {
-        HStack {
+        HStack(spacing: Spacing.p8) {
             Text(URL(fileURLWithPath: path).lastPathComponent)
+                .font(DesignFonts.dataMeta)
+                .foregroundStyle(themeManager.textPrimary)
             if dirty {
                 Circle().fill(themeManager.accentColor).frame(width: 6, height: 6)
             }
             Spacer()
-            Text(encodingDisplay).foregroundStyle(themeManager.textSecondary)
+            Text(encodingDisplay)
+                .font(DesignFonts.caption)
+                .foregroundStyle(themeManager.textSecondary)
         }
-        .font(DesignFonts.caption)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .background(.thinMaterial)
+        .padding(.horizontal, Spacing.p12)
+        .padding(.vertical, Spacing.p4)
+        .frame(minHeight: 24)
+        .background(themeManager.paneBackground)
     }
 
     private var encodingDisplay: String {
@@ -107,6 +118,10 @@ private struct CodeEditorRepresentable: View {
     let wordIndex: BufferWordIndex
     let isCompletionEnabled: () -> Bool
     let editorTheme: EditorTheme
+    /// Theme `warning` as a concrete sRGB color for the diff-stripe overlay.
+    let stripeColor: NSColor
+    /// Theme `textSecondary` for the completion popover's per-row icon.
+    let completionIconColor: Color
     let scrollSync: ScrollSync?
     let onChange: (String) -> Void
 
@@ -121,7 +136,7 @@ private struct CodeEditorRepresentable: View {
     private let usesMarkdownProvider: Bool
     /// Persisted across view updates so we can push fresh hunks into the
     /// existing overlay without forcing CodeEditSourceEditor to rebuild.
-    @State private var stripeCoordinator = DiffStripeCoordinator()
+    @State private var stripeCoordinator: DiffStripeCoordinator
     /// A stable provider instance prevents SourceEditor from rebuilding its
     /// highlighter on every SwiftUI update.
     @State private var markdownProvider = MarkdownHighlightProvider()
@@ -139,6 +154,8 @@ private struct CodeEditorRepresentable: View {
         wordIndex: BufferWordIndex,
         isCompletionEnabled: @escaping () -> Bool,
         editorTheme: EditorTheme,
+        stripeColor: NSColor,
+        completionIconColor: Color,
         isMarkdown: Bool,
         scrollSync: ScrollSync?,
         onChange: @escaping (String) -> Void
@@ -150,6 +167,8 @@ private struct CodeEditorRepresentable: View {
         self.wordIndex = wordIndex
         self.isCompletionEnabled = isCompletionEnabled
         self.editorTheme = editorTheme
+        self.stripeColor = stripeColor
+        self.completionIconColor = completionIconColor
         self.scrollSync = scrollSync
         self.onChange = onChange
         let highlightEligible = EditorHighlightPolicy.shouldHighlight(
@@ -161,13 +180,20 @@ private struct CodeEditorRepresentable: View {
             highlightEligible: highlightEligible
         )
         self._text = State(initialValue: content)
-        let delegate = WordCompletionDelegate(wordIndex: wordIndex, isEnabled: isCompletionEnabled)
+        let delegate = WordCompletionDelegate(
+            wordIndex: wordIndex,
+            isEnabled: isCompletionEnabled,
+            iconColor: completionIconColor
+        )
         self._completionCoordinator = State(
             initialValue: WordCompletionCoordinator(
                 bufferID: bufferID,
                 wordIndex: wordIndex,
                 delegate: delegate
             )
+        )
+        self._stripeCoordinator = State(
+            initialValue: DiffStripeCoordinator(stripeColor: stripeColor)
         )
         self._scrollSyncCoordinator = State(
             initialValue: scrollSync.map { ScrollSyncCoordinator(sync: $0) }
@@ -219,8 +245,13 @@ private struct CodeEditorRepresentable: View {
         .onChange(of: hunks) { _, newValue in
             stripeCoordinator.updateHunks(newValue)
         }
+        .onChange(of: stripeColor) { _, newValue in
+            // Theme switch: repaint the installed overlay in place.
+            stripeCoordinator.setStripeColor(newValue)
+        }
         .onAppear {
             stripeCoordinator.updateHunks(hunks)
+            stripeCoordinator.setStripeColor(stripeColor)
         }
     }
 
@@ -301,7 +332,8 @@ private enum TreemuxEditorTheme {
     /// - Parameters:
     ///   - ui: Structural colors (`textPrimary`, `pane`, `control`, …).
     ///   - ansi: The theme's 16-entry ANSI palette driving syntax accents.
-    static func from(uiColors ui: ThemeUIColors, ansi: [String]) -> EditorTheme {
+    ///   - isDark: Whether the resolved skin is dark; flips the selection alpha.
+    static func from(uiColors ui: ThemeUIColors, ansi: [String], isDark: Bool) -> EditorTheme {
         let syntax = CodeHighlightTheme.resolvedHex(ansi: ansi, ui: ui)
         // Resolves a highlight role to a concrete sRGB color; unknown roles
         // fall back to `textPrimary`.
@@ -314,9 +346,12 @@ private enum TreemuxEditorTheme {
         let background = NSColor(Color(hex: ui.pane)).editorThemeColor
         // 3% overlay token; the 8-digit hex carries its own alpha byte.
         let lineHighlight = NSColor(Color(hex: ui.control)).editorThemeColor
-        // Solid `accentContainer` fill (spec §2.8 / §3.5). Built directly in
-        // sRGB so the alpha cannot be dropped by the SwiftUI → NSColor bridge.
-        let selection = NSColor.sRGBSelection(fromHex: ui.accentContainer, alpha: 1)
+        // Active selection: an accent wash over the pane (spec §2.8), built
+        // directly in sRGB so the alpha survives the SwiftUI → NSColor bridge.
+        // The solid `accentContainer` is ≈1.1:1 on `pane` in the dark skin,
+        // which made the selection invisible; 28% / 35% keeps it readable
+        // under text in both skins.
+        let selection = NSColor.sRGBSelection(fromHex: ui.accent, alpha: isDark ? 0.35 : 0.28)
 
         return EditorTheme(
             text: .init(color: textPrimary),
@@ -340,8 +375,8 @@ private enum TreemuxEditorTheme {
 
     /// Markdown reuses supported capture slots, with every visible color
     /// derived from the active theme or its existing code-token styling.
-    static func markdown(uiColors ui: ThemeUIColors, ansi: [String]) -> EditorTheme {
-        var theme = from(uiColors: ui, ansi: ansi)
+    static func markdown(uiColors ui: ThemeUIColors, ansi: [String], isDark: Bool) -> EditorTheme {
+        var theme = from(uiColors: ui, ansi: ansi, isDark: isDark)
         let accent = NSColor(Color(hex: ui.accent)).editorThemeColor
         let primary = NSColor(Color(hex: ui.textPrimary)).editorThemeColor
         let secondary = NSColor(Color(hex: ui.textSecondary)).editorThemeColor
@@ -401,6 +436,13 @@ private final class DiffStripeCoordinator: TextViewCoordinator {
     private weak var controller: TextViewController?
     private weak var stripeView: DiffStripeView?
     private var hunks: [DiffHunk] = []
+    /// Theme `warning`, threaded from the SwiftUI layer because coordinators
+    /// have no environment access. Concrete sRGB so it is safe on a layer.
+    private var stripeColor: NSColor
+
+    init(stripeColor: NSColor) {
+        self.stripeColor = stripeColor
+    }
 
     func prepareCoordinator(controller: TextViewController) {
         self.controller = controller
@@ -430,12 +472,20 @@ private final class DiffStripeCoordinator: TextViewCoordinator {
         stripeView?.setHunks(newHunks)
     }
 
+    /// Repaints the overlay after a theme switch; cached like the hunks so it
+    /// also covers the window before the editor has installed its overlay.
+    func setStripeColor(_ newColor: NSColor) {
+        guard stripeColor != newColor else { return }
+        stripeColor = newColor
+        stripeView?.setStripeColor(newColor)
+    }
+
     private func installStripeView(into controller: TextViewController) {
         guard let scrollView = controller.scrollView,
               let textView = controller.textView,
               stripeView?.superview !== scrollView else { return }
 
-        let stripe = DiffStripeView(textView: textView, scrollView: scrollView)
+        let stripe = DiffStripeView(textView: textView, scrollView: scrollView, stripeColor: stripeColor)
         stripe.setHunks(hunks)
         // Add as a floating subview pinned to the horizontal axis so the
         // stripe stays put when the user scrolls horizontally and rides
@@ -447,7 +497,7 @@ private final class DiffStripeCoordinator: TextViewCoordinator {
 }
 
 /// Thin floating view that lives alongside CodeEditSourceEditor's gutter and
-/// paints orange stripes for the lines covered by `[DiffHunk]`.
+/// paints `warning`-colored stripes for the lines covered by `[DiffHunk]`.
 ///
 /// Y-positioning mirrors the technique used by CodeEditSourceEditor's own
 /// `GutterView`: the view is flipped, and its `frame.origin.y` tracks
@@ -458,14 +508,17 @@ private final class DiffStripeView: NSView {
     private weak var textView: TextView?
     private weak var scrollView: NSScrollView?
     private var hunks: [DiffHunk] = []
+    /// Concrete theme color (see `DiffStripeCoordinator.stripeColor`).
+    private var stripeColor: NSColor
 
     /// Width of the stripe in points. Sized to be obvious without crowding
     /// the line numbers; matches the visual weight used in similar editors.
     private static let stripeWidth: CGFloat = 2.0
 
-    init(textView: TextView, scrollView: NSScrollView) {
+    init(textView: TextView, scrollView: NSScrollView, stripeColor: NSColor) {
         self.textView = textView
         self.scrollView = scrollView
+        self.stripeColor = stripeColor
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -507,6 +560,12 @@ private final class DiffStripeView: NSView {
         needsDisplay = true
     }
 
+    func setStripeColor(_ newColor: NSColor) {
+        guard stripeColor != newColor else { return }
+        stripeColor = newColor
+        needsDisplay = true
+    }
+
     /// Aligns the stripe view's frame to the gutter geometry. Width matches
     /// `stripeWidth` (we sit at the very leading edge of the gutter); height
     /// tracks the textView the same way the gutter does.
@@ -542,7 +601,7 @@ private final class DiffStripeView: NSView {
         // i.e. our local y == textLine.yPos directly.
 
         context.saveGState()
-        context.setFillColor(NSColor.systemOrange.cgColor)
+        context.setFillColor(stripeColor.cgColor)
 
         for hunk in hunks {
             // DiffHunk.newLineRange is 1-based (matching the `+a,b` field of

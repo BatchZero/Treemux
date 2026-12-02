@@ -54,7 +54,7 @@ struct WorkspaceSidebarView: View {
                 HStack(spacing: Spacing.p8) {
                     Image(systemName: "plus.circle")
                         .font(DesignFonts.glyph(13))
-                    Text("Open Project...")
+                    Text("Open Project…")
                         .font(DesignFonts.body)
                 }
                 .foregroundStyle(theme.textSecondary)
@@ -73,7 +73,6 @@ struct WorkspaceSidebarView: View {
             .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
             .padding(.horizontal, Spacing.p8)
             .padding(.vertical, Spacing.p8)
-            .help("Open Project...")
         }
         .background(theme.sidebarBackground)
         // Rename alert

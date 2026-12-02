@@ -33,14 +33,26 @@ struct WordCompletionEntry: CodeSuggestionEntry {
     /// `WordCompletionDelegate` to decide what to replace on accept; not read
     /// by `SuggestionController` itself.
     let prefixRange: NSRange
+    /// Theme `textSecondary`, threaded from the editor view (the delegate has
+    /// no environment access).
+    let iconColor: Color
 
     var detail: String? { nil }
     var documentation: String? { nil }
     var pathComponents: [String]? { nil }
     var targetPosition: CursorPosition? { nil }
     var sourcePreview: String? { nil }
-    var image: Image { Image(systemName: "text.cursor") }
-    var imageColor: Color { .secondary }
+    /// Word completions carry no symbol kind, so the row shows no glyph: a
+    /// clear 1×1 bitmap keeps the upstream row layout (which always draws an
+    /// image) without a per-row `text.cursor` icon.
+    var image: Image {
+        Image(nsImage: NSImage(size: NSSize(width: 1, height: 1), flipped: false) { rect in
+            NSColor.clear.setFill()
+            rect.fill()
+            return true
+        })
+    }
+    var imageColor: Color { iconColor }
     var deprecated: Bool { false }
 }
 
@@ -57,15 +69,18 @@ final class WordCompletionDelegate: CodeSuggestionDelegate {
     /// Closure resolved at call time so the delegate can short-circuit when
     /// the user has disabled completion in Settings.
     var isEnabled: () -> Bool
+    /// Icon tint handed to every `WordCompletionEntry`.
+    let iconColor: Color
 
     /// Length threshold below which completions never fire — typing a single
     /// letter would surface every identifier in the buffer.
     static let minPrefixLength = 2
     static let suggestionLimit = 20
 
-    init(wordIndex: BufferWordIndex, isEnabled: @escaping () -> Bool) {
+    init(wordIndex: BufferWordIndex, isEnabled: @escaping () -> Bool, iconColor: Color) {
         self.wordIndex = wordIndex
         self.isEnabled = isEnabled
+        self.iconColor = iconColor
     }
 
     // MARK: - CodeSuggestionDelegate
@@ -95,7 +110,7 @@ final class WordCompletionDelegate: CodeSuggestionDelegate {
         guard !words.isEmpty else { return nil }
 
         let entries: [CodeSuggestionEntry] = words.map {
-            WordCompletionEntry(label: $0, prefixRange: prefixInfo.range)
+            WordCompletionEntry(label: $0, prefixRange: prefixInfo.range, iconColor: iconColor)
         }
         // Anchor the popover to the start of the prefix so it stays put as
         // the user keeps typing inside the same word.
@@ -120,7 +135,9 @@ final class WordCompletionDelegate: CodeSuggestionDelegate {
                                                    limit: Self.suggestionLimit)
         guard !words.isEmpty else { return nil }
 
-        return words.map { WordCompletionEntry(label: $0, prefixRange: prefixInfo.range) }
+        return words.map {
+            WordCompletionEntry(label: $0, prefixRange: prefixInfo.range, iconColor: iconColor)
+        }
     }
 
     func completionWindowApplyCompletion(

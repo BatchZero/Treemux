@@ -46,9 +46,11 @@ enum TerminalReconnectPresentation {
 ///
 /// The header is only drawn in split layouts (a lone pane's tab carries its
 /// header information, see `WorkspaceTabBarView`) — except while the session
-/// is not healthy, so the reconnect control never disappears on a dead pane.
+/// is not healthy, when a lone pane gets a compact reconnect row instead so
+/// the reconnect control never disappears on a dead pane.
 struct TerminalPaneView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: ShellSession
     var onClose: () -> Void
     var onDrag: (() -> NSItemProvider)? = nil
@@ -75,10 +77,22 @@ struct TerminalPaneView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Pane header
-            if drawsHeader {
-                paneHeader
+            // Pane header. In a split the full header is always drawn; a lone
+            // pane only gets the compact reconnect row while it is unhealthy,
+            // fading in / out instead of popping the 28pt row. Opacity only,
+            // so the fade survives Reduce Motion; the terminal below is sized
+            // by the plain (un-animated) transaction and snaps once.
+            Group {
+                if drawsHeader {
+                    if showsHeader {
+                        paneHeader
+                    } else {
+                        lonePaneReconnectRow
+                    }
+                }
             }
+            .transition(.opacity)
+            .animation(reduceMotion ? Motion.reduced : Motion.hover, value: drawsHeader)
 
             if let notice = session.remoteServerNotice {
                 remoteServerNoticeBar(notice)
@@ -121,43 +135,60 @@ struct TerminalPaneView: View {
     // Header order (design spec §4.1): status dot → tool icon → title →
     // cwd → tmux badge → reconnect / close.
     private var paneHeader: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.p4) {
             paneDragHandle
-
-            Button {
-                showsReconnectConfirmation = true
-            } label: {
-                if session.isReconnecting {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(themeColor(for: TerminalReconnectPresentation.progressRole))
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(DesignFonts.glyph(10))
-                }
-            }
-            .buttonStyle(.iconSmall)
-            .disabled(session.isReconnecting)
-            .help("Reconnect Pane")
-            .accessibilityLabel("Reconnect Pane")
-
-            // Close button
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(DesignFonts.glyph(10))
-            }
-            .buttonStyle(.iconSmall)
-            .help("Close Pane")
-            .accessibilityLabel("Close Pane")
+            reconnectButton
+            closeButton
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Spacing.p8)
         .frame(height: 28)
         .background(theme.paneBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(height: 1)
+        .hairline(.bottom)
+    }
+
+    /// Lone-pane stand-in for the header while the session is unhealthy: the
+    /// tab already carries title / cwd / tmux, so this is only the status dot
+    /// and the reconnect / close controls, right-aligned on the 28pt row.
+    private var lonePaneReconnectRow: some View {
+        HStack(spacing: Spacing.p4) {
+            Spacer(minLength: 0)
+            PaneStatusDot(color: statusColor)
+            reconnectButton
+            closeButton
         }
+        .padding(.horizontal, Spacing.p8)
+        .frame(height: 28)
+        .background(theme.paneBackground)
+        .hairline(.bottom)
+    }
+
+    private var reconnectButton: some View {
+        Button {
+            showsReconnectConfirmation = true
+        } label: {
+            if session.isReconnecting {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(themeColor(for: TerminalReconnectPresentation.progressRole))
+            } else {
+                Image(systemName: "arrow.clockwise")
+                    .font(DesignFonts.glyph(10))
+            }
+        }
+        .buttonStyle(.iconSmall)
+        .disabled(session.isReconnecting)
+        .help("Reconnect Pane")
+        .accessibilityLabel("Reconnect Pane")
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(DesignFonts.glyph(10))
+        }
+        .buttonStyle(.iconSmall)
+        .help("Close Pane")
+        .accessibilityLabel("Close Pane")
     }
 
     @ViewBuilder
@@ -171,10 +202,8 @@ struct TerminalPaneView: View {
     }
 
     private var paneHeaderContent: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 6, height: 6)
+        HStack(spacing: Spacing.p4) {
+            PaneStatusDot(color: statusColor)
 
             // Agent / command status: 12pt tool icon + state ring, message as tooltip.
             if let tool = session.activity.tool {
@@ -200,7 +229,7 @@ struct TerminalPaneView: View {
 
             // badge-label: solid accentContainer with onAccentContainer content.
             if let tmuxSession = session.detectedTmuxSession {
-                HStack(spacing: 3) {
+                HStack(spacing: Spacing.p4) {
                     Image(systemName: "paperclip")
                         .font(DesignFonts.glyph(10))
                     Text("tmux: \(tmuxSession)")
@@ -218,7 +247,7 @@ struct TerminalPaneView: View {
     }
 
     private var reconnectFailureBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.p8) {
             Image(systemName: "exclamationmark.triangle")
                 .font(DesignFonts.glyph(10))
                 .foregroundStyle(theme.dangerColor)
@@ -239,21 +268,17 @@ struct TerminalPaneView: View {
             .foregroundStyle(themeColor(for: TerminalReconnectPresentation.role(for: .startShell)))
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Spacing.p8)
         .padding(.vertical, Spacing.p4)
         .background(theme.paneBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(height: 1)
-        }
+        .hairline(.bottom)
         .help(session.lastAttachExitReason ?? "")
     }
 
     /// One-time, dismissable notice for SSH hosts without Treemux Server or
     /// tmux (W1). Never a persistent banner.
     private func remoteServerNoticeBar(_ notice: RemoteServerNotice) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.p8) {
             Image(systemName: "server.rack")
                 .font(DesignFonts.glyph(10))
                 .foregroundStyle(theme.accentColor)
@@ -275,21 +300,17 @@ struct TerminalPaneView: View {
             .foregroundStyle(theme.textSecondary)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Spacing.p8)
         .padding(.vertical, Spacing.p4)
         .background(theme.paneBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(height: 1)
-        }
+        .hairline(.bottom)
         .help("Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.")
     }
 
     /// Self-healing: the attach client of a live daemon session went away and
     /// the pane is re-attaching with backoff.
     private var reattachBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.p8) {
             ProgressView()
                 .controlSize(.mini)
                 .tint(theme.accentColor)
@@ -299,14 +320,10 @@ struct TerminalPaneView: View {
                 .lineLimit(1)
             Spacer()
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Spacing.p8)
         .padding(.vertical, Spacing.p4)
         .background(theme.paneBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(height: 1)
-        }
+        .hairline(.bottom)
         .help(session.lastAttachExitReason ?? "")
         .accessibilityLabel("Reconnecting to session")
     }
@@ -323,7 +340,8 @@ struct TerminalPaneView: View {
     /// `homeAbbreviated(_:)`, reduced to the last two components behind an
     /// explicit ellipsis (`…/Sources/Feature`) whenever the path spans more
     /// than two — so the informative tail is what survives the header's narrow
-    /// width instead of being cut off by truncation.
+    /// width instead of being cut off by truncation. Shared with the tab bar's
+    /// lone-pane cwd label so the two never abbreviate differently.
     static func abbreviatedPath(_ path: String) -> String {
         let base = homeAbbreviated(path)
         let components = base.split(separator: "/", omittingEmptySubsequences: true)
@@ -353,6 +371,30 @@ struct TerminalPaneView: View {
             return theme.dangerColor
         case .idle:
             return theme.textMuted
+        }
+    }
+}
+
+/// Lifecycle dot for a pane header row: 6pt semantic fill inside a 1pt ring of
+/// the parent surface (`paneBackground`); never animated (spec §5.4 / §6.4).
+private struct PaneStatusDot: View {
+    @Environment(ThemeManager.self) private var theme
+    let color: Color
+
+    private static let diameter: CGFloat = 6
+    private static let ringWidth: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(theme.paneBackground)
+                .frame(
+                    width: Self.diameter + Self.ringWidth * 2,
+                    height: Self.diameter + Self.ringWidth * 2
+                )
+            Circle()
+                .fill(color)
+                .frame(width: Self.diameter, height: Self.diameter)
         }
     }
 }

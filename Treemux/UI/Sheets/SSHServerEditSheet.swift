@@ -26,9 +26,34 @@ struct SSHServerEditSheet: View {
 
     @State private var draft: SSHServerDraft
     @State private var portText: String
-    @State private var testResult: LocalizedStringKey?
+    @State private var testResult: TestResult?
     @State private var isTesting = false
     @State private var saveError: String?
+
+    /// Outcome of "Test Connection", colored by severity (success / warning /
+    /// danger) so the result is readable at a glance, not as gray text.
+    private enum TestResult {
+        case testing, connected, authRequired, unreachable
+
+        var text: LocalizedStringKey {
+            switch self {
+            case .testing: return LocalizedStringKey("Testing…")
+            case .connected: return LocalizedStringKey("Connected")
+            case .authRequired: return LocalizedStringKey("Authentication required")
+            case .unreachable: return LocalizedStringKey("Unreachable")
+            }
+        }
+
+        @MainActor
+        func color(_ theme: ThemeManager) -> Color {
+            switch self {
+            case .testing: return theme.textSecondary
+            case .connected: return theme.successColor
+            case .authRequired: return theme.warningColor
+            case .unreachable: return theme.dangerColor
+            }
+        }
+    }
 
     init(mode: Mode,
          existingAliases: [String],
@@ -70,79 +95,97 @@ struct SSHServerEditSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: Spacing.p16) {
+        VStack(spacing: 0) {
+            // Header
             Text(mode == .add ? LocalizedStringKey("New Server") : LocalizedStringKey("Edit Server"))
-                .font(DesignFonts.dialogTitle)
-                .tracking(DesignFonts.dialogTitleTracking)
+                .font(DesignFonts.pageTitle)
+                .tracking(DesignFonts.pageTitleTracking)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Spacing.p24)
+                .padding(.top, Spacing.p20)
+                .padding(.bottom, Spacing.p12)
 
-            // Left-aligned persistent labels paired with their fields in an
-            // aligned grid. Placeholders are demoted to in-field hints so the
-            // user always knows which field is which.
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.p12, verticalSpacing: Spacing.p12) {
-                GridRow {
-                    Text("Alias (Host)")
-                        .gridColumnAlignment(.trailing)
-                        .foregroundStyle(theme.textSecondary)
-                    TextField("e.g. my-server", text: $draft.alias)
-                }
-                GridRow {
-                    Text("Host (HostName)")
-                        .foregroundStyle(theme.textSecondary)
-                    TextField("example.com or 10.0.0.1", text: $draft.hostName)
-                }
-                GridRow {
-                    Text("User")
-                        .foregroundStyle(theme.textSecondary)
-                    HStack(spacing: Spacing.p8) {
-                        TextField("Optional", text: $draft.user)
-                        Text("Port")
-                            .foregroundStyle(theme.textSecondary)
-                        TextField("22", text: $portText)
-                            .frame(width: 56)
-                            .multilineTextAlignment(.center)
+            // Content
+            VStack(alignment: .leading, spacing: Spacing.p12) {
+                // Left-aligned persistent labels paired with their fields in an
+                // aligned grid. Placeholders are demoted to in-field hints so the
+                // user always knows which field is which.
+                Grid(alignment: .leading, horizontalSpacing: Spacing.p12, verticalSpacing: Spacing.p12) {
+                    GridRow {
+                        fieldLabel(Text("Alias (Host)"))
+                        TextField("e.g. my-server", text: $draft.alias)
+                            .treemuxField()
+                    }
+                    GridRow {
+                        fieldLabel(Text("Host (HostName)"))
+                        TextField("example.com or 10.0.0.1", text: $draft.hostName)
+                            .treemuxField()
+                    }
+                    GridRow {
+                        fieldLabel(Text("User"))
+                        HStack(spacing: Spacing.p8) {
+                            TextField("Optional", text: $draft.user)
+                                .treemuxField()
+                            Text("Port")
+                                .foregroundStyle(theme.textSecondary)
+                            TextField("22", text: $portText)
+                                .treemuxField()
+                                .multilineTextAlignment(.center)
+                                .frame(width: 56)
+                        }
+                    }
+                    GridRow {
+                        fieldLabel(Text("Identity File"))
+                        HStack(spacing: Spacing.p8) {
+                            TextField("Optional", text: $draft.identityFile)
+                                .treemuxField()
+                            Button("Choose…") { chooseIdentityFile() }
+                                .buttonStyle(.ghost)
+                        }
                     }
                 }
-                GridRow {
-                    Text("Identity File")
-                        .foregroundStyle(theme.textSecondary)
-                    HStack(spacing: Spacing.p8) {
-                        TextField("Optional", text: $draft.identityFile)
-                        Button("Choose…") { chooseIdentityFile() }
-                            .buttonStyle(.secondary)
-                    }
+
+                if let testResult {
+                    Text(testResult.text)
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(testResult.color(theme))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let saveError {
+                    Text(saveError)
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(theme.dangerColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .textFieldStyle(.roundedBorder)
+            .padding(.horizontal, Spacing.p24)
 
-            if let testResult {
-                Text(testResult)
-                    .font(DesignFonts.chromeCaption)
-                    .foregroundStyle(theme.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let saveError {
-                Text(saveError)
-                    .font(DesignFonts.chromeCaption)
-                    .foregroundStyle(theme.dangerColor)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            HStack {
+            // Footer
+            HStack(spacing: Spacing.p8) {
                 Button("Test Connection") { Task { await testConnection() } }
                     .disabled(isTesting || draft.hostName.isEmpty)
-                    .buttonStyle(.secondary)
+                    .buttonStyle(.treemux(.secondary, size: .large))
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.secondary)
+                    .buttonStyle(.treemux(.secondary, size: .large))
                 Button("Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid)
-                    .buttonStyle(.primary)
+                    .buttonStyle(.treemux(.primary, size: .large))
             }
+            .padding(.horizontal, Spacing.p24)
+            .padding(.top, Spacing.p16)
+            .padding(.bottom, Spacing.p20)
         }
-        .padding(Spacing.p24)
         .frame(width: 420)
+    }
+
+    /// Right-aligned, secondary label for the grid's first column.
+    private func fieldLabel(_ label: Text) -> some View {
+        label
+            .gridColumnAlignment(.trailing)
+            .foregroundStyle(theme.textSecondary)
     }
 
     private func chooseIdentityFile() {
@@ -170,12 +213,12 @@ struct SSHServerEditSheet: View {
 
     private func testConnection() async {
         isTesting = true
-        testResult = "Testing…"
+        testResult = .testing
         let status = await service.testConnection(target(from: draft))
         switch status {
-        case .connected: testResult = "Connected"
-        case .authRequired: testResult = "Authentication required"
-        case .unreachable: testResult = "Unreachable"
+        case .connected: testResult = .connected
+        case .authRequired: testResult = .authRequired
+        case .unreachable: testResult = .unreachable
         }
         isTesting = false
     }

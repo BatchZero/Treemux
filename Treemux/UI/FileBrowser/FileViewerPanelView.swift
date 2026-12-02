@@ -85,9 +85,16 @@ private struct EmptyViewerState: View {
     let rootPath: String
     @Environment(ThemeManager.self) private var theme
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "doc.text.magnifyingglass").font(DesignFonts.emptyGlyph)
+        // Empty-state anatomy (spec §5.3): muted 40pt glyph, `emptyTitle`
+        // heading, `body` explanation in `textSecondary`.
+        VStack(spacing: Spacing.p8) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(DesignFonts.emptyGlyph)
+                .foregroundStyle(theme.textMuted)
             Text(LocalizedStringKey("Select a file from the tree"))
+                .font(DesignFonts.emptyTitle)
+                .foregroundStyle(theme.textPrimary)
+            Text(LocalizedStringKey("Choose a file in the sidebar tree to open it here."))
                 .font(DesignFonts.body)
                 .foregroundStyle(theme.textSecondary)
         }
@@ -108,13 +115,15 @@ private struct ErrorViewerState: View {
     let message: String
     @Environment(ThemeManager.self) private var theme
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.p8) {
             Image(systemName: "exclamationmark.triangle")
                 .font(DesignFonts.glyph(24, weight: .regular))
                 .foregroundStyle(theme.warningColor)
-            Text(message).foregroundStyle(theme.textSecondary)
+            Text(message)
+                .font(DesignFonts.body)
+                .foregroundStyle(theme.textSecondary)
         }
-        .padding()
+        .padding(Spacing.p16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

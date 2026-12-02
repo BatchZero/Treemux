@@ -45,31 +45,40 @@ struct RemoteGroupWindowView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $localSelection) {
+            // No `selection:` binding and no row insets, for the same reasons
+            // as the workspace window: rows draw their own faces and a tap
+            // sets `localSelection` directly.
+            List {
                 ForEach(workspaces) { ws in
                     row(for: ws)
-                        .tag(ws.id)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             localSelection = ws.id
                         }
                 }
             }
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .background(theme.sidebarBackground)
             .navigationTitle(displayTitle)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 360)
+            .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
         } detail: {
             if let ws = selectedWorkspace {
                 WorkspaceTabContainerView(workspace: ws)
                     .id(ws.id)
             } else {
-                ContentUnavailableView(
-                    String(localized: "No Project Selected", bundle: L10n.bundle),
+                TreemuxEmptyState(
+                    title: "No Project Selected",
                     systemImage: "folder",
-                    description: Text(String(localized: "This server has no projects.", bundle: L10n.bundle))
+                    description: "This server has no projects."
                 )
             }
         }
         .navigationSplitViewStyle(.prominentDetail)
+        .treemuxWindowToolbar()
         .onAppear { normalizeSelection() }
         .onChange(of: localSelection) { _, _ in updateCommandSelection() }
         .onChange(of: workspaces.map(\.id)) { _, _ in normalizeSelection() }

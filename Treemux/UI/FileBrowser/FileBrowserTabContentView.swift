@@ -11,7 +11,9 @@ struct FileBrowserTabContentView: View {
     // initial layout and per-tab drag state, unlike HSplitView's idealWidth cache.
     @State private var fraction: Double = 0.2
 
-    private let dividerThickness: CGFloat = 6
+    // Must match the drawn strip: a smaller reservation makes the HStack
+    // wider than the pane and clips the viewer by the difference.
+    private let dividerThickness = SplitDivider.thickness
     private let leftMin: CGFloat = 180
     private let rightMin: CGFloat = 200
 

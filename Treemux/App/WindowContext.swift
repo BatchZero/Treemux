@@ -269,23 +269,18 @@ extension EnvironmentValues {
 private struct WindowCommandHost: View {
     let content: AnyView
     @Bindable var commandContext: WindowCommandContext
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         content
             .environment(\.windowCommandContext, commandContext)
             .overlay {
-                if commandContext.showCommandPalette {
-                    CommandPaletteView(
-                        commandContext: commandContext,
-                        isPresented: $commandContext.showCommandPalette
-                    )
-                    // Large surface: fade + a 2% scale from the top edge; Reduce
-                    // Motion keeps the fade only. Dismissal is faster.
-                    .transition(.opacity.combined(with: reduceMotion
-                        ? .opacity
-                        : .scale(scale: 0.98, anchor: .top)))
-                }
+                // The palette owns its own insertions (scrim: opacity, card:
+                // opacity + 2% top-anchored scale) so the full-window mask
+                // never scales with the card. The curve for both lives here.
+                CommandPaletteView(
+                    commandContext: commandContext,
+                    isPresented: $commandContext.showCommandPalette
+                )
             }
             .animation(commandContext.showCommandPalette ? Motion.emphasized : Motion.exit,
                        value: commandContext.showCommandPalette)

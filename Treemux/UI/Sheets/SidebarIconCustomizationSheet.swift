@@ -8,81 +8,188 @@ import SwiftUI
 // MARK: - SidebarIconEditorCard
 
 /// A reusable card that lets the user pick a symbol, palette, and fill style for a sidebar icon.
+///
+/// Rows follow one grammar: a 72pt `caption` label column (`textSecondary`)
+/// next to the control. Inside Settings the system section box is the card, so
+/// this view draws no background of its own; the sheet reuses it directly on
+/// the sheet surface.
 struct SidebarIconEditorCard: View {
     @Environment(ThemeManager.self) private var theme
-    let title: LocalizedStringKey
-    let subtitle: LocalizedStringKey?
+    /// Optional heading. The customization sheet omits it because its own
+    /// title/subtitle already say what the card is; Settings sections pass one.
+    var title: LocalizedStringKey? = nil
+    var subtitle: LocalizedStringKey? = nil
     @Binding var icon: SidebarItemIcon
     var randomizer: () -> SidebarItemIcon = SidebarItemIcon.random
 
+    /// Width of the label column shared by every row.
+    private static let labelWidth: CGFloat = 72
+    /// Live tile preview size.
+    private static let previewSize: CGFloat = 26
+    /// Palette swatch size; the selection ring sits `Spacing.p2` outside it.
+    private static let swatchSize: CGFloat = 24
+
+    @Namespace private var ringNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let ringID = "sidebar-icon-palette-ring"
+
+    /// Reduce Motion keeps the ring in place and crossfades it (spec §6.5).
+    private var matchedRingID: String? { reduceMotion ? nil : Self.ringID }
+    private var ringAnimation: Animation { reduceMotion ? Motion.reduced : Motion.move }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.p12) {
-            // Row 1: Icon preview + title + Random button
-            HStack(alignment: .center, spacing: Spacing.p12) {
-                SidebarItemIconView(icon: icon, size: 26)
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            if title != nil || subtitle != nil {
                 VStack(alignment: .leading, spacing: Spacing.p4) {
-                    Text(title)
-                        .font(DesignFonts.sectionTitle)
+                    if let title {
+                        Text(title)
+                            .font(DesignFonts.sectionTitle)
+                            .foregroundStyle(theme.textPrimary)
+                    }
                     if let subtitle {
                         Text(subtitle)
-                            .font(DesignFonts.caption)
+                            .font(DesignFonts.callout)
                             .foregroundStyle(theme.textSecondary)
                     }
                 }
-                Spacer()
-                Button("Random") { icon = randomizer() }
-                    .buttonStyle(.secondary)
             }
 
-            // Row 2: Symbol picker dropdown
-            Picker("Symbol", selection: $icon.symbolName) {
-                ForEach(SidebarIconCatalog.symbols, id: \.systemName) { symbol in
-                    Label(LocalizedStringKey(symbol.title), systemImage: symbol.systemName).tag(symbol.systemName)
-                }
-            }
-
-            // Row 3: Fill style segmented control
-            Picker("Style", selection: $icon.fillStyle) {
-                ForEach(SidebarIconFillStyle.allCases) { style in
-                    Text(LocalizedStringKey(style.title)).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            // Row 4: Palette grid
-            VStack(alignment: .leading, spacing: Spacing.p8) {
-                Text("Palette")
-                    .font(DesignFonts.chromeStrong)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: Spacing.p8)], spacing: Spacing.p8) {
-                    ForEach(SidebarIconPalette.allCases) { palette in
-                        Button {
-                            icon.palette = palette
-                        } label: {
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [palette.descriptor.gradientStart, palette.descriptor.gradientEnd],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                        .stroke(
-                                            icon.palette == palette ? theme.accentColor : palette.descriptor.border,
-                                            lineWidth: icon.palette == palette ? 2 : 1
-                                        )
-                                )
-                                .frame(width: 34, height: 24)
-                        }
-                        .buttonStyle(.plain)
-                        .help(LocalizedStringKey(palette.title))
+            // Symbol: live preview, picker, then Random at the end.
+            HStack(spacing: Spacing.p8) {
+                settingLabel(Text("Symbol"))
+                SidebarItemIconView(icon: icon, size: Self.previewSize)
+                Picker("Symbol", selection: $icon.symbolName) {
+                    ForEach(SidebarIconCatalog.symbols, id: \.systemName) { symbol in
+                        Label(LocalizedStringKey(symbol.title), systemImage: symbol.systemName).tag(symbol.systemName)
                     }
                 }
+                .labelsHidden()
+                Button("Random") { icon = randomizer() }
+                    .buttonStyle(.ghost)
+                Spacer(minLength: 0)
+            }
+
+            // Style
+            HStack(spacing: Spacing.p8) {
+                settingLabel(Text("Style"))
+                Picker("Style", selection: $icon.fillStyle) {
+                    ForEach(SidebarIconFillStyle.allCases) { style in
+                        Text(LocalizedStringKey(style.title)).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Spacer(minLength: 0)
+            }
+
+            // Palette
+            HStack(alignment: .top, spacing: Spacing.p8) {
+                settingLabel(Text("Palette"))
+                    .padding(.top, Spacing.p8)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: Self.swatchSize + Spacing.p4), spacing: Spacing.p8)],
+                    spacing: Spacing.p8
+                ) {
+                    ForEach(SidebarIconPalette.allCases) { palette in
+                        paletteSwatch(palette)
+                    }
+                }
+                .animation(ringAnimation, value: icon.palette)
             }
         }
         .padding(Spacing.p12)
-        .background(theme.controlColor, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+    }
+
+    // MARK: - Rows
+
+    /// `caption` / `textSecondary` label in the shared 72pt leading column.
+    private func settingLabel(_ label: Text) -> some View {
+        label
+            .font(DesignFonts.caption)
+            .foregroundStyle(theme.textSecondary)
+            .frame(width: Self.labelWidth, alignment: .leading)
+    }
+
+    // MARK: - Palette swatches
+
+    /// Swatch plus a 2pt accent ring on a 2pt gap: concentric with the
+    /// `Radius.sm` swatch (`Spacing.p2` outside it -> `Radius.md`). The ring
+    /// exists only on the selected swatch so `matchedGeometryEffect` slides it
+    /// between swatches; without a matched id it simply fades in place.
+    private func paletteSwatch(_ palette: SidebarIconPalette) -> some View {
+        let isSelected = icon.palette == palette
+        return Button {
+            icon.palette = palette
+        } label: {
+            PaletteSwatch(palette: palette)
+                .frame(width: Self.swatchSize, height: Self.swatchSize)
+                .padding(Spacing.p2)
+                .background { selectionRing(isSelected: isSelected) }
+        }
+        .buttonStyle(PressablePlainButtonStyle())
+        .focusEffectDisabled()
+        .accessibilityLabel(Text(LocalizedStringKey(palette.title)))
+        .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
+        .help(LocalizedStringKey(palette.title))
+    }
+
+    @ViewBuilder
+    private func selectionRing(isSelected: Bool) -> some View {
+        if isSelected {
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(theme.accentColor, lineWidth: 2)
+                .matchedGeometryEffect(id: matchedRingID, in: ringNamespace)
+        }
+    }
+}
+
+/// One palette gradient, sized by its caller (24pt in the palette grid). The
+/// pressed face is always rendered and only its opacity animates, like the
+/// token buttons.
+private struct PaletteSwatch: View {
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.isPressed) private var isPressed
+    let palette: SidebarIconPalette
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+        let gradient = LinearGradient(
+            colors: [palette.descriptor.gradientStart, palette.descriptor.gradientEnd],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        return shape.fill(gradient)
+            .overlay(shape.strokeBorder(palette.descriptor.border, lineWidth: 1))
+            .overlay {
+                // Pressed layer: always rendered, opacity only.
+                shape
+                    .fill(theme.pressedColor)
+                    .opacity(isPressed ? 1 : 0)
+            }
+            .animation(Motion.hover, value: isPressed)
+    }
+}
+
+// MARK: - Pressable plain button
+
+private struct PressedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    /// Set by `PressablePlainButtonStyle` so a label can draw its own pressed face.
+    var isPressed: Bool {
+        get { self[PressedKey.self] }
+        set { self[PressedKey.self] = newValue }
+    }
+}
+
+/// `.plain` button that forwards `configuration.isPressed` into the label's
+/// environment, for labels that draw a custom pressed overlay themselves.
+private struct PressablePlainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.isPressed, configuration.isPressed)
     }
 }
 
@@ -101,41 +208,47 @@ struct SidebarIconCustomizationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.p16) {
-            Text("Customize Sidebar Icon")
-                .font(DesignFonts.dialogTitle)
-                .tracking(DesignFonts.dialogTitleTracking)
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            VStack(alignment: .leading, spacing: Spacing.p4) {
+                Text("Customize Sidebar Icon")
+                    .font(DesignFonts.pageTitle)
+                    .tracking(DesignFonts.pageTitleTracking)
+                Text(title)
+                    .font(DesignFonts.callout)
+                    .foregroundStyle(theme.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.p24)
+            .padding(.top, Spacing.p20)
+            .padding(.bottom, Spacing.p12)
 
-            Text(title)
-                .font(DesignFonts.chromeCaption)
-                .foregroundStyle(theme.textSecondary)
+            SidebarIconEditorCard(icon: $icon, randomizer: randomizer)
+                .padding(.horizontal, Spacing.p12)
 
-            SidebarIconEditorCard(
-                title: "Icon",
-                subtitle: "Choose a symbol, palette, and fill treatment",
-                icon: $icon,
-                randomizer: randomizer
-            )
-
-            HStack {
-                Spacer()
+            // Footer
+            HStack(spacing: Spacing.p8) {
                 Button("Reset") {
                     store.resetSidebarIcon(for: request.target)
                     dismiss()
                 }
-                .buttonStyle(.secondary)
+                .buttonStyle(.treemux(.ghost, size: .large))
+                Spacer()
                 Button("Cancel") {
                     dismiss()
                 }
-                .buttonStyle(.secondary)
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.treemux(.secondary, size: .large))
                 Button("Save") {
                     store.updateSidebarIcon(icon, for: request.target)
                     dismiss()
                 }
-                .buttonStyle(.primary)
+                .buttonStyle(.treemux(.primary, size: .large))
             }
+            .padding(.horizontal, Spacing.p24)
+            .padding(.top, Spacing.p16)
+            .padding(.bottom, Spacing.p20)
         }
-        .padding(Spacing.p24)
         .frame(width: 480)
         .task {
             icon = store.sidebarIconSelection(for: request.target)
