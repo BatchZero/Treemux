@@ -23,7 +23,7 @@ enum BuiltInThemes {
         appearance: .light,
         ui: ThemeUIColors(
             window: "#f6f7f9",
-            sidebar: "#eceef2",
+            sidebar: "#f2f4f7",
             raised: "#fafbfc",
             pane: "#f8f9fb",
             hairline: "#e7e9eb",

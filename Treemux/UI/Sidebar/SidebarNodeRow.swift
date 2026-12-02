@@ -78,10 +78,11 @@ struct SidebarNodeRow: View {
 /// and 2pt vertically — so only opacity is animated and hover -> selected is
 /// a linear crossfade (design spec §2.3, §5.3, §6.3).
 ///
-/// - hover: 5% overlay, visible only while hovered and not selected (on top
-///   of the raised face it would cancel the "lifted" look in the light theme).
-/// - selected: opaque `raised` face; the light appearance adds the selection
-///   drop shadow, the dark appearance none (dark surfaces separate by tone).
+/// - hover: 5% overlay, visible only while hovered and not selected.
+/// - selected: the neutral 8% `selected` overlay — the Finder / System
+///   Settings sidebar selection. An opaque raised card was tried first (the
+///   Rex reference) but on a 32pt row with a one-character title it read as a
+///   floating white pill; the flat fill keeps the row part of the list.
 ///
 /// Text and icon colors are deliberately untouched by selection.
 private struct SidebarRowHighlight: View {
@@ -111,15 +112,8 @@ private struct SidebarRowHighlight: View {
         .padding(.vertical, Spacing.p2)
     }
 
-    @ViewBuilder
     private var selectionLayer: some View {
-        if theme.activeTheme.appearance == .light {
-            shape
-                .fill(theme.raisedColor)
-                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
-        } else {
-            shape.fill(theme.raisedColor)
-        }
+        shape.fill(theme.selectedColor)
     }
 }
 
@@ -188,7 +182,7 @@ struct WorkspaceRowContent: View {
         HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
-                size: 22,
+                size: 20,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
@@ -233,9 +227,9 @@ struct WorkspaceRowContent: View {
         .padding(.leading, Spacing.p8)
         .padding(.trailing, Spacing.p8)
         // Fill the row (its height comes from the coordinator's heightOfRow,
-        // 32) so the highlight layers are sized from the row bounds and the
+        // 28) so the highlight layers are sized from the row bounds and the
         // content is centered inside it.
-        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
         .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
@@ -294,9 +288,9 @@ struct WorktreeRowContent: View {
         // Same 8pt side insets as the workspace row (§4.1 "行内 inset").
         .padding(.leading, Spacing.p8)
         .padding(.trailing, Spacing.p8)
-        // 28 mirrors the coordinator's heightOfRow for worktrees; the content
+        // 24 mirrors the coordinator's heightOfRow for worktrees; the content
         // is centered inside it.
-        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
         .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
         // The action overlays the trailing edge instead of taking stack room,
         // so at rest the badge sits 8pt from the face edge. On hover the

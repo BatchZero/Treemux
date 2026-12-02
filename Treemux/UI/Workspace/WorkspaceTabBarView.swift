@@ -10,16 +10,17 @@ import SwiftUI
 /// drag-to-reorder. With a single tab the bar also carries the lone pane's
 /// cwd, right after that tab (the pane draws no header of its own).
 ///
-/// Tab grammar (revised 2026-12 after a user review of the 2+ tab case; the
-/// original §5.2 underline-only grammar let neighbouring tabs read as one
-/// strip — see the design doc's amendment note). The bar is transparent on
-/// the window canvas. The selected tab is a neutral raised capsule (`raised`
-/// fill + 1px stroke, soft shadow in the light skin): the same "face"
-/// language as the sidebar selection, so the two levels agree. Inactive tabs
-/// are transparent with a `hover` fill, and a 1×16pt hairline separates two
-/// adjacent inactive tabs (it fades out on hover and never changes layout).
-/// There is no accent underline — blue stays with focus rings, primary
-/// buttons and the unread bell. Tabs are content-adaptive (`TabBarLayout`).
+/// Tab grammar (revised 2026-12 after two user reviews; see the design doc's
+/// amendment note). The bar is one rounded **track** — a subtle 8% `selected`
+/// fill — in the macOS 26 compact-tab-bar / segmented-control idiom, so the
+/// tabs read as one control instead of chips floating on the canvas. The
+/// selected tab is the raised white segment inside the track (soft shadow in
+/// the light skin, a lighter fill in the dark skin); inactive tabs are
+/// transparent on the track with a `hover` fill, separated from each other by
+/// a 1×16pt hairline that fades on hover and never changes layout. "+" is
+/// pinned at the end of the track; the single-tab cwd follows its tab. No
+/// accent underline: blue stays with focus rings, primary buttons and the
+/// unread bell. Tabs are content-adaptive (`TabBarLayout`).
 struct WorkspaceTabBarView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,37 +64,40 @@ struct WorkspaceTabBarView: View {
         workspace.tabs.count == 1 ? workspace.tabs.first : nil
     }
 
-    /// Group eyebrows only earn their place once there are two groups to
-    /// tell apart; with one group every tab's own kind icon says the same.
-    private var showsGroupEyebrows: Bool {
+    /// A hairline between the file and shell groups, once both exist. The
+    /// tabs carry their own kind icons, so no group icon is drawn: an eyebrow
+    /// next to the first tab only doubled its icon.
+    private var showsGroupHairline: Bool {
         !groups.files.isEmpty && !groups.shell.isEmpty
     }
 
     private var maxScrollX: CGFloat { max(0, contentWidth - viewportWidth) }
+
+    /// Track shape: r8 continuous; segments nest 2pt inside it.
+    private var trackShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
+    /// Track fill: 8% in light; 5% in dark, so the (lighter) active segment
+    /// separates from the track — at 8% the dark track would equal `raised`.
+    private var trackColor: Color { theme.isDarkAppearance ? theme.hoverColor : theme.selectedColor }
 
     var body: some View {
         HStack(spacing: 0) {
             tabStrip
 
             if overflowing {
-                // Pinned "+" once the strip scrolls: the icon style supplies the
-                // 28pt tile, hover and pressed overlays. A window-colored fade
-                // in front of it softens the scrolling tabs underneath.
-                newTabButton
-                    .padding(.trailing, Spacing.p8)
-                    .background(alignment: .leading) {
-                        LinearGradient(
-                            colors: [theme.windowBackground.opacity(0), theme.windowBackground],
-                            startPoint: .leading, endPoint: .trailing
-                        )
-                        .frame(width: Spacing.p16)
-                        .offset(x: -Spacing.p16)
-                    }
+                // Pinned "+" once the strip scrolls (the scroll view clips
+                // hard; a fade would stack on the translucent track and show
+                // as a darker band).
+                newTabButton.padding(.leading, Spacing.p4)
             }
         }
-        // No bottom hairline: the pane card 4pt below (r12 + 1px border) is
-        // the boundary; a second line read as a double rule.
-        .frame(height: 36)
+        // Segments sit 2pt inside the track (segmented-control inset); the
+        // track is 28pt tall and inset 8pt from the window edges, in a 32pt
+        // bar. No bottom hairline: the pane card below is the boundary.
+        .padding(Spacing.p2)
+        .background { trackShape.fill(trackColor) }
+        .padding(.horizontal, Spacing.p8)
+        .padding(.vertical, Spacing.p2)
+        .frame(height: 32)
     }
 
     /// New tab button ("+"): the icon style supplies the 28pt tile, hover and
@@ -116,27 +120,23 @@ struct WorkspaceTabBarView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             AdaptiveTabBarLayout(
                 availableWidth: viewportWidth - Spacing.p8 * 2,
-                spacing: Spacing.p4
+                spacing: Spacing.p2
             ) {
                 if !groups.files.isEmpty {
-                    if showsGroupEyebrows {
-                        groupIcon("folder", "Files")
-                    }
                     tabGroup(groups.files)
                 }
-                if showsGroupEyebrows {
+                if showsGroupHairline {
                     groupHairline
                 }
                 if !groups.shell.isEmpty {
-                    if showsGroupEyebrows {
-                        groupIcon("terminal", "Shell")
-                    }
                     tabGroup(groups.shell)
                 }
                 // Inline "+" right after the last tab; pinned at the trailing
                 // edge by `body` once the strip overflows.
                 if !overflowing {
-                    newTabButton.layoutValue(key: TabBarItemKey.self, value: false)
+                    newTabButton
+                        .padding(.leading, Spacing.p4)
+                        .layoutValue(key: TabBarItemKey.self, value: false)
                 }
                 if let tab = singlePaneTab, let path = singlePaneInfo(for: tab).path {
                     cwdLabel(path)
@@ -197,17 +197,11 @@ struct WorkspaceTabBarView: View {
             && hoveredTabID != rhs.id
         return Rectangle()
             .fill(theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor)
-            .frame(width: 1, height: 16)
+            .frame(width: 1, height: 14)
             .opacity(visible ? 1 : 0)
             .animation(Motion.hoverAnimation(visible), value: visible)
             .layoutValue(key: TabBarItemKey.self, value: false)
             .accessibilityHidden(true)
-    }
-
-    /// Kind icon marking a tab group. Fixed chrome for the strip layout.
-    private func groupIcon(_ systemImage: String, _ title: LocalizedStringKey) -> some View {
-        TabGroupEyebrow(systemImage: systemImage, title: title)
-            .layoutValue(key: TabBarItemKey.self, value: false)
     }
 
     /// 1×16 hairline between the two tab groups (spec §4.1).
@@ -219,19 +213,19 @@ struct WorkspaceTabBarView: View {
             .layoutValue(key: TabBarItemKey.self, value: false)
     }
 
-    /// Lone-pane cwd, placed right after its tab. A fill item: it only takes
-    /// leftover strip width (capped by `TabBarLayout.maxFillWidth`), so a long
-    /// path can neither shrink nor scroll the tabs. Same abbreviation as the
-    /// pane header (`TerminalPaneView.abbreviatedPath`).
+    /// Lone-pane cwd, filling the rest of the track and hugging its trailing
+    /// end. A fill item: it only takes leftover strip width, so a long path
+    /// can neither shrink nor scroll the tabs. Same abbreviation as the pane
+    /// header (`TerminalPaneView.abbreviatedPath`).
     private func cwdLabel(_ path: String) -> some View {
         Text(path)
             .font(DesignFonts.dataMeta)
             .foregroundStyle(theme.textSecondary)
             .lineLimit(1)
             .truncationMode(.middle)
-            .frame(maxWidth: TabBarLayout.maxFillWidth)
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .help(path)
-            .padding(.leading, Spacing.p12)
+            .padding(.horizontal, Spacing.p12)
             .layoutValue(key: TabBarFillItemKey.self, value: true)
     }
 
@@ -275,6 +269,7 @@ struct WorkspaceTabBarView: View {
                     dotKind: dotKind(for: tab),
                     toolIcons: Array(workspace.agentTools(forTabID: tab.id).prefix(2)),
                     tmuxSession: singlePaneTab?.id == tab.id ? singlePaneInfo(for: tab).tmuxSession : nil,
+                    isOnlyTab: workspace.tabs.count == 1,
                     onSelect: { workspace.selectTab(tab.id) },
                     onClose: { workspace.requestCloseTab(tab.id) },
                     onCloseOthers: { workspace.requestCloseOtherTabs(keeping: tab.id) },
@@ -355,6 +350,8 @@ private struct TabButton: View {
     let toolIcons: [AgentTool]
     /// tmux session badge, carried by the tab only for a lone pane.
     let tmuxSession: String?
+    /// True when this is the workspace's only tab (no close affordance).
+    var isOnlyTab: Bool = false
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -362,10 +359,13 @@ private struct TabButton: View {
     let onRename: () -> Void
     @FocusState private var isFocused: Bool
 
-    /// Hover fill / clip shape: r8 continuous (design spec §5.2).
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
+    /// Segment shape: r6 continuous — the track's r8 minus the 2pt inset, so
+    /// the two are concentric.
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.sm, style: .continuous) }
 
-    /// Close affordance is revealed on hover and stays visible on the selected tab.
+    /// Close affordance is revealed on hover and stays visible on the selected
+    /// tab. A lone tab has no × at all: nothing to tell apart, and the tab
+    /// keeps its compact width.
     private var showsClose: Bool { isHovered || isSelected }
 
     var body: some View {
@@ -428,6 +428,8 @@ private struct TabButton: View {
                 // Close button: always laid out (16pt frame, 20pt hit area) so the
                 // title width never shifts; only opacity and hit-testing follow
                 // hover / selection. An invisible button must not eat clicks.
+                // A lone tab has none.
+                if !isOnlyTab {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(DesignFonts.glyph(10, weight: .semibold))
@@ -439,6 +441,7 @@ private struct TabButton: View {
                 .opacity(showsClose ? 1 : 0)
                 .allowsHitTesting(showsClose)
                 .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                }
             }
             .padding(.horizontal, Spacing.p8)
             .frame(height: 28)
@@ -446,26 +449,23 @@ private struct TabButton: View {
                 // Both layers are always rendered; only opacity animates so the
                 // interpolation is linear and cheap (spec §2.3 / §6.3).
                 ZStack {
-                    // Hover fill, only for a tab that is not selected.
+                    // Hover fill, only for a segment that is not selected.
                     shape
                         .fill(theme.hoverColor)
                         .opacity(isHovered && !isSelected ? 1 : 0)
                         .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-                    // Selected tab: a neutral raised capsule, the sidebar's
-                    // selection "face". 1px stroke so it holds on the window
-                    // canvas in both skins; the soft shadow is light-only.
+                    // Selected segment. Light: the terminal surface color
+                    // (#fff) with a soft shadow, so the tab opens into the card
+                    // below. Dark: `raised` plus an 8% light wash (the terminal
+                    // background is darker than the track there, and a dark
+                    // segment would read as a text field).
                     shape
-                        .fill(theme.raisedColor)
+                        .fill(theme.isDarkAppearance ? theme.raisedColor : theme.terminalBackground)
+                        .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 1 : 0) }
                         .shadow(
                             color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
                             radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,
                             y: theme.isDarkAppearance ? 0 : Shadow.selection.y
-                        )
-                        .overlay(
-                            shape.strokeBorder(
-                                theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor,
-                                lineWidth: 1
-                            )
                         )
                         .opacity(isSelected ? 1 : 0)
                         .animation(Motion.hover, value: isSelected)
@@ -558,26 +558,6 @@ private struct TabActivityDot: View {
         case .attention(.error): return Text("Agent reported an error")
         case .attention: return Text("Agent finished")
         }
-    }
-}
-
-// MARK: - Group Icon
-
-/// Kind icon marking a tab-kind group ("Files" / "Shell"): icon only, no text
-/// (design spec §4.1, Phase B). 11pt medium, `textMuted`. Only shown when the
-/// bar holds both groups.
-private struct TabGroupEyebrow: View {
-    @Environment(ThemeManager.self) private var theme
-    let systemImage: String
-    let title: LocalizedStringKey
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(DesignFonts.glyph(11))
-            .foregroundStyle(theme.textMuted)
-            .padding(.horizontal, Spacing.p8)
-            .accessibilityLabel(Text(title))
-            .help(Text(title))
     }
 }
 

@@ -179,10 +179,22 @@ final class BuiltInThemesTests: XCTestCase {
 
     // MARK: - Surface separation (§2.9.6)
 
-    func testRaisedSurfaceSeparatesFromSidebar() {
+    /// The active tab segment must separate from the tab-bar track: light
+    /// wears the terminal background on an 8% track over the window; dark
+    /// wears `raised` + 8% on a 5% track.
+    func testActiveTabSegmentSeparatesFromTrack() {
         for theme in BuiltInThemes.all {
-            XCTAssertGreaterThanOrEqual(
-                ContrastMath.ratio(theme.ui.raised, theme.ui.sidebar), 1.10, theme.id)
+            let track = ContrastMath.composite(
+                theme.appearance == .dark ? theme.ui.hover : theme.ui.selected,
+                over: theme.ui.window
+            )
+            let segment: String
+            if theme.appearance == .dark {
+                segment = ContrastMath.composite(theme.ui.selected, over: theme.ui.raised)
+            } else {
+                segment = theme.terminal.background
+            }
+            XCTAssertGreaterThanOrEqual(ContrastMath.ratio(segment, track), 1.15, theme.id)
         }
     }
 
