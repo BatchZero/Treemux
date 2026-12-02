@@ -12,8 +12,24 @@ import SwiftUI
 /// (`intercellSpacing` 0) it spills about 1pt into the neighbouring row's
 /// frame, so nothing in this cell may clip (design spec §10 #9). The
 /// horizontal 8pt face inset already contains the shadow on the sides.
+///
+/// Unclipping the host also lets it draw outside its frame, which exposed the
+/// AppKit keyboard focus ring NSHostingView paints around the whole cell when
+/// it is first responder (a 3-4pt system-blue halo around the raised face). The
+/// selection face already marks the current row, so the ring is turned off on
+/// both the cell and the host, matching `focusRingType = .none` on the outline.
 final class SidebarCellView: NSTableCellView {
     private var hostingView: NSHostingView<AnyView>?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        focusRingType = .none
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        focusRingType = .none
+    }
 
     func apply(content: AnyView) {
         if let hostingView {
@@ -21,6 +37,9 @@ final class SidebarCellView: NSTableCellView {
         } else {
             let hostingView = NSHostingView(rootView: content)
             hostingView.translatesAutoresizingMaskIntoConstraints = false
+            // The SwiftUI row is the selection indicator; never draw a focus
+            // ring around the host (see the type comment).
+            hostingView.focusRingType = .none
             addSubview(hostingView)
             NSLayoutConstraint.activate([
                 hostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
