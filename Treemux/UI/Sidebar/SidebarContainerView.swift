@@ -21,8 +21,8 @@ final class SidebarContainerView: NSView {
 
         outlineView.headerView = nil
         outlineView.rowSizeStyle = .default
-        outlineView.rowHeight = 36
-        outlineView.indentationPerLevel = 12
+        outlineView.rowHeight = 32
+        outlineView.indentationPerLevel = 16
         outlineView.floatsGroupRows = false
         // Selection is painted by the SwiftUI row content (raised face, see
         // SidebarNodeRow.swift); AppKit must not draw its own highlight.
@@ -32,7 +32,10 @@ final class SidebarContainerView: NSView {
         outlineView.usesAlternatingRowBackgroundColors = false
         outlineView.allowsMultipleSelection = false
         outlineView.allowsEmptySelection = true
-        outlineView.intercellSpacing = NSSize(width: 0, height: 4)
+        // Rows touch: the selection face is inset 2pt vertically inside its
+        // row (see `SidebarRowHighlight`), which is the visual gap. A non-zero
+        // intercell spacing would add a second gap on top of it.
+        outlineView.intercellSpacing = NSSize(width: 0, height: 0)
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         // Keep the drag session alive after the pointer leaves Treemux so the
         // table-view delegate receives the drag-ended callback for a desktop

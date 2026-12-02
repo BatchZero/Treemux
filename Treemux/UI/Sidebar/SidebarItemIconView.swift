@@ -31,7 +31,10 @@ enum SidebarIconActivityIndicator: Equatable {
 // MARK: - Icon View
 
 /// Renders a sidebar icon as a rounded-rectangle (or circular) tile with an SF Symbol
-/// and an optional activity dot at the bottom-right corner.
+/// and an optional activity dot at the bottom-right corner. The tile carries no
+/// outer stroke (B5-1): it is the sidebar's only colored element and reads by
+/// its fill alone; the customization sheet still uses `descriptor.border` for
+/// its own selection ring.
 struct SidebarItemIconView: View {
     let icon: SidebarItemIcon
     let size: CGFloat
@@ -79,10 +82,6 @@ struct SidebarItemIconView: View {
                 .foregroundStyle(palette.foreground)
                 .frame(width: size, height: size)
                 .background(background)
-                .overlay(
-                    backgroundShape
-                        .strokeBorder(palette.border, lineWidth: 1)
-                )
 
             switch activityIndicator {
             case .working:
@@ -147,6 +146,9 @@ struct SidebarIconActivityBadge: View {
         Circle()
             .fill(activityColor)
             .frame(width: badgeSize, height: badgeSize)
-            .overlay(Circle().stroke(ringColor, lineWidth: 1))
+            // 1.5pt ring in the parent surface color (the row passes
+            // `theme.sidebarBackground`) separates the dot from the tile
+            // (§5.9). Static by design: no pulse, no animation.
+            .overlay(Circle().stroke(ringColor, lineWidth: 1.5))
     }
 }

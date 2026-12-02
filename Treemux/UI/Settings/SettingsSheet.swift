@@ -73,15 +73,10 @@ struct SettingsSheet: View {
     var body: some View {
         HStack(spacing: 0) {
             // Sidebar
-            List(SettingsSection.allCases, selection: $selection) { section in
-                Label(section.title, systemImage: section.icon)
-                    .tag(section)
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .frame(width: 220)
-            .background(theme.sidebarBackground)
-            .hairline(.trailing)
+            SettingsSidebar(selection: $selection)
+                .frame(width: 220)
+                .background(theme.sidebarBackground)
+                .hairline(.trailing)
 
             // Detail
             VStack(spacing: 0) {
@@ -102,7 +97,7 @@ struct SettingsSheet: View {
                 // Content
                 ScrollView {
                     settingsContent(for: selection)
-                        .padding(4)
+                        .padding(Spacing.p4)
                 }
 
                 // Footer with Save / Cancel
@@ -133,6 +128,10 @@ struct SettingsSheet: View {
                 .frame(height: 56)
                 .hairline(.top)
             }
+            // Theme surface behind the detail column. The grouped forms keep
+            // their system drawing; only the gaps around them follow the skin
+            // instead of showing the raw window color.
+            .background(theme.raisedColor)
         }
         .frame(minWidth: 640, idealWidth: 720, maxWidth: 900, minHeight: 460, idealHeight: 520, maxHeight: 800)
         .task {
@@ -164,6 +163,128 @@ struct SettingsSheet: View {
             ShortcutsSettingsView(settings: $draft)
         case .updates:
             UpdateSettingsView(settings: $draft)
+        }
+    }
+}
+
+// MARK: - Settings Sidebar
+
+/// Settings section list. Replaces the system `List(.sidebar)`, whose
+/// selection drew the solid accent highlight, with the same neutral raised
+/// selection face as the main window sidebar (design principle 5: accent
+/// marks actions, never the current position). Hover and selection faces are
+/// always rendered shapes whose opacity animates (spec §2.3); the system
+/// focus ring is suppressed because the selection face already shows the
+/// current row.
+private struct SettingsSidebar: View {
+    // `fileprivate` (not `private`) so it can appear in the `selection`
+    // binding's signature without tripping the member-access rule.
+    fileprivate typealias SettingsSection = SettingsSheet.SettingsSection
+
+    @Binding var selection: SettingsSection
+    @Environment(ThemeManager.self) private var theme
+
+    /// One hover state for the whole list so only a single row is hovered.
+    @State private var hovered: SettingsSection?
+    /// Keyboard focus of the list; arrow keys move it together with `selection`.
+    @FocusState private var focusedSection: SettingsSection?
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(SettingsSection.allCases) { section in
+                    row(for: section)
+                }
+            }
+            .padding(Spacing.p8)
+        }
+    }
+
+    // MARK: Row
+
+    private func row(for section: SettingsSection) -> some View {
+        let isSelected = selection == section
+        let isHovered = hovered == section
+        return Button {
+            selection = section
+            // Clicking also gives the row keyboard focus so the arrow keys
+            // keep working from there.
+            focusedSection = section
+        } label: {
+            HStack(spacing: Spacing.p8) {
+                Image(systemName: section.icon)
+                    .font(DesignFonts.glyph(13))
+                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                    .frame(width: 16)
+                Text(section.title)
+                    .font(DesignFonts.body)
+                    .foregroundStyle(theme.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Spacing.p8)
+            .frame(height: 28)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focusedSection, equals: section)
+        .onKeyPress(.downArrow) { moveSelection(from: section, offset: 1) }
+        .onKeyPress(.upArrow) { moveSelection(from: section, offset: -1) }
+        .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
+        .background {
+            ZStack {
+                // Hover layer: always rendered, opacity only. It fades out
+                // when the hovered row becomes selected instead of snapping.
+                shape
+                    .fill(theme.hoverColor)
+                    .opacity(isHovered && !isSelected ? 1 : 0)
+                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                    .animation(Motion.hover, value: isSelected)
+                selectionLayer
+                    .opacity(isSelected ? 1 : 0)
+                    .animation(Motion.hover, value: isSelected)
+            }
+        }
+        .onHover { setHovered($0, for: section) }
+    }
+
+    /// Raised card with a soft shadow in the light skin; the dark skin
+    /// separates surfaces by tone and draws no shadow.
+    @ViewBuilder
+    private var selectionLayer: some View {
+        if theme.isDarkAppearance {
+            shape.fill(theme.raisedColor)
+        } else {
+            shape
+                .fill(theme.raisedColor)
+                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
+        }
+    }
+
+    // MARK: Interaction
+
+    /// Arrow keys move the selection to the neighbouring section (wrapping at
+    /// the ends) and carry keyboard focus with it, so the list is usable
+    /// without a mouse.
+    private func moveSelection(from current: SettingsSection, offset: Int) -> KeyPress.Result {
+        let all = SettingsSection.allCases
+        guard let index = all.firstIndex(of: current) else { return .ignored }
+        let next = all[(index + offset + all.count) % all.count]
+        selection = next
+        focusedSection = next
+        return .handled
+    }
+
+    private func setHovered(_ isHovered: Bool, for section: SettingsSection) {
+        if isHovered {
+            hovered = section
+        } else if hovered == section {
+            // Only clear when this row is still the hovered one; another row
+            // may already have taken over.
+            hovered = nil
         }
     }
 }
@@ -274,7 +395,7 @@ private struct TerminalSettingsView: View {
                     step: 1
                 )
 
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.p8) {
                     Button {
                         settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset - 1)
                     } label: {
@@ -304,7 +425,7 @@ private struct TerminalSettingsView: View {
             } header: {
                 Text("Terminal Font Size")
             } footer: {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.p2) {
                     Text("Currently \(currentDisplayPointSize) pt on this display.")
                     Text("The font size adjusts automatically per display so physical size stays consistent. Use ⌘= / ⌘- / ⌘0 to adjust quickly.")
                         .foregroundStyle(theme.textSecondary)
@@ -488,26 +609,27 @@ private struct AppearanceSettingsView: View {
     private var matchedRingID: String? { reduceMotion ? nil : Self.ringID }
     private var ringAnimation: Animation { reduceMotion ? Motion.reduced : Motion.move }
 
+    /// Plain layout (no `Form`): the page title already says "Appearance", so
+    /// a grouped section header would repeat it, and the cards sit directly on
+    /// the detail surface with the Auto hint beneath them.
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: Spacing.p16) {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        appearanceCard(for: mode)
-                    }
-                }
-                .animation(ringAnimation, value: settings.appearance)
-            } header: {
-                Text("Appearance")
-            } footer: {
-                if settings.appearance == .system {
-                    Text("Auto follows the macOS appearance in System Settings.")
-                        .font(DesignFonts.callout)
-                        .foregroundStyle(themeManager.textSecondary)
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            HStack(spacing: Spacing.p16) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    appearanceCard(for: mode)
                 }
             }
+            .animation(ringAnimation, value: settings.appearance)
+
+            if settings.appearance == .system {
+                Text("Auto follows the macOS appearance in System Settings.")
+                    .font(DesignFonts.callout)
+                    .foregroundStyle(themeManager.textSecondary)
+            }
         }
-        .formStyle(.grouped)
+        .padding(.horizontal, Spacing.p20)
+        .padding(.top, Spacing.p20)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func appearanceCard(for mode: AppearanceMode) -> some View {
@@ -528,6 +650,9 @@ private struct AppearanceSettingsView: View {
             }
         }
         .buttonStyle(.plain)
+        // The custom accent ring is the focus indicator; the system halo
+        // would draw a second ring around the card and its caption.
+        .focusEffectDisabled()
         .accessibilityLabel(Text(label))
         .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
     }
@@ -716,7 +841,7 @@ private struct SSHSettingsView: View {
     @ViewBuilder
     private func serverRow(_ entry: ManagedSSHEntry) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.p2) {
                 Text(entry.draft.alias)
                     .font(DesignFonts.body.weight(.medium))
                 Text(subtitle(for: entry))
@@ -726,11 +851,12 @@ private struct SSHSettingsView: View {
             Spacer()
             if entry.isEditable {
                 Button("Edit") { editSheet = .edit(entry) }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.ghost)
                 Button(role: .destructive) { pendingDelete = entry } label: {
                     Image(systemName: "trash")
+                        .foregroundStyle(theme.dangerColor)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.iconSmall)
             } else {
                 Text("Read-only · edit in raw file")
                     .font(DesignFonts.footnote)
@@ -797,9 +923,9 @@ private struct ShortcutRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.p4) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.p2) {
                     Text(LocalizedStringKey(action.title))
                         .font(DesignFonts.body)
                     Text(LocalizedStringKey(action.subtitle))
@@ -823,7 +949,7 @@ private struct ShortcutRow: View {
                 .frame(width: 120)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.p8) {
                 if state == .custom {
                     Button("Reset") {
                         TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
@@ -839,7 +965,7 @@ private struct ShortcutRow: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.p2)
     }
 }
 
@@ -933,7 +1059,7 @@ private struct WorkspaceIconRow: View {
                 target: .workspace(workspace.id)
             )
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.p8) {
                 SidebarItemIconView(icon: store.sidebarIcon(for: workspace), size: 22)
                 Text(workspace.name)
                     .font(DesignFonts.callout.weight(.medium))
@@ -944,6 +1070,7 @@ private struct WorkspaceIconRow: View {
             }
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 }
 
@@ -960,9 +1087,9 @@ private struct WorktreeIconRow: View {
                 target: .worktree(workspaceID: workspace.id, worktreePath: worktree.path.path)
             )
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.p8) {
                 SidebarItemIconView(icon: store.sidebarIcon(for: worktree, in: workspace), size: 18)
-                    .padding(.leading, 12)
+                    .padding(.leading, Spacing.p12)
                 Text(worktree.branch ?? worktree.path.lastPathComponent)
                     .font(DesignFonts.callout)
                 Spacer()
@@ -972,5 +1099,6 @@ private struct WorktreeIconRow: View {
             }
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 }

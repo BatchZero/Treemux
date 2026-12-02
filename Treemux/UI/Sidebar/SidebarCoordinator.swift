@@ -899,11 +899,15 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         SidebarRowView()
     }
 
+    /// Row heights (§4.1). Each value is mirrored by the SwiftUI row's
+    /// `minHeight` in `SidebarNodeRow.swift`: section 28 (8pt top included),
+    /// workspace 32 (single line), worktree 28. The fallback is the
+    /// workspace height, which also matches `outlineView.rowHeight`.
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let node = item as? SidebarNodeItem else { return 36 }
+        guard let node = item as? SidebarNodeItem else { return 32 }
         switch node.kind {
-        case .section: return 24
-        case .workspace: return 36
+        case .section: return 28
+        case .workspace: return 32
         case .worktree: return 28
         }
     }

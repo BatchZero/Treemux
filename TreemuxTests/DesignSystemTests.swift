@@ -27,15 +27,6 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(Spacing.p64, 64)
     }
 
-    func testLegacySpacingAliasesMatchTheNamedScale() {
-        XCTAssertEqual(Spacing.xxs, Spacing.p4)
-        XCTAssertEqual(Spacing.xs, Spacing.p8)
-        XCTAssertEqual(Spacing.sm, Spacing.p12)
-        XCTAssertEqual(Spacing.lg, Spacing.p24)
-        XCTAssertEqual(Spacing.xl, Spacing.p32)
-        XCTAssertEqual(Spacing.xxl, Spacing.p48)
-    }
-
     // MARK: - Radius
 
     func testRadiusScaleMatchesMacOSControlRadii() {

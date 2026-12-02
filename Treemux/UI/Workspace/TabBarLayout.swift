@@ -5,43 +5,154 @@
 
 import SwiftUI
 
-/// Browser-style equal-width tab sizing and the measurement preference keys the
-/// tab bars use to feed it. Pure so the width math is unit-testable.
+/// Content-adaptive tab sizing shared by the workspace tab bar and the file
+/// sub-tab bar. Pure so the width math is unit-testable.
+///
+/// Model (design spec §4.1 / §5.2): every tab starts at its ideal (content)
+/// width clamped to `minTabWidth…maxTabWidth`. When the tabs plus their gaps
+/// no longer fit in the bar, all tabs shrink by the same proportion — but
+/// never below `minTabWidth`; past that point the bar scrolls horizontally.
 enum TabBarLayout {
-    /// Smallest a tab may shrink to before the bar overflows into horizontal scroll.
-    static let minTabWidth: CGFloat = 64
-    /// Largest a tab grows to when there is spare room (Chrome-style cap).
-    static let maxTabWidth: CGFloat = 240
+    /// Smallest a main tab may shrink to before the bar overflows into horizontal scroll.
+    static let minTabWidth: CGFloat = 96
+    /// Largest a main tab grows to when there is spare room.
+    static let maxTabWidth: CGFloat = 220
 
-    /// The width every tab in a bar should take so `tabCount` tabs divide the
-    /// space left after the bar's fixed chrome, clamped to a readable range.
-    /// `tabCount == 0` returns `maxWidth` (no division); a negative usable width
-    /// clamps up to `minWidth`.
-    static func uniformWidth(
-        viewport: CGFloat,
-        tabCount: Int,
-        reservedChrome: CGFloat,
-        minWidth: CGFloat,
-        maxWidth: CGFloat
-    ) -> CGFloat {
-        guard tabCount > 0 else { return maxWidth }
-        let usable = viewport - reservedChrome
-        let raw = usable / CGFloat(tabCount)
-        return min(max(raw, minWidth), maxWidth)
+    /// Resolves the laid-out width of each tab.
+    ///
+    /// - Parameters:
+    ///   - ideals: Each tab's ideal width, already clamped to the min/max range.
+    ///   - available: Width the tabs and their gaps may occupy. `<= 0` means
+    ///     unmeasured: every tab keeps its ideal width.
+    ///   - spacing: Gap between neighbouring items. Gaps are fixed costs and
+    ///     are never shrunk.
+    ///   - minWidth: Floor for every tab once shrinking starts.
+    /// - Returns: One width per ideal, in order. The widths plus gaps exceed
+    ///   `available` only once every tab sits at `minWidth` (the scroll case).
+    static func resolveWidths(
+        ideals: [CGFloat],
+        available: CGFloat,
+        spacing: CGFloat,
+        minWidth: CGFloat = minTabWidth
+    ) -> [CGFloat] {
+        guard !ideals.isEmpty else { return [] }
+        let gaps = spacing * CGFloat(ideals.count - 1)
+        let idealSum = ideals.reduce(0, +)
+        guard available > gaps, available < idealSum + gaps, idealSum > 0 else {
+            return ideals
+        }
+
+        // Water-fill: tabs that would drop below the floor are pinned there
+        // and the remaining budget is re-divided among the rest, so the bar
+        // only starts scrolling once every tab really is at its minimum.
+        var widths = [CGFloat](repeating: minWidth, count: ideals.count)
+        var flexible = Array(ideals.indices)
+        var budget = available - gaps
+        while !flexible.isEmpty {
+            let flexibleIdealSum = flexible.reduce(0) { $0 + ideals[$1] }
+            guard flexibleIdealSum > 0 else { break }
+            let scale = budget / flexibleIdealSum
+            let pinned = flexible.filter { ideals[$0] * scale < minWidth }
+            if pinned.isEmpty {
+                for index in flexible { widths[index] = ideals[index] * scale }
+                break
+            }
+            flexible.removeAll { pinned.contains($0) }
+            budget -= CGFloat(pinned.count) * minWidth
+            if budget <= 0 { break }
+        }
+        return widths
     }
 }
 
-/// Sums the widths of a bar's fixed chrome elements (group eyebrows, dividers)
-/// so tabs can divide only the remaining space.
-struct TabBarChromeWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value += nextValue()
+/// Marks which subviews of `AdaptiveTabBarLayout` are tabs (shrinkable) and
+/// which are fixed chrome (group icons, hairlines). Everything is a tab unless
+/// tagged otherwise with `.layoutValue(key: TabBarItemKey.self, value: false)`.
+struct TabBarItemKey: LayoutValueKey {
+    static let defaultValue = true
+}
+
+/// Horizontal strip layout that applies `TabBarLayout`: tabs at their ideal
+/// width, shrunk proportionally once the strip overflows `availableWidth`,
+/// with chrome kept at its natural width. Lives inside a horizontal
+/// `ScrollView`, which proposes an unbounded width, so the caller passes the
+/// measured viewport width in `availableWidth` to drive the shrink decision.
+struct AdaptiveTabBarLayout: Layout {
+    /// Width the items may fill; `<= 0` means unmeasured (everything ideal).
+    var availableWidth: CGFloat
+    var minTabWidth: CGFloat = TabBarLayout.minTabWidth
+    var maxTabWidth: CGFloat = TabBarLayout.maxTabWidth
+    var spacing: CGFloat = Spacing.p2
+
+    struct Cache {
+        var widths: [CGFloat] = []
+        var height: CGFloat = 0
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        // Recomputed every pass: subview ideals (titles, badges) and the
+        // measured `availableWidth` both change without invalidating the cache.
+        let widths = resolvedWidths(subviews)
+        cache.widths = widths
+        cache.height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        let width = widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0))
+        return CGSize(width: width, height: cache.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let widths = cache.widths.count == subviews.count ? cache.widths : resolvedWidths(subviews)
+        var x = bounds.minX
+        for (index, subview) in subviews.enumerated() {
+            subview.place(
+                at: CGPoint(x: x, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: widths[index], height: bounds.height)
+            )
+            x += widths[index] + spacing
+        }
+    }
+
+    /// One width per subview: chrome at its natural width, tabs through
+    /// `TabBarLayout.resolveWidths` with the chrome and gaps taken out first.
+    private func resolvedWidths(_ subviews: Subviews) -> [CGFloat] {
+        var ideals: [CGFloat] = []
+        var fixed: [Int: CGFloat] = [:]
+        for (index, subview) in subviews.enumerated() {
+            let width = subview.sizeThatFits(.unspecified).width
+            if subviews[index][TabBarItemKey.self] {
+                ideals.append(min(max(width, minTabWidth), maxTabWidth))
+            } else {
+                fixed[index] = width
+            }
+        }
+
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        let fixedWidth = fixed.values.reduce(0, +)
+        let resolved = TabBarLayout.resolveWidths(
+            ideals: ideals,
+            available: availableWidth - fixedWidth - gaps,
+            spacing: 0,
+            minWidth: minTabWidth
+        )
+
+        var widths: [CGFloat] = []
+        var tabIndex = 0
+        for index in subviews.indices {
+            if let width = fixed[index] {
+                widths.append(width)
+            } else {
+                widths.append(resolved[tabIndex])
+                tabIndex += 1
+            }
+        }
+        return widths
     }
 }
 
-/// Reports the natural width of a bar's tab content (the inner HStack) so the
-/// bar can compute how far it can scroll horizontally.
+/// Reports the natural width of a bar's tab content (the inner strip plus its
+/// insets) so the bar can compute how far it can scroll horizontally.
 struct TabBarContentWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {

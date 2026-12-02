@@ -70,7 +70,7 @@ struct SSHServerEditSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Spacing.p16) {
             Text(mode == .add ? LocalizedStringKey("New Server") : LocalizedStringKey("Edit Server"))
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)
@@ -78,7 +78,7 @@ struct SSHServerEditSheet: View {
             // Left-aligned persistent labels paired with their fields in an
             // aligned grid. Placeholders are demoted to in-field hints so the
             // user always knows which field is which.
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 12) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.p12, verticalSpacing: Spacing.p12) {
                 GridRow {
                     Text("Alias (Host)")
                         .gridColumnAlignment(.trailing)
@@ -93,7 +93,7 @@ struct SSHServerEditSheet: View {
                 GridRow {
                     Text("User")
                         .foregroundStyle(theme.textSecondary)
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.p8) {
                         TextField("Optional", text: $draft.user)
                         Text("Port")
                             .foregroundStyle(theme.textSecondary)
@@ -105,7 +105,7 @@ struct SSHServerEditSheet: View {
                 GridRow {
                     Text("Identity File")
                         .foregroundStyle(theme.textSecondary)
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.p8) {
                         TextField("Optional", text: $draft.identityFile)
                         Button("Choose…") { chooseIdentityFile() }
                             .buttonStyle(.secondary)
@@ -141,7 +141,7 @@ struct SSHServerEditSheet: View {
                     .buttonStyle(.primary)
             }
         }
-        .padding(Spacing.lg)
+        .padding(Spacing.p24)
         .frame(width: 420)
     }
 

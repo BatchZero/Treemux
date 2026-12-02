@@ -44,9 +44,6 @@ final class ThemeManagerDerivedColorTests: XCTestCase {
 
     func testSurfaceAliasesResolveToTheirTokens() {
         let manager = makeManager(BuiltInThemes.dark)
-        XCTAssertEqual(manager.dividerColor, manager.hairlineColor)
-        XCTAssertEqual(manager.paneHeaderBackground, manager.paneBackground)
-        XCTAssertEqual(manager.tabBarBackground, manager.windowBackground)
         XCTAssertEqual(manager.sidebarForeground, manager.textPrimary)
     }
 }

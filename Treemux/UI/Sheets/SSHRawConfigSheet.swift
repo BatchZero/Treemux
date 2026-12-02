@@ -16,7 +16,7 @@ struct SSHRawConfigSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(spacing: Spacing.sm) {
+        VStack(spacing: Spacing.p12) {
             Text("Edit Raw Config File")
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)
@@ -41,7 +41,7 @@ struct SSHRawConfigSheet: View {
                     .buttonStyle(.primary)
             }
         }
-        .padding(Spacing.lg)
+        .padding(Spacing.p24)
         .frame(width: 600, height: 480)
         .task { load() }
     }

@@ -43,6 +43,10 @@ enum TerminalReconnectPresentation {
 
 /// Displays a single terminal pane with a compact header showing status,
 /// title, and working directory, followed by the Ghostty terminal surface.
+///
+/// The header is only drawn in split layouts (a lone pane's tab carries its
+/// header information, see `WorkspaceTabBarView`) — except while the session
+/// is not healthy, so the reconnect control never disappears on a dead pane.
 struct TerminalPaneView: View {
     @Environment(ThemeManager.self) private var theme
     let session: ShellSession
@@ -51,14 +55,30 @@ struct TerminalPaneView: View {
     /// The focus ring only distinguishes panes from each other, so it is drawn
     /// in split layouts only (a lone pane is always "focused").
     var showsFocusRing: Bool = false
+    /// Whether this pane is part of a split and therefore needs its own header.
+    var showsHeader: Bool = true
     @State private var showsReconnectConfirmation = false
 
     private var drawsFocusRing: Bool { showsFocusRing && session.isFocusedInWorkspace }
 
+    /// Disconnected / error / reconnecting states keep the header (and with it
+    /// the reconnect button) reachable even in a single-pane layout.
+    private var showsReconnectHeader: Bool {
+        session.lifecycle == .exited
+            || session.isReconnecting
+            || session.isReattaching
+            || session.isRelayReconnecting
+            || session.reconnectError != nil
+    }
+
+    private var drawsHeader: Bool { showsHeader || showsReconnectHeader }
+
     var body: some View {
         VStack(spacing: 0) {
             // Pane header
-            paneHeader
+            if drawsHeader {
+                paneHeader
+            }
 
             if let notice = session.remoteServerNotice {
                 remoteServerNoticeBar(notice)
@@ -82,7 +102,6 @@ struct TerminalPaneView: View {
                 )
                 .animation(Motion.hover, value: drawsFocusRing)
         )
-        .padding(2)
         .confirmationDialog(
             "Reconnect this pane?",
             isPresented: $showsReconnectConfirmation,
@@ -99,6 +118,8 @@ struct TerminalPaneView: View {
 
     // MARK: - Pane header
 
+    // Header order (design spec §4.1): status dot → tool icon → title →
+    // cwd → tmux badge → reconnect / close.
     private var paneHeader: some View {
         HStack(spacing: 6) {
             paneDragHandle
@@ -120,9 +141,6 @@ struct TerminalPaneView: View {
             .help("Reconnect Pane")
             .accessibilityLabel("Reconnect Pane")
 
-            // Agent / command status: tool icon + state ring, message as tooltip.
-            AgentStatusBadge(activity: session.activity)
-
             // Close button
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -134,7 +152,7 @@ struct TerminalPaneView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 28)
-        .background(theme.paneHeaderBackground)
+        .background(theme.paneBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.hairlineColor)
@@ -158,6 +176,28 @@ struct TerminalPaneView: View {
                 .fill(statusColor)
                 .frame(width: 6, height: 6)
 
+            // Agent / command status: 12pt tool icon + state ring, message as tooltip.
+            if let tool = session.activity.tool {
+                AgentToolIcon(tool: tool, size: 12)
+                    .help(tool.descriptor.displayName)
+            }
+            AgentStatusBadge(activity: session.activity, showsToolIcon: false)
+
+            Text(session.displayTitle)
+                .font(DesignFonts.dataTitle)
+                .foregroundStyle(theme.textPrimary)
+                .lineLimit(1)
+                .help(session.title)
+
+            Spacer()
+
+            if let cwd = session.reportedWorkingDirectory {
+                Text(Self.abbreviatedPath(cwd))
+                    .font(DesignFonts.dataMeta)
+                    .foregroundStyle(theme.textSecondary)
+                    .lineLimit(1)
+            }
+
             // badge-label: solid accentContainer with onAccentContainer content.
             if let tmuxSession = session.detectedTmuxSession {
                 HStack(spacing: 3) {
@@ -168,23 +208,9 @@ struct TerminalPaneView: View {
                         .lineLimit(1)
                 }
                 .foregroundStyle(theme.onAccentContainerColor)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Spacing.p8)
                 .frame(height: 16)
                 .background(theme.accentContainerColor, in: Capsule())
-            }
-
-            Text(session.displayTitle)
-                .font(DesignFonts.dataLayer(size: 12, weight: .medium))
-                .lineLimit(1)
-                .help(session.title)
-
-            Spacer()
-
-            if let cwd = session.reportedWorkingDirectory {
-                Text(abbreviatedPath(cwd))
-                    .font(DesignFonts.dataMeta)
-                    .foregroundStyle(theme.textSecondary)
-                    .lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity)
@@ -214,8 +240,8 @@ struct TerminalPaneView: View {
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(theme.paneHeaderBackground)
+        .padding(.vertical, Spacing.p4)
+        .background(theme.paneBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.hairlineColor)
@@ -250,8 +276,8 @@ struct TerminalPaneView: View {
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(theme.paneHeaderBackground)
+        .padding(.vertical, Spacing.p4)
+        .background(theme.paneBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.hairlineColor)
@@ -274,8 +300,8 @@ struct TerminalPaneView: View {
             Spacer()
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(theme.paneHeaderBackground)
+        .padding(.vertical, Spacing.p4)
+        .background(theme.paneBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.hairlineColor)
@@ -283,6 +309,26 @@ struct TerminalPaneView: View {
         }
         .help(session.lastAttachExitReason ?? "")
         .accessibilityLabel("Reconnecting to session")
+    }
+
+    // MARK: - Path display
+
+    /// Replaces the home-directory prefix with "~".
+    static func homeAbbreviated(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        guard path == home || path.hasPrefix(home + "/") else { return path }
+        return "~" + path.dropFirst(home.count)
+    }
+
+    /// `homeAbbreviated(_:)`, reduced to the last two components behind an
+    /// explicit ellipsis (`…/Sources/Feature`) whenever the path spans more
+    /// than two — so the informative tail is what survives the header's narrow
+    /// width instead of being cut off by truncation.
+    static func abbreviatedPath(_ path: String) -> String {
+        let base = homeAbbreviated(path)
+        let components = base.split(separator: "/", omittingEmptySubsequences: true)
+        guard components.count > 2 else { return base }
+        return "…/" + components.suffix(2).joined(separator: "/")
     }
 
     // MARK: - Helpers
@@ -308,14 +354,5 @@ struct TerminalPaneView: View {
         case .idle:
             return theme.textMuted
         }
-    }
-
-    /// Abbreviates the home directory prefix to "~".
-    private func abbreviatedPath(_ path: String) -> String {
-        let home = NSHomeDirectory()
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
     }
 }

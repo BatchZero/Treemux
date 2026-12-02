@@ -783,10 +783,19 @@ final class WindowManagerTests: XCTestCase {
 
         context.refreshFullScreenTitlebar()
 
-        XCTAssertEqual(
-            titlebarView.layer?.backgroundColor,
-            context.themeManager.nsWindowBackgroundColor.cgColor
-        )
+        // The window / app appearance is always re-applied so sheets, menus
+        // and the window background follow the skin.
+        XCTAssertEqual(window.backgroundColor, context.themeManager.nsWindowBackgroundColor)
+        if #available(macOS 26, *) {
+            // Tahoe draws the titlebar itself (Liquid Glass): recoloring the
+            // layer leaves a dead solid band, so it must stay untouched.
+            XCTAssertEqual(titlebarView.layer?.backgroundColor, NSColor.white.cgColor)
+        } else {
+            XCTAssertEqual(
+                titlebarView.layer?.backgroundColor,
+                context.themeManager.nsWindowBackgroundColor.cgColor
+            )
+        }
     }
 
     func testWillEnterFullScreenAppliesThemeBeforeAnimation() throws {
@@ -809,10 +818,15 @@ final class WindowManagerTests: XCTestCase {
             with: Notification(name: NSWindow.willEnterFullScreenNotification, object: window)
         )
 
-        XCTAssertEqual(
-            titlebarView.layer?.backgroundColor,
-            context.themeManager.nsWindowBackgroundColor.cgColor
-        )
+        XCTAssertEqual(window.backgroundColor, context.themeManager.nsWindowBackgroundColor)
+        if #available(macOS 26, *) {
+            XCTAssertEqual(titlebarView.layer?.backgroundColor, NSColor.white.cgColor)
+        } else {
+            XCTAssertEqual(
+                titlebarView.layer?.backgroundColor,
+                context.themeManager.nsWindowBackgroundColor.cgColor
+            )
+        }
     }
 
     func testMainWindowCloseAlertHasSimplifiedChineseTranslations() throws {

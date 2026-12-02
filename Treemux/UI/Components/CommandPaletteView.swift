@@ -61,7 +61,7 @@ struct CommandPaletteView: View {
 
                 // Results list
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: Spacing.p2) {
                         let filtered = filteredCommands
                         if filtered.isEmpty {
                             Text("No matching commands")
@@ -85,8 +85,10 @@ struct CommandPaletteView: View {
                     }
                     .padding(Spacing.p8)
                 }
-                .frame(maxHeight: 420)
             }
+            // The 420pt cap belongs to the whole card (spec §4.1): search field
+            // 48 + hairline + the list, which flexes to the remaining height.
+            .frame(maxHeight: 420)
             // Opaque card: `raised` fill + 1pt `borderStrong` + popover shadow.
             // Rows sit in an 8pt list inset so their r8 is concentric with r16.
             // The open/close transition is owned by WindowCommandHost.

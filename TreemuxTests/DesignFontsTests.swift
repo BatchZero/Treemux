@@ -25,13 +25,12 @@ final class DesignFontsTests: XCTestCase {
         XCTAssertEqual(DesignFonts.caption, .system(size: 11, weight: .regular))
         XCTAssertEqual(DesignFonts.chromeStrong, .system(size: 11, weight: .semibold))
         XCTAssertEqual(DesignFonts.footnote, .system(size: 10, weight: .regular))
-        XCTAssertEqual(DesignFonts.eyebrow, .system(size: 10, weight: .semibold))
+        XCTAssertEqual(DesignFonts.badgeLabel, .system(size: 10, weight: .medium))
         XCTAssertEqual(DesignFonts.emptyGlyph, .system(size: 40, weight: .regular))
     }
 
     func testTrackingTokens() {
         XCTAssertEqual(DesignFonts.pageTitleTracking, -0.1)
-        XCTAssertEqual(DesignFonts.eyebrowTracking, 0.4)
     }
 
     func testLegacyAliasesEqualTheNewRoles() {
@@ -42,9 +41,8 @@ final class DesignFontsTests: XCTestCase {
     }
 
     func testChromeRolesAreSansNotMonospaced() {
-        // The eyebrow used to be mono; it is an SF uppercase label now.
-        XCTAssertNotEqual(DesignFonts.eyebrow, .system(size: 10, weight: .semibold, design: .monospaced))
         XCTAssertNotEqual(DesignFonts.body, .system(size: 13, weight: .regular, design: .monospaced))
+        XCTAssertNotEqual(DesignFonts.badgeLabel, .system(size: 10, weight: .medium, design: .monospaced))
     }
 
     func testChromeRolesAreDistinctBySizeOrWeight() {
@@ -58,9 +56,18 @@ final class DesignFontsTests: XCTestCase {
     func testDataLayerRolesMatchTheirSpec() {
         XCTAssertEqual(DesignFonts.dataTitle, .system(size: 13, weight: .medium, design: .monospaced))
         XCTAssertEqual(DesignFonts.dataRow, .system(size: 12, weight: .regular, design: .monospaced))
+        XCTAssertEqual(DesignFonts.dataRowMedium, .system(size: 12, weight: .medium, design: .monospaced))
         XCTAssertEqual(DesignFonts.dataRowSelected, .system(size: 12, weight: .semibold, design: .monospaced))
         XCTAssertEqual(DesignFonts.dataMeta, .system(size: 11, weight: .medium, design: .monospaced))
+        XCTAssertEqual(DesignFonts.dataCaption, .system(size: 11, weight: .regular, design: .monospaced))
         XCTAssertEqual(DesignFonts.dataMicro, .system(size: 10, weight: .semibold, design: .monospaced))
+        XCTAssertEqual(DesignFonts.dataBody, .system(size: 13, weight: .regular, design: .monospaced))
+    }
+
+    func testTreeDensityMapsOntoDataRoles() {
+        XCTAssertEqual(DesignFonts.dataLayer(density: .compact), DesignFonts.dataRow)
+        XCTAssertEqual(DesignFonts.dataLayer(density: .comfortable), DesignFonts.dataBody)
+        XCTAssertEqual(DesignFonts.dataLayer(density: .spacious), .system(size: 15, weight: .regular, design: .monospaced))
     }
 
     func testDataLayerRolesAreMonospaced() {
@@ -72,17 +79,9 @@ final class DesignFontsTests: XCTestCase {
 
     // MARK: - Helpers
 
-    func testHelpersBuildTheTwoLayers() {
-        XCTAssertEqual(DesignFonts.chrome(size: 17, weight: .semibold), .system(size: 17, weight: .semibold))
-        XCTAssertEqual(DesignFonts.chrome(size: 13, weight: .regular), DesignFonts.body)
-        XCTAssertEqual(DesignFonts.dataLayer(size: 12, weight: .regular), DesignFonts.dataRow)
+    func testGlyphHelperBuildsSFSymbols() {
         XCTAssertEqual(DesignFonts.glyph(13, weight: .medium), .system(size: 13, weight: .medium))
-    }
-
-    func testHelperDefaults() {
-        // Default weights: chrome and data are regular, glyphs are medium.
-        XCTAssertEqual(DesignFonts.chrome(size: 13), .system(size: 13, weight: .regular))
-        XCTAssertEqual(DesignFonts.dataLayer(size: 12), .system(size: 12, weight: .regular, design: .monospaced))
+        // Default glyph weight is medium.
         XCTAssertEqual(DesignFonts.glyph(12), .system(size: 12, weight: .medium))
     }
 }

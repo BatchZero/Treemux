@@ -6,8 +6,8 @@
 import SwiftUI
 
 /// A reusable capsule-shaped badge for sidebar row metadata (design spec §5.4
-/// "badge-label": 16pt capsule, 10pt semibold mono, semantic container/text
-/// color pair from the active theme).
+/// "badge-label": 16pt capsule, 10pt medium SF `badgeLabel`, semantic
+/// container/text color pair from the active theme).
 struct SidebarInfoBadge: View {
     enum Tone {
         case neutral
@@ -42,7 +42,7 @@ struct SidebarInfoBadge: View {
 
     var body: some View {
         Text(text)
-            .font(DesignFonts.dataMicro)
+            .font(DesignFonts.badgeLabel)
             .foregroundStyle(colors.text)
             .padding(.horizontal, 6)
             .frame(height: 16)

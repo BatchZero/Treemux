@@ -19,7 +19,9 @@ struct AgentActivityToolbarButton: View {
             isPresented = true
         } label: {
             Image(systemName: unread > 0 ? "bell.badge.fill" : "bell")
-                .foregroundStyle(unread > 0 ? theme.accentColor : theme.textSecondary)
+                // Resting toolbar icons use the label color; accent is reserved
+                // for "there is something unread" (spec §5.7).
+                .foregroundStyle(unread > 0 ? theme.accentColor : theme.textPrimary)
         }
         .help("Agent Activity")
         .accessibilityLabel(Text("Agent Activity"))
@@ -78,7 +80,7 @@ struct AgentActivityPopover: View {
                     .padding(Spacing.p12)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: Spacing.p2) {
                         ForEach(items) { entry in
                             AgentActivityRow(entry: entry) { onReveal(entry.paneID) }
                         }
@@ -89,7 +91,8 @@ struct AgentActivityPopover: View {
             }
         }
         .frame(width: 340)
-        .background(theme.paneBackground)
+        // Popovers are `raised` surfaces (spec §2.2), not pane chrome.
+        .background(theme.raisedColor)
     }
 }
 
@@ -114,7 +117,7 @@ private struct AgentActivityRow: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.title)
-                        .font(DesignFonts.chrome(size: 12, weight: .medium))
+                        .font(DesignFonts.callout.weight(.medium))
                         .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
                     Text(subtitle)

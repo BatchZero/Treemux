@@ -7,45 +7,58 @@ import XCTest
 @testable import Treemux
 
 final class TreemuxTabLayoutTests: XCTestCase {
-    // Few tabs: (viewport - chrome) / count exceeds max → capped at maxWidth.
-    func testFewTabs_capsAtMaxWidth() {
-        let w = TabBarLayout.uniformWidth(
-            viewport: 1000, tabCount: 2, reservedChrome: 40, minWidth: 64, maxWidth: 240)
-        XCTAssertEqual(w, 240)
+    private func approx(_ values: [CGFloat]) -> [CGFloat] {
+        values.map { ($0 * 100).rounded() / 100 }
     }
 
-    // Medium: result lands strictly inside [min, max] and equals the exact share.
-    func testMediumTabs_returnsExactShare() {
-        // (700 - 40) / 6 = 110
-        let w = TabBarLayout.uniformWidth(
-            viewport: 700, tabCount: 6, reservedChrome: 40, minWidth: 64, maxWidth: 240)
-        XCTAssertEqual(w, 110)
+    // Plenty of room: tabs keep their (already clamped) ideal widths; the
+    // layout never grows a tab past its content to fill the bar.
+    func testRoomyBar_keepsIdealWidths() {
+        let w = TabBarLayout.resolveWidths(ideals: [180, 140], available: 1000, spacing: 2)
+        XCTAssertEqual(w, [180, 140])
     }
 
-    // Many tabs: share drops below min → floored at minWidth (overflow → scroll).
-    func testManyTabs_floorsAtMinWidth() {
-        // (600 - 40) / 20 = 28 → clamps up to 64
-        let w = TabBarLayout.uniformWidth(
-            viewport: 600, tabCount: 20, reservedChrome: 40, minWidth: 64, maxWidth: 240)
-        XCTAssertEqual(w, 64)
+    // Overflow: every tab shrinks by the same proportion.
+    func testOverflow_shrinksProportionally() {
+        let w = TabBarLayout.resolveWidths(ideals: [200, 200, 200], available: 300, spacing: 0)
+        XCTAssertEqual(w, [100, 100, 100])
     }
 
-    // Zero tabs: no division by zero, returns maxWidth.
-    func testZeroTabs_returnsMaxWidth() {
-        let w = TabBarLayout.uniformWidth(
-            viewport: 800, tabCount: 0, reservedChrome: 40, minWidth: 64, maxWidth: 240)
-        XCTAssertEqual(w, 240)
+    // A tab that would drop under the floor is pinned there and the rest of
+    // the budget is re-divided among the others (water-fill), so the bar only
+    // scrolls once every tab really is at its minimum.
+    func testWaterFill_pinsSmallTabsAtTheFloor() {
+        let w = TabBarLayout.resolveWidths(ideals: [220, 220, 100], available: 300, spacing: 0)
+        XCTAssertEqual(approx(w), [102, 102, 96])
     }
 
-    // Chrome wider than viewport: negative usable → clamps up to minWidth.
-    func testChromeExceedsViewport_clampsToMinWidth() {
-        let w = TabBarLayout.uniformWidth(
-            viewport: 30, tabCount: 3, reservedChrome: 100, minWidth: 64, maxWidth: 240)
-        XCTAssertEqual(w, 64)
+    // Every tab at the floor: widths exceed `available` and the bar scrolls.
+    func testAllAtFloor_overflowsAndScrolls() {
+        let w = TabBarLayout.resolveWidths(ideals: [220, 220, 220], available: 250, spacing: 0)
+        XCTAssertEqual(w, [96, 96, 96])
+        XCTAssertGreaterThan(w.reduce(0, +), 250)
+    }
+
+    // Gaps are fixed costs taken out before the shrink decision.
+    func testGapsAreSubtractedBeforeShrinking() {
+        let fits = TabBarLayout.resolveWidths(ideals: [150, 150], available: 310, spacing: 10)
+        XCTAssertEqual(fits, [150, 150])
+
+        let shrunk = TabBarLayout.resolveWidths(ideals: [150, 150], available: 300, spacing: 10)
+        XCTAssertEqual(shrunk, [145, 145])
+    }
+
+    // Unmeasured viewport (first pass), an empty bar, or chrome wider than
+    // the viewport (negative budget) all leave the ideal widths in place —
+    // the bar simply scrolls.
+    func testUnmeasuredOrEmpty_passthrough() {
+        XCTAssertEqual(TabBarLayout.resolveWidths(ideals: [120, 130], available: 0, spacing: 2), [120, 130])
+        XCTAssertEqual(TabBarLayout.resolveWidths(ideals: [], available: 500, spacing: 2), [])
+        XCTAssertEqual(TabBarLayout.resolveWidths(ideals: [200, 200], available: -40, spacing: 0), [200, 200])
     }
 
     func testConstants() {
-        XCTAssertEqual(TabBarLayout.minTabWidth, 64)
-        XCTAssertEqual(TabBarLayout.maxTabWidth, 240)
+        XCTAssertEqual(TabBarLayout.minTabWidth, 96)
+        XCTAssertEqual(TabBarLayout.maxTabWidth, 220)
     }
 }

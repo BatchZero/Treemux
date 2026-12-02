@@ -49,14 +49,14 @@ struct RemoteDirectoryBrowser: View {
                 .tracking(DesignFonts.dialogTitleTracking)
             Spacer()
         }
-        .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.sm)
+        .padding(.horizontal, Spacing.p24)
+        .padding(.vertical, Spacing.p12)
     }
 
     // MARK: - Path Bar
 
     private var pathBar: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.p8) {
             Image(systemName: "folder")
                 .foregroundStyle(theme.textSecondary)
             TextField("/path/to/directory", text: $viewModel.pathBarText)
@@ -65,8 +65,8 @@ struct RemoteDirectoryBrowser: View {
                     Task { await viewModel.navigateTo(path: viewModel.pathBarText) }
                 }
         }
-        .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.sm)
+        .padding(.horizontal, Spacing.p24)
+        .padding(.vertical, Spacing.p12)
     }
 
     // MARK: - Directory Content
@@ -87,7 +87,7 @@ struct RemoteDirectoryBrowser: View {
     }
 
     private var connectingView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.p8) {
             ProgressView()
                 .controlSize(.small)
             Text("Connecting…")
@@ -98,7 +98,7 @@ struct RemoteDirectoryBrowser: View {
     }
 
     private var passwordPromptView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.p12) {
             Image(systemName: "lock.shield")
                 .font(DesignFonts.glyph(24, weight: .regular))
                 .foregroundStyle(theme.textSecondary)
@@ -128,7 +128,7 @@ struct RemoteDirectoryBrowser: View {
     }
 
     private func errorView(_ error: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.p12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(DesignFonts.glyph(24, weight: .regular))
                 .foregroundStyle(theme.textSecondary)
@@ -136,7 +136,7 @@ struct RemoteDirectoryBrowser: View {
                 .font(DesignFonts.callout)
                 .foregroundStyle(theme.textSecondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, Spacing.p20)
             Button("Retry") {
                 Task { await viewModel.connect() }
             }
@@ -158,6 +158,7 @@ struct RemoteDirectoryBrowser: View {
                 node: node,
                 selectedPath: $viewModel.selectedPath,
                 accentColor: theme.accentColor,
+                selectedColor: theme.selectedColor,
                 dangerColor: theme.dangerColor,
                 secondaryTextColor: theme.textSecondary,
                 expandAction: { n in
@@ -171,7 +172,7 @@ struct RemoteDirectoryBrowser: View {
     // MARK: - Bottom Bar
 
     private var bottomBar: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.p8) {
             if let selected = viewModel.selectedPath {
                 Image(systemName: "folder.fill")
                     .font(DesignFonts.chromeCaption)
@@ -205,8 +206,8 @@ struct RemoteDirectoryBrowser: View {
             .disabled(viewModel.selectedPath == nil)
             .buttonStyle(.primary)
         }
-        .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.sm)
+        .padding(.horizontal, Spacing.p24)
+        .padding(.vertical, Spacing.p12)
     }
 }
 
@@ -216,9 +217,14 @@ struct RemoteDirectoryBrowser: View {
 struct DirectoryNodeRow: View {
     let node: DirectoryNode
     @Binding var selectedPath: String?
-    /// Passed in from the parent that owns `ThemeManager` so this struct
-    /// avoids an environment dependency while still using the themed color.
-    var accentColor: Color = .accentColor
+    /// Folder tint, passed in from the parent that owns `ThemeManager` so this
+    /// struct avoids an environment dependency while still using theme
+    /// tokens. Required (no default): a default here would have to be a
+    /// system color, which the theme cannot reach.
+    let accentColor: Color
+    /// Themed neutral `selected` fill for the row, injected like `accentColor`.
+    /// Selection is never blue — accent is reserved for interactive signals.
+    let selectedColor: Color
     /// Themed danger tint for per-node error markers, injected like
     /// `accentColor`.
     let dangerColor: Color
@@ -250,7 +256,7 @@ struct DirectoryNodeRow: View {
                         .font(DesignFonts.caption)
                         .foregroundStyle(secondaryTextColor)
                 }
-                .padding(.leading, 4)
+                .padding(.leading, Spacing.p4)
             } else if let children = node.children {
                 childContent(children)
             }
@@ -265,13 +271,14 @@ struct DirectoryNodeRow: View {
             Text("Empty directory")
                 .font(DesignFonts.caption)
                 .foregroundStyle(secondaryTextColor)
-                .padding(.leading, 4)
+                .padding(.leading, Spacing.p4)
         } else {
             ForEach(children) { child in
                 DirectoryNodeRow(
                     node: child,
                     selectedPath: $selectedPath,
                     accentColor: accentColor,
+                    selectedColor: selectedColor,
                     dangerColor: dangerColor,
                     secondaryTextColor: secondaryTextColor,
                     expandAction: expandAction
@@ -298,13 +305,13 @@ struct DirectoryNodeRow: View {
                     .help(error)
             }
         }
-        .padding(.vertical, 2)
-        .padding(.horizontal, 4)
+        .padding(.vertical, Spacing.p2)
+        .padding(.horizontal, Spacing.p4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .background(
             RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
-                .fill(isSelected ? accentColor.opacity(0.2) : Color.clear)
+                .fill(isSelected ? selectedColor : Color.clear)
         )
         .onTapGesture {
             selectedPath = node.path

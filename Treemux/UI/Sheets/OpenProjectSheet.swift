@@ -32,7 +32,7 @@ struct OpenProjectSheet: View {
     @State private var serverEditMode: SSHServerEditSheet.Mode?
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Spacing.p16) {
             // Title
             Text("Open Project")
                 .font(DesignFonts.dialogTitle)
@@ -69,7 +69,7 @@ struct OpenProjectSheet: View {
                 .buttonStyle(.primary)
             }
         }
-        .padding(Spacing.lg)
+        .padding(Spacing.p24)
         .frame(width: 420)
         .task {
             await loadSSHTargets()
@@ -79,7 +79,7 @@ struct OpenProjectSheet: View {
     // MARK: - Local Mode
 
     private var localModeView: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
+        VStack(alignment: .leading, spacing: Spacing.p8) {
             Text("Choose a local folder:")
                 .font(.subheadline)
                 .foregroundStyle(theme.textSecondary)
@@ -95,7 +95,7 @@ struct OpenProjectSheet: View {
                 }
                 .buttonStyle(.secondary)
             }
-            .padding(Spacing.xs)
+            .padding(Spacing.p8)
             .background(theme.controlColor)
             .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
@@ -104,15 +104,15 @@ struct OpenProjectSheet: View {
     // MARK: - Remote Mode
 
     private var remoteModeView: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
+        VStack(alignment: .leading, spacing: Spacing.p12) {
             // Server section: picker and its management buttons share one row so
             // New/Edit sit next to the thing they operate on.
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.p4) {
                 Text("Server:")
                     .font(.subheadline)
                     .foregroundStyle(theme.textSecondary)
 
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.p8) {
                     if isLoadingTargets {
                         ProgressView()
                             .controlSize(.small)
@@ -132,11 +132,14 @@ struct OpenProjectSheet: View {
                         .labelsHidden()
                     }
 
+                    // 20pt circle icon buttons (spec §5.1 iconOnly S): the style
+                    // supplies the 12pt glyph, `textSecondary` tint and hover.
                     Button {
                         serverEditMode = .add
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .buttonStyle(.iconSmall)
                     .help(LocalizedStringKey("New Server"))
 
                     Button {
@@ -146,18 +149,19 @@ struct OpenProjectSheet: View {
                     } label: {
                         Image(systemName: "pencil")
                     }
+                    .buttonStyle(.iconSmall)
                     .help(LocalizedStringKey("Edit Server"))
                     .disabled(selectedManagedEntry()?.isEditable != true)
                 }
             }
 
             // Remote path section.
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.p4) {
                 Text("Remote Path:")
                     .font(.subheadline)
                     .foregroundStyle(theme.textSecondary)
 
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.p8) {
                     TextField("/home/user/project", text: $remotePath)
                         .textFieldStyle(.roundedBorder)
                     Button("Choose…") {

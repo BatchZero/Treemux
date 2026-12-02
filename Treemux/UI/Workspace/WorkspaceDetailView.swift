@@ -5,7 +5,7 @@
 import SwiftUI
 
 /// Detail view for the selected workspace.
-/// Displays the tab bar (when 2+ tabs), split pane layout, or empty state.
+/// Displays the tab bar (whenever the workspace has tabs), split pane layout, or empty state.
 struct WorkspaceDetailView: View {
     @Environment(WorkspaceStore.self) private var store
 
@@ -29,8 +29,9 @@ struct WorkspaceTabContainerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Tab bar: shown when 2+ tabs
-            if workspace.tabs.count > 1 {
+            // Tab bar: always shown while there is a tab to select. A lone tab
+            // carries the pane header information (design spec §4.1, Zed model).
+            if !workspace.tabs.isEmpty {
                 WorkspaceTabBarView(workspace: workspace)
             }
 
@@ -100,5 +101,11 @@ struct WorkspaceSessionDetailView: View {
                 }
             }
         )
+        // Pane canvas (design spec §4.1 / §5.6): the pane cards float on the
+        // window background with a 4pt top and 8pt side / bottom inset. The
+        // gutter between cards is the 8pt split divider.
+        .padding(.top, Spacing.p4)
+        .padding(.horizontal, Spacing.p8)
+        .padding(.bottom, Spacing.p8)
     }
 }

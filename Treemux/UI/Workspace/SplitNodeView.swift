@@ -17,6 +17,7 @@ private enum PaneDragPasteboard {
 
 /// Renders a `SessionLayoutNode` tree and owns the shared pane-drag state.
 struct SplitNodeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sessionController: WorkspaceSessionController
     let node: SessionLayoutNode
     var onClosePane: (UUID) -> Void
@@ -44,11 +45,18 @@ struct SplitNodeView: View {
                     onClosePane: onClosePane,
                     draggedPaneID: $draggedPaneID,
                     dropTarget: $dropTarget,
-                    // Panes only need a focus ring when there is more than one.
-                    showsFocusRing: isSplit
+                    // Panes only need a focus ring and their own header when
+                    // there is more than one of them.
+                    showsFocusRing: isSplit,
+                    showsHeader: isSplit
                 )
             }
         }
+        // Pane insert / remove fade panes in and out with no frame
+        // interpolation (spec §6.2 #17). Keyed on pane identity rather than
+        // the whole node so divider drags (which mutate the fraction every
+        // frame) are never animated, and disabled during pane drags.
+        .animation(reduceMotion || draggedPaneID != nil ? nil : Motion.emphasized, value: node.paneIDs)
     }
 }
 
@@ -61,6 +69,7 @@ private struct SplitNodeBranchView: View {
     @Binding var draggedPaneID: UUID?
     @Binding var dropTarget: PaneDropTarget?
     var showsFocusRing: Bool = false
+    var showsHeader: Bool = true
 
     @ViewBuilder
     var body: some View {
@@ -72,8 +81,12 @@ private struct SplitNodeBranchView: View {
                 onClosePane: onClosePane,
                 draggedPaneID: $draggedPaneID,
                 dropTarget: $dropTarget,
-                showsFocusRing: showsFocusRing
+                showsFocusRing: showsFocusRing,
+                showsHeader: showsHeader
             )
+            // Panes appear / disappear as a fade; frames are never interpolated
+            // (the Ghostty surface must not be scaled mid-transition).
+            .transition(.opacity)
         case .split(let splitNode):
             GeometryReader { geometry in
                 splitBody(splitNode, in: geometry.size)
@@ -103,6 +116,9 @@ private struct SplitNodeBranchView: View {
                 ) { fraction in
                     sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
                 }
+                // Above the panes so the divider's 16pt hit area wins over
+                // the terminal surfaces in the 4pt overlap on either side.
+                .zIndex(1)
 
                 branch(for: split.second)
                     .frame(width: secondWidth)
@@ -123,6 +139,7 @@ private struct SplitNodeBranchView: View {
                 ) { fraction in
                     sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
                 }
+                .zIndex(1)
 
                 branch(for: split.second)
                     .frame(height: secondHeight)
@@ -137,7 +154,8 @@ private struct SplitNodeBranchView: View {
             onClosePane: onClosePane,
             draggedPaneID: $draggedPaneID,
             dropTarget: $dropTarget,
-            showsFocusRing: showsFocusRing
+            showsFocusRing: showsFocusRing,
+            showsHeader: showsHeader
         )
     }
 }
@@ -149,6 +167,7 @@ private struct PaneDropHostView: View {
     @Binding var draggedPaneID: UUID?
     @Binding var dropTarget: PaneDropTarget?
     var showsFocusRing: Bool = false
+    var showsHeader: Bool = true
 
     var body: some View {
         GeometryReader { geometry in
@@ -173,7 +192,8 @@ private struct PaneDropHostView: View {
                     typeIdentifier: PaneDragPasteboard.type.identifier
                 )
             },
-            showsFocusRing: showsFocusRing
+            showsFocusRing: showsFocusRing,
+            showsHeader: showsHeader
         )
         .onDrop(of: [PaneDragPasteboard.type], delegate: PaneDropDelegate(
             targetPaneID: paneID,
@@ -185,8 +205,12 @@ private struct PaneDropHostView: View {
         .overlay {
             if let dropTarget, dropTarget.paneID == paneID {
                 PaneDropPreview(zone: dropTarget.zone)
+                    .transition(.opacity)
             }
         }
+        // Drop-zone preview fades in / out in 120ms; the fade is kept under
+        // Reduce Motion (opacity, not displacement).
+        .animation(Motion.hover, value: dropTarget)
     }
 }
 

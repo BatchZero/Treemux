@@ -149,15 +149,13 @@ final class ThemeManager {
     var sidebarBackground: Color { Color(hex: activeTheme.ui.sidebar) }
     var raisedColor: Color { Color(hex: activeTheme.ui.raised) }
     var paneBackground: Color { Color(hex: activeTheme.ui.pane) }
-    /// Alias of `paneBackground`; pane headers share the pane surface.
-    var paneHeaderBackground: Color { paneBackground }
-    /// Tab bar track; the bar itself is transparent over the window canvas.
-    var tabBarBackground: Color { windowBackground }
+
+    /// Whether the resolved skin is the dark one. Used where an overlay has
+    /// to flip direction between skins (shadows, filled-button washes).
+    var isDarkAppearance: Bool { activeTheme.appearance == .dark }
 
     // Structure
     var hairlineColor: Color { Color(hex: activeTheme.ui.hairline) }
-    /// Alias of `hairlineColor` kept for the many existing call sites.
-    var dividerColor: Color { hairlineColor }
     var borderStrongColor: Color { Color(hex: activeTheme.ui.borderStrong) }
 
     // Overlays

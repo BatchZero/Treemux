@@ -86,8 +86,17 @@ struct MainWindowView: View {
                 .help("New Terminal (⌘T)")
             }
 
-            // Group 3 — status / settings.
-            ToolbarItemGroup(placement: .secondaryAction) {
+            // macOS 26 renders each group as its own glass capsule when a
+            // spacer separates them; the API does not typecheck on 15.
+            // Status / settings stay in the trailing area (`.secondaryAction`
+            // lands mid-titlebar on macOS 26) so the toolbar reads as one
+            // row: [split split +] | [bell gear].
+            if #available(macOS 26, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+
+            // Group 3 — status / settings, trailing after the primary group.
+            ToolbarItemGroup(placement: .primaryAction) {
                 AgentActivityToolbarButton()
 
                 Button {
@@ -96,12 +105,6 @@ struct MainWindowView: View {
                     Image(systemName: "gearshape")
                 }
                 .help("Settings (⌘,)")
-            }
-
-            // macOS 26 renders each group as its own glass capsule when a
-            // spacer separates them; the API does not typecheck on 15.
-            if #available(macOS 26, *) {
-                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
         }
         .sheet(isPresented: $store.showSettings) {

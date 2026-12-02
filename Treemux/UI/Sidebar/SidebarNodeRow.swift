@@ -140,7 +140,7 @@ private struct SidebarRowActionButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "folder.badge.plus")
-                .font(DesignFonts.glyph(12))
+                .font(DesignFonts.glyph(12, weight: .regular))
                 .foregroundStyle(theme.textSecondary)
                 .frame(width: 20, height: 20)
                 .opacity(isHovered ? 1 : 0)
@@ -167,14 +167,14 @@ struct WorkspaceRowContent: View {
     let activityIndicator: SidebarIconActivityIndicator
 
     @State private var isHovered = false
-
-    // Natural height of the two-line case (12pt name + 2pt spacing + 10pt branch).
-    // Pinning the VStack to this minHeight keeps single-line rows (no git, or
-    // multi-worktree) the same overall height as two-line rows so the project
-    // name is vertically centered.
-    private static let contentMinHeight: CGFloat = 24
+    /// Width of the row as laid out (the outline cell's width). The branch
+    /// label is dropped below 220pt so the name keeps room (§4.1 "workspace
+    /// 行高"); 0 until the first layout pass, which hides it for one frame.
+    @State private var rowWidth: CGFloat = 0
 
     var body: some View {
+        // Single line (B2-2): tile, name, then the branch label at the
+        // trailing edge with the hover action beside it (not replacing it).
         HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
@@ -184,35 +184,50 @@ struct WorkspaceRowContent: View {
                 activityRingColor: theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
-            VStack(alignment: .leading, spacing: Spacing.p2) {
-                Text(workspace.name)
-                    .font(DesignFonts.sectionTitle)
-                    .foregroundStyle(theme.sidebarForeground)
+            // The name is the primary label and the branch is metadata. The
+            // priority makes the HStack size the name first: without it the
+            // stack splits the free width in half and truncates the name while
+            // an equally wide gap sits next to it.
+            Text(workspace.name)
+                .font(DesignFonts.sectionTitle)
+                .foregroundStyle(theme.textPrimary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            // Hidden once worktrees are listed as children: each child row
+            // shows its own branch, so the parent's would be ambiguous.
+            if rowWidth >= 220,
+               workspace.worktrees.count <= 1,
+               let branch = workspace.currentBranch, !branch.isEmpty {
+                // A trailing-aligned flexible frame, not `Spacer` + `Text`:
+                // it takes exactly the room the name leaves and the label
+                // truncates inside it. A low-priority truncating Text beside
+                // a Spacer makes the row overflow by the ellipsis width.
+                Text(branch)
+                    .font(DesignFonts.dataMeta)
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
-                if workspace.worktrees.count <= 1, let branch = workspace.currentBranch, !branch.isEmpty {
-                    Text(branch)
-                        .font(DesignFonts.dataMeta)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                Spacer(minLength: Spacing.p8)
             }
-            .frame(minHeight: Self.contentMinHeight)
-            Spacer()
             SidebarRowActionButton(theme: theme, isHovered: isHovered) {
                 let root = workspace.repositoryRoot?.path ?? workspace.activeWorktreePath
                 workspace.createFileBrowserTab(rootPath: root, rootKind: .project,
                                               title: workspace.name)
             }
         }
-        .padding(.vertical, Spacing.p8)
-        .padding(.leading, Spacing.p2)
-        .padding(.trailing, Spacing.p4)
-        // Fill the row (its height comes from the coordinator's
-        // heightOfRow) so the highlight layers are sized from the row bounds,
-        // not from the content's own height.
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 8pt on each side keeps the icon and the action inside the selection
+        // face (itself inset 8pt), i.e. the icon starts at x = 16 (§4.1
+        // "行内 inset").
+        .padding(.leading, Spacing.p8)
+        .padding(.trailing, Spacing.p8)
+        // Fill the row (its height comes from the coordinator's heightOfRow,
+        // 32) so the highlight layers are sized from the row bounds and the
+        // content is centered inside it.
+        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: .infinity)
         .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
         .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .onHover { hovering in
             isHovered = hovering
         }
@@ -239,6 +254,9 @@ struct WorktreeRowContent: View {
 
     var body: some View {
         HStack(spacing: Spacing.p8) {
+            // No fixed-width slot: the icon view is exactly the circle's frame
+            // (16 + 2pt for the activity dot), so the gap to the label is the
+            // stack spacing and nothing more.
             SidebarItemIconView(
                 icon: icon,
                 size: 16,
@@ -248,12 +266,14 @@ struct WorktreeRowContent: View {
                 activityRingColor: theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
-            .frame(width: 24, alignment: .leading)
+            // Same priority rule as the workspace name: the label takes the
+            // room before the spacer, so it only truncates when it has to.
             Text(worktree.branch ?? worktree.path.lastPathComponent)
                 .font(DesignFonts.dataMeta)
-                .foregroundStyle(theme.sidebarForeground)
+                .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
-            Spacer()
+                .layoutPriority(1)
+            Spacer(minLength: Spacing.p8)
             // Badge follows the active worktree, not the activity indicator,
             // so it remains visible even when terminal sessions are running.
             if isCurrentWorktree {
@@ -264,10 +284,12 @@ struct WorktreeRowContent: View {
                                               title: worktree.path.lastPathComponent)
             }
         }
-        .padding(.vertical, Spacing.p4)
-        .padding(.leading, Spacing.p4)
-        .padding(.trailing, Spacing.p4)
-        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity, alignment: .leading)
+        // Same 8pt side insets as the workspace row (§4.1 "行内 inset").
+        .padding(.leading, Spacing.p8)
+        .padding(.trailing, Spacing.p8)
+        // 28 mirrors the coordinator's heightOfRow for worktrees; the content
+        // is centered inside it.
+        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
         .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
         .contentShape(Rectangle())
         .onHover { hovering in
@@ -300,7 +322,12 @@ struct SectionHeaderRow: View {
                 .lineLimit(1)
             Spacer()
         }
-        .padding(.leading, 2)
-        .padding(.vertical, Spacing.xxs)
+        // Leading 16 lines the label up with the row icons (8pt face inset +
+        // 8pt content inset). The 8pt above the label are part of the 28pt
+        // row (§4.1 "section 行高", "含 top 8"), so the label is pinned to
+        // the top instead of being centered in the row.
+        .padding(.leading, Spacing.p16)
+        .padding(.top, Spacing.p8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

@@ -737,7 +737,7 @@ struct RenderedMarkdownView: View {
                 .markdownInlineImageProvider(DataURIInlineImageProvider())
                 .markdownCodeSyntaxHighlighter(renderCache.codeHighlighter(
                     for: activeTheme,
-                    font: DesignFonts.dataLayer(size: 12)))
+                    font: DesignFonts.dataRow))
                 .markdownTextStyle {
                     ForegroundColor(theme.textPrimary)
                 }

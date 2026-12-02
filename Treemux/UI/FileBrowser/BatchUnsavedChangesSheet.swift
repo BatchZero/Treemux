@@ -17,14 +17,14 @@ struct BatchUnsavedChangesSheet: View {
     let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
+        VStack(alignment: .leading, spacing: Spacing.p12) {
             Text(String.localizedStringWithFormat(
                 String(localized: "%lld files have unsaved changes:", bundle: L10n.bundle),
                 dirtyRelativePaths.count))
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.p4) {
                     ForEach(dirtyRelativePaths, id: \.self) { p in
                         Text(p).font(DesignFonts.dataRow)
                     }
@@ -47,7 +47,7 @@ struct BatchUnsavedChangesSheet: View {
                     .buttonStyle(.primary)
             }
         }
-        .padding(Spacing.lg)
+        .padding(Spacing.p24)
         .frame(width: 420)
     }
 }

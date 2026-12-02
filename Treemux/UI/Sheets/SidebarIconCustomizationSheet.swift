@@ -16,11 +16,11 @@ struct SidebarIconEditorCard: View {
     var randomizer: () -> SidebarItemIcon = SidebarItemIcon.random
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.p12) {
             // Row 1: Icon preview + title + Random button
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: Spacing.p12) {
                 SidebarItemIconView(icon: icon, size: 26)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Spacing.p4) {
                     Text(title)
                         .font(DesignFonts.sectionTitle)
                     if let subtitle {
@@ -50,10 +50,10 @@ struct SidebarIconEditorCard: View {
             .pickerStyle(.segmented)
 
             // Row 4: Palette grid
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.p8) {
                 Text("Palette")
                     .font(DesignFonts.chromeStrong)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: Spacing.p8)], spacing: Spacing.p8) {
                     ForEach(SidebarIconPalette.allCases) { palette in
                         Button {
                             icon.palette = palette
@@ -81,7 +81,7 @@ struct SidebarIconEditorCard: View {
                 }
             }
         }
-        .padding(Spacing.sm)
+        .padding(Spacing.p12)
         .background(theme.controlColor, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
     }
 }
@@ -101,7 +101,7 @@ struct SidebarIconCustomizationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: Spacing.p16) {
             Text("Customize Sidebar Icon")
                 .font(DesignFonts.dialogTitle)
                 .tracking(DesignFonts.dialogTitleTracking)
@@ -135,7 +135,7 @@ struct SidebarIconCustomizationSheet: View {
                 .buttonStyle(.primary)
             }
         }
-        .padding(Spacing.lg)
+        .padding(Spacing.p24)
         .frame(width: 480)
         .task {
             icon = store.sidebarIconSelection(for: request.target)

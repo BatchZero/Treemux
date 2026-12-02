@@ -521,9 +521,13 @@ final class WindowContext: NSObject, NSWindowDelegate {
     }
 
     /// Restores the themed titlebar layer after AppKit rebuilds it for full screen.
+    /// On macOS 26 the titlebar is drawn by the system (Liquid Glass) and
+    /// recoloring its layer leaves a dead solid band, so only the window /
+    /// app appearance is re-applied there.
     func refreshFullScreenTitlebar() {
         guard let window else { return }
         applyThemeAppearance(to: window)
+        if #available(macOS 26, *) { return }
         var titlebarView = window.standardWindowButton(.closeButton)?.superview
         for _ in 0..<2 {
             guard let view = titlebarView else { break }

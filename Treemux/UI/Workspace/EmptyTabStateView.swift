@@ -28,8 +28,9 @@ struct EmptyTabStateView: View {
             }
             .buttonStyle(.hero)
 
+            // Tip line: 11pt mono so the kbd-style hint reads as a keystroke.
             Text("⌘T to create a new tab")
-                .font(DesignFonts.caption)
+                .font(DesignFonts.dataCaption)
                 .foregroundStyle(theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

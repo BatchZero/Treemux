@@ -130,7 +130,7 @@ struct DocumentViewerView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .padding(6)
+        .padding(Spacing.p8)
         // Persist the chosen mode back to the controller so pinned tabs remember it.
         .onChange(of: mode) { _, newMode in
             controller.setViewMode(newMode, forSubTab: subTabID)

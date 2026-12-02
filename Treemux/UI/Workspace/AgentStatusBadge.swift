@@ -52,16 +52,24 @@ struct AgentStatusGlyph: View {
         .frame(width: size, height: size)
     }
 
-    /// Filled circle with an SF Symbol marker (`!`, `✓`, `✕`).
+    /// Filled circle with an SF Symbol marker (`!`, `✓`, `✕`). Below 14pt the
+    /// symbol would typeset under ~7pt (unreadable), so small sizes keep the
+    /// ring + a solid center dot and let the semantic color carry the meaning.
     static func marker(_ symbol: String, color: Color, size: CGFloat) -> some View {
         Circle()
             .fill(color.opacity(0.18))
             .overlay(Circle().strokeBorder(color, lineWidth: 1))
-            .overlay(
-                Image(systemName: symbol)
-                    .font(DesignFonts.glyph(size * 0.55, weight: .semibold))
-                    .foregroundStyle(color)
-            )
+            .overlay {
+                if size < 14 {
+                    Circle()
+                        .fill(color)
+                        .frame(width: size * 0.5, height: size * 0.5)
+                } else {
+                    Image(systemName: symbol)
+                        .font(DesignFonts.glyph(size * 0.55, weight: .semibold))
+                        .foregroundStyle(color)
+                }
+            }
             .frame(width: size, height: size)
     }
 }
@@ -125,7 +133,8 @@ struct AgentStatusBadge: View {
 
     private var bell: some View {
         Image(systemName: "bell.fill")
-            .font(DesignFonts.glyph(9, weight: .semibold))
+            // 10pt is the glyph floor (HIG); the pane-header icon size.
+            .font(DesignFonts.glyph(10))
             .foregroundStyle(theme.textSecondary)
     }
 

@@ -71,7 +71,7 @@ struct FileTreePanelView: View {
                         .equatable()
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.p4)
             }
             .scrollPosition($scrollPosition)
             // Mirror the live offset locally. We persist it to the controller
@@ -209,7 +209,7 @@ private struct FileTreeToolbar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.p8) {
                 Text(URL(fileURLWithPath: controller.rootPath).lastPathComponent)
                     .font(DesignFonts.chromeStrong)
                     .lineLimit(1)
@@ -300,8 +300,8 @@ private struct FileTreeToolbar: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, Spacing.p8)
+        .padding(.vertical, Spacing.p4)
     }
 
     /// Escalation hint (before Enter) and search-status/error line (after).
@@ -314,14 +314,14 @@ private struct FileTreeToolbar: View {
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 10)
-                .padding(.bottom, 4)
+                .padding(.bottom, Spacing.p4)
         }
         if controller.isSearching {
             Text(LocalizedStringKey("Searching…"))
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 10)
-                .padding(.bottom, 4)
+                .padding(.bottom, Spacing.p4)
         } else if controller.showingRecursiveResults {
             Text(controller.searchResults.isEmpty
                  ? LocalizedStringKey("No matches")
@@ -329,14 +329,14 @@ private struct FileTreeToolbar: View {
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 10)
-                .padding(.bottom, 4)
+                .padding(.bottom, Spacing.p4)
         }
         if let err = controller.searchError {
             Text(err)
                 .font(DesignFonts.footnote)
                 .foregroundStyle(theme.dangerColor)
                 .padding(.horizontal, 10)
-                .padding(.bottom, 4)
+                .padding(.bottom, Spacing.p4)
                 .lineLimit(2)
         }
     }
@@ -351,7 +351,7 @@ private struct FileTreeErrorBanner: View {
         Group {
             switch controller.loadError {
             case .generic(let message):
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.p8) {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(theme.warningColor)
                     Text(message)
@@ -373,7 +373,7 @@ private struct FileTreeErrorBanner: View {
                             .foregroundStyle(theme.warningColor)
                         Text(String.localizedStringWithFormat(
                             String(localized: "Cannot connect to %@", bundle: L10n.bundle), host))
-                            .font(DesignFonts.chrome(size: 11, weight: .medium))
+                            .font(DesignFonts.caption.weight(.medium))
                     }
                     HStack(spacing: 6) {
                         SecureField(LocalizedStringKey("Enter Password"), text: $password)
@@ -452,11 +452,11 @@ private struct FileTreeRow: View, Equatable {
     }
 
     private func nodeBody(_ node: FileNode) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.p4) {
             // One hairline per depth level (14pt per level: 1pt line + 13pt trailing).
             ForEach(0..<row.depth, id: \.self) { _ in
                 Rectangle()
-                    .fill(theme.dividerColor)
+                    .fill(theme.hairlineColor)
                     .frame(width: 1, height: density.rowHeight)
                     .padding(.trailing, 13)
             }
@@ -479,7 +479,7 @@ private struct FileTreeRow: View, Equatable {
             iconView(node)
                 .frame(width: density.fontSize + 3, height: density.fontSize + 3)
             nameText(node.name)
-                .font(DesignFonts.dataLayer(size: density.fontSize))
+                .font(DesignFonts.dataLayer(density: density))
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -495,7 +495,9 @@ private struct FileTreeRow: View, Equatable {
         .padding(.horizontal, Spacing.p8)
         // Always-rendered layers with opacity-driven state so the hover fade
         // interpolates linearly (spec §2.3): hover beneath, selection above,
-        // drop-target tint on top. The 2.5pt leading bar is untouched.
+        // drop-target tint on top. Selection is the neutral `selected` fill
+        // alone (spec §5.5) — no leading accent bar; blue stays reserved for
+        // interactive / current-action signals.
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
@@ -516,14 +518,6 @@ private struct FileTreeRow: View, Equatable {
                     isUploadTargeted ? theme.accentColor : Color.clear,
                     lineWidth: 1.5
                 )
-        }
-        .overlay(alignment: .leading) {
-            if row.isSelected {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(theme.accentColor)
-                    .frame(width: 2.5)
-                    .padding(.vertical, 3)
-            }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
@@ -649,7 +643,7 @@ private struct FileTransferProgressView: View {
                 Text(LocalizedStringKey(
                     coordinator.state == .paused ? "Transfer paused" : "Transferring files…"
                 ))
-                    .font(DesignFonts.dataLayer(size: 11))
+                    .font(DesignFonts.dataMeta)
                     .foregroundStyle(theme.textPrimary)
                 Spacer()
                 if coordinator.state == .paused {
@@ -663,7 +657,7 @@ private struct FileTransferProgressView: View {
             }
             if coordinator.pendingRetryableError != nil {
                 Text(LocalizedStringKey("The connection was interrupted. Retry when it is available."))
-                    .font(DesignFonts.dataLayer(size: 10))
+                    .font(DesignFonts.dataMicro)
                     .foregroundStyle(theme.textSecondary)
             }
             ProgressView(
@@ -676,10 +670,10 @@ private struct FileTransferProgressView: View {
                 Int64(coordinator.summary.completedItems),
                 Int64(coordinator.summary.failedItems)
             ))
-                .font(DesignFonts.dataLayer(size: 10))
+                .font(DesignFonts.dataMicro)
                 .foregroundStyle(theme.textSecondary)
         }
-        .padding(10)
+        .padding(Spacing.p12)
         .background(theme.paneBackground)
         .overlay(alignment: .top) { Divider() }
     }
@@ -691,7 +685,7 @@ private struct FileTransferSummaryView: View {
     @Environment(ThemeManager.self) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.p12) {
             Text(LocalizedStringKey("Transfer Summary"))
                 .font(.headline)
                 .foregroundStyle(theme.textPrimary)
@@ -709,14 +703,14 @@ private struct FileTransferSummaryView: View {
             }
             if !summary.failures.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: Spacing.p8) {
                         ForEach(Array(summary.failures.enumerated()), id: \.offset) { _, failure in
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: Spacing.p2) {
                                 Text(failure.sourcePath)
-                                    .font(DesignFonts.dataLayer(size: 11))
+                                    .font(DesignFonts.dataMeta)
                                     .foregroundStyle(theme.textPrimary)
                                 Text(failure.message)
-                                    .font(DesignFonts.dataLayer(size: 10))
+                                    .font(DesignFonts.dataMicro)
                                     .foregroundStyle(theme.dangerColor)
                             }
                         }
@@ -730,7 +724,7 @@ private struct FileTransferSummaryView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(Spacing.p20)
         .frame(minWidth: 420)
         .background(theme.paneBackground)
     }
@@ -746,11 +740,11 @@ private struct LoadMoreRow: View {
         Button {
             Task { await controller.loadMore(path) }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.p4) {
                 // Mirror NodeRow's depth guide lines so "Load more" lines up with siblings.
                 ForEach(0..<depth, id: \.self) { _ in
                     Rectangle()
-                        .fill(theme.dividerColor)
+                        .fill(theme.hairlineColor)
                         .frame(width: 1, height: 20)
                         .padding(.trailing, 13)
                 }
@@ -763,8 +757,8 @@ private struct LoadMoreRow: View {
                 Spacer()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
+            .padding(.horizontal, Spacing.p8)
+            .padding(.vertical, Spacing.p2)
         }
         .buttonStyle(.plain)
     }
@@ -787,11 +781,11 @@ private struct NewEntryEditorRow: View {
     private var iconAsset: String { intent == .folder ? "folder" : "file-document-outline" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.p2) {
+            HStack(spacing: Spacing.p4) {
                 ForEach(0..<depth, id: \.self) { _ in
                     Rectangle()
-                        .fill(theme.dividerColor)
+                        .fill(theme.hairlineColor)
                         .frame(width: 1, height: density.rowHeight)
                         .padding(.trailing, 13)
                 }
@@ -805,14 +799,14 @@ private struct NewEntryEditorRow: View {
                           ? LocalizedStringKey("New Folder")
                           : LocalizedStringKey("New File"), text: $name)
                     .textFieldStyle(.plain)
-                    .font(DesignFonts.dataLayer(size: density.fontSize))
+                    .font(DesignFonts.dataLayer(density: density))
                     .foregroundStyle(theme.textPrimary)
                     .focused($focused)
                     .onSubmit { Task { await controller.commitNewEntry(name: name) } }
                     .onExitCommand { controller.cancelNewEntry() }   // Esc
             }
             .frame(height: density.rowHeight)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Spacing.p8)
             if let err = controller.newEntryDraft?.errorMessage {
                 Text(err)
                     .font(DesignFonts.footnote)
@@ -820,7 +814,7 @@ private struct NewEntryEditorRow: View {
                     .padding(.leading, CGFloat(depth) * 14 + 40)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.p2)
         .onAppear { focused = true }
     }
 }

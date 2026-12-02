@@ -14,6 +14,8 @@ Phase-A rules (each reported as `file:line`):
   (c) `.foregroundStyle(.tertiary)`        -> 1.87–2.18:1 on theme surfaces; use
                                               theme.textSecondary / theme.textMuted
   (d) `Color(hex:` outside the theme layer -> use a ThemeManager accessor
+  (e) `.padding(<number >= 3>)`            -> use Spacing.pN (1–2pt micro insets exempt)
+  (f) `.bold)`                             -> use a DesignFonts weight role
 
 `#Preview { … }` blocks are skipped for every rule (brace depth is tracked from
 the `#Preview {` line), plus a small file whitelist for the places that define
@@ -33,10 +35,9 @@ PREVIEW_START = re.compile(r"^\s*#Preview\b[^\n]*\{")
 LIT = r'"((?:[^"\\]|\\.)*)"'  # same string-literal pattern as check-i18n.py
 LINE_COMMENT = re.compile(r"//.*$")
 
-# (a) Files that define or consume the type scale by raw size.
+# (a) Files that define the type scale by raw size.
 FONT_WHITELIST = {
     "Treemux/UI/Theme/DesignFonts.swift",
-    "Treemux/UI/Components/ButtonStyles.swift",
 }
 # (d) Files that define the token tables, or legitimately read `BuiltInThemes`
 # directly (the appearance preview cards paint each skin's own tokens).
@@ -77,6 +78,18 @@ RULES = [
         "pattern": re.compile(r"\bColor\(\s*hex:"),
         "message": "Color(hex: outside the theme layer - use a ThemeManager accessor",
         "allowed": lambda rel: rel in HEX_WHITELIST_FILES or rel.startswith(HEX_WHITELIST_DIRS),
+    },
+    {
+        "id": "padding",
+        "pattern": re.compile(r"\.padding\(\s*(?:[3-9]|\d{2,})(?:\.\d+)?\s*\)"),
+        "message": "hardcoded .padding(<number>) - use Spacing.pN (1-2pt micro insets are exempt)",
+        "allowed": lambda rel: False,
+    },
+    {
+        "id": "bold",
+        "pattern": re.compile(r"\.font\([^()]*\.bold\s*\)|\.fontWeight\(\s*\.bold\s*\)|\.bold\s*\)"),
+        "message": ".bold - weights are regular / medium / semibold only; use a DesignFonts role",
+        "allowed": lambda rel: rel in FONT_WHITELIST,
     },
 ]
 
