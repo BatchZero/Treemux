@@ -149,9 +149,6 @@ final class ThemeManager {
     var sidebarBackground: Color { Color(hex: activeTheme.ui.sidebar) }
     var raisedColor: Color { Color(hex: activeTheme.ui.raised) }
     var paneBackground: Color { Color(hex: activeTheme.ui.pane) }
-    /// Terminal surface color; the active tab segment wears it in the light
-    /// skin so the tab visibly opens into the terminal card below.
-    var terminalBackground: Color { Color(hex: activeTheme.terminal.background) }
 
     /// Whether the resolved skin is the dark one. Used where an overlay has
     /// to flip direction between skins (shadows, filled-button washes).

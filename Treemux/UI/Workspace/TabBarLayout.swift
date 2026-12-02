@@ -5,18 +5,32 @@
 
 import SwiftUI
 
-/// Content-adaptive tab sizing shared by the workspace tab bar and the file
-/// sub-tab bar. Pure so the width math is unit-testable.
+/// Tab sizing shared by the workspace tab bar and the file sub-tab bar. Pure
+/// so the width math is unit-testable.
 ///
-/// Model (design spec §4.1 / §5.2): every tab starts at its ideal (content)
-/// width clamped to `minTabWidth…maxTabWidth`. When the tabs plus their gaps
-/// no longer fit in the bar, all tabs shrink by the same proportion — but
-/// never below `minTabWidth`; past that point the bar scrolls horizontally.
+/// Model (user decision 2026-12: tabs are always the same width): every tab
+/// takes an equal share of the bar, clamped to `minTabWidth…maxTabWidth`.
+/// When the tabs plus their gaps no longer fit, all tabs shrink by the same
+/// proportion — never below `minTabWidth`; past that point the bar scrolls
+/// horizontally. (A content-adaptive model was tried first; titles of
+/// different lengths made the tabs look mismatched.)
 enum TabBarLayout {
     /// Smallest a main tab may shrink to before the bar overflows into horizontal scroll.
     static let minTabWidth: CGFloat = 96
     /// Largest a main tab grows to when there is spare room.
-    static let maxTabWidth: CGFloat = 220
+    static let maxTabWidth: CGFloat = 240
+
+    /// Equal share of `available` for `count` tabs, clamped to the range.
+    static func uniformWidth(
+        count: Int,
+        available: CGFloat,
+        min: CGFloat = minTabWidth,
+        max: CGFloat = maxTabWidth
+    ) -> CGFloat {
+        guard count > 0 else { return max }
+        guard available > 0 else { return max }
+        return Swift.min(Swift.max(available / CGFloat(count), min), max)
+    }
     /// Widest a fill item (the lone-pane cwd label) grows to. Unlike tabs it
     /// only ever takes leftover strip width, never room a tab could use.
     static let maxFillWidth: CGFloat = 280
@@ -93,6 +107,9 @@ struct AdaptiveTabBarLayout: Layout {
     var minTabWidth: CGFloat = TabBarLayout.minTabWidth
     var maxTabWidth: CGFloat = TabBarLayout.maxTabWidth
     var spacing: CGFloat = Spacing.p2
+    /// Every tab the same width (an equal share of the bar). Content-adaptive
+    /// sizing is kept for callers that opt out.
+    var uniform: Bool = true
 
     struct Cache {
         var widths: [CGFloat] = []
@@ -146,6 +163,15 @@ struct AdaptiveTabBarLayout: Layout {
         // goes to them, in strip order.
         let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
         let fixedWidth = fixed.values.reduce(0, +)
+        if uniform, !ideals.isEmpty {
+            let width = TabBarLayout.uniformWidth(
+                count: ideals.count,
+                available: availableWidth - fixedWidth - gaps,
+                min: minTabWidth,
+                max: maxTabWidth
+            )
+            ideals = Array(repeating: width, count: ideals.count)
+        }
         let resolved = TabBarLayout.resolveWidths(
             ideals: ideals,
             available: availableWidth - fixedWidth - gaps,

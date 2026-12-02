@@ -10,17 +10,19 @@ import SwiftUI
 /// drag-to-reorder. With a single tab the bar also carries the lone pane's
 /// cwd, right after that tab (the pane draws no header of its own).
 ///
-/// Tab grammar (revised 2026-12 after two user reviews; see the design doc's
-/// amendment note). The bar is one rounded **track** — a subtle 8% `selected`
-/// fill — in the macOS 26 compact-tab-bar / segmented-control idiom, so the
-/// tabs read as one control instead of chips floating on the canvas. The
-/// selected tab is the raised white segment inside the track (soft shadow in
-/// the light skin, a lighter fill in the dark skin); inactive tabs are
-/// transparent on the track with a `hover` fill, separated from each other by
-/// a 1×16pt hairline that fades on hover and never changes layout. "+" is
-/// pinned at the end of the track; the single-tab cwd follows its tab. No
-/// accent underline: blue stays with focus rings, primary buttons and the
-/// unread bell. Tabs are content-adaptive (`TabBarLayout`).
+/// Tab grammar (revised 2026-12 after three user reviews; see the design
+/// doc's amendment note). The bar is one rounded **track** — a subtle 8%
+/// `selected` fill — inset 2pt on all four sides of the 32pt bar, in the
+/// macOS 26 compact-tab-bar / segmented-control idiom, so the tabs read as
+/// one control instead of chips floating on the canvas. The selected tab is
+/// a raised white capsule inside the track (1px `borderStrong` stroke, soft
+/// shadow in the light skin; `raised` + 8% and a hairline stroke in dark).
+/// Inactive tabs are transparent on the track with a `hover` fill, separated
+/// from each other by a 1×14pt hairline that fades on hover and never
+/// changes layout. "+" is pinned at the end of the track; the single-tab cwd
+/// fills the rest of it. No accent underline: blue stays with focus rings,
+/// primary buttons and the unread bell. All tabs are the same width
+/// (`TabBarLayout`, an equal share of the bar).
 struct WorkspaceTabBarView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,11 +93,12 @@ struct WorkspaceTabBarView: View {
             }
         }
         // Segments sit 2pt inside the track (segmented-control inset); the
-        // track is 28pt tall and inset 8pt from the window edges, in a 32pt
-        // bar. No bottom hairline: the pane card below is the boundary.
+        // track is 28pt tall and inset 2pt on all four sides of the 32pt
+        // bar (user request: equal margins). No bottom hairline: the pane
+        // card below is the boundary.
         .padding(Spacing.p2)
         .background { trackShape.fill(trackColor) }
-        .padding(.horizontal, Spacing.p8)
+        .padding(.horizontal, Spacing.p2)
         .padding(.vertical, Spacing.p2)
         .frame(height: 32)
     }
@@ -454,14 +457,19 @@ private struct TabButton: View {
                         .fill(theme.hoverColor)
                         .opacity(isHovered && !isSelected ? 1 : 0)
                         .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-                    // Selected segment. Light: the terminal surface color
-                    // (#fff) with a soft shadow, so the tab opens into the card
-                    // below. Dark: `raised` plus an 8% light wash (the terminal
-                    // background is darker than the track there, and a dark
-                    // segment would read as a text field).
+                    // Selected segment: the raised capsule. Light: `raised`
+                    // fill, 1px `borderStrong` stroke, soft shadow. Dark: the
+                    // raised surface is nearly the track's tone, so the fill
+                    // takes an 8% light wash and a hairline stroke instead.
                     shape
-                        .fill(theme.isDarkAppearance ? theme.raisedColor : theme.terminalBackground)
+                        .fill(theme.raisedColor)
                         .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 1 : 0) }
+                        .overlay {
+                            shape.strokeBorder(
+                                theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor,
+                                lineWidth: 1
+                            )
+                        }
                         .shadow(
                             color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
                             radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,

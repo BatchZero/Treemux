@@ -78,11 +78,11 @@ struct SidebarNodeRow: View {
 /// and 2pt vertically — so only opacity is animated and hover -> selected is
 /// a linear crossfade (design spec §2.3, §5.3, §6.3).
 ///
-/// - hover: 5% overlay, visible only while hovered and not selected.
-/// - selected: the neutral 8% `selected` overlay — the Finder / System
-///   Settings sidebar selection. An opaque raised card was tried first (the
-///   Rex reference) but on a 32pt row with a one-character title it read as a
-///   floating white pill; the flat fill keeps the row part of the list.
+/// - hover: 5% overlay, visible only while hovered and not selected (on top
+///   of the raised face it would cancel the "lifted" look in the light theme).
+/// - selected: opaque `raised` face; the light appearance adds the selection
+///   drop shadow, the dark appearance none (dark surfaces separate by tone).
+///   (A flat 8% fill was tried in between; the user preferred the white card.)
 ///
 /// Text and icon colors are deliberately untouched by selection.
 private struct SidebarRowHighlight: View {
@@ -112,8 +112,15 @@ private struct SidebarRowHighlight: View {
         .padding(.vertical, Spacing.p2)
     }
 
+    @ViewBuilder
     private var selectionLayer: some View {
-        shape.fill(theme.selectedColor)
+        if theme.isDarkAppearance {
+            shape.fill(theme.raisedColor)
+        } else {
+            shape
+                .fill(theme.raisedColor)
+                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
+        }
     }
 }
 

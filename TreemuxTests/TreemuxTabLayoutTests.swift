@@ -57,8 +57,17 @@ final class TreemuxTabLayoutTests: XCTestCase {
         XCTAssertEqual(TabBarLayout.resolveWidths(ideals: [200, 200], available: -40, spacing: 0), [200, 200])
     }
 
+    // Uniform model: an equal share of the bar, clamped to the range.
+    func testUniformWidthIsAnEqualShareClamped() {
+        XCTAssertEqual(TabBarLayout.uniformWidth(count: 3, available: 600), 200)
+        XCTAssertEqual(TabBarLayout.uniformWidth(count: 2, available: 1000), 240, "capped at max")
+        XCTAssertEqual(TabBarLayout.uniformWidth(count: 20, available: 600), 96, "floored at min")
+        XCTAssertEqual(TabBarLayout.uniformWidth(count: 0, available: 600), 240)
+        XCTAssertEqual(TabBarLayout.uniformWidth(count: 3, available: 0), 240, "unmeasured viewport")
+    }
+
     func testConstants() {
         XCTAssertEqual(TabBarLayout.minTabWidth, 96)
-        XCTAssertEqual(TabBarLayout.maxTabWidth, 220)
+        XCTAssertEqual(TabBarLayout.maxTabWidth, 240)
     }
 }
