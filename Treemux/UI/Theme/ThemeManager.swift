@@ -8,7 +8,6 @@ import Combine
 import Foundation
 import Observation
 import SwiftUI
-import Yams
 
 /// Tint role for monochrome (template) file-tree icons. Resolved to a theme
 /// color by `ThemeManager.fileIconTint(_:)`. Colorful asset icons carry no role.
@@ -17,120 +16,177 @@ enum FileIconTintRole: Equatable {
     case muted
 }
 
-/// Manages YAML theme loading, selection, and color publishing for the app.
+/// Publishes the active built-in appearance (`BuiltInThemes.light` / `.dark`)
+/// to SwiftUI, AppKit and Ghostty, and keeps every window in sync.
+///
+/// There is one instance per window (`WindowContext`). `setAppearance(_:)`
+/// updates all live instances before posting a single `.themeDidChange`, so
+/// observers that are not SwiftUI views (the sidebar outline, the Ghostty
+/// runtime) reload exactly once per change. `.system` follows macOS through a
+/// KVO observation on `NSApplication.effectiveAppearance`.
 @MainActor
 @Observable
 final class ThemeManager {
 
+    /// The user-facing mode (light / dark / system) this window renders with.
+    private(set) var appearance: AppearanceMode
+
+    /// The resolved theme for `appearance`. Only changes when the colors change.
     private(set) var activeTheme: Theme {
         didSet { activeThemeSubject.send(activeTheme) }
     }
-    private(set) var availableThemes: [Theme] = []
-    private(set) var loadErrors: [ThemeLoadError] = []
+
+    /// Mode shared by every window. New windows start from this instead of the
+    /// persisted setting so a preview in one window is not undone by opening
+    /// another. Nil until the first instance is created (the main window, which
+    /// seeds it from `AppSettings`).
+    private(set) static var currentAppearance: AppearanceMode?
 
     @ObservationIgnored private let activeThemeSubject = PassthroughSubject<Theme, Never>()
     /// Bridge for non-SwiftUI observers (WindowContext window chrome).
-    /// Fires on every post-init activeTheme assignment (setActiveTheme AND
-    /// reloadThemes); never replays — subscribers need no `.dropFirst()`.
+    /// Fires on every post-init activeTheme assignment; never replays.
     var activeThemePublisher: AnyPublisher<Theme, Never> { activeThemeSubject.eraseToAnyPublisher() }
 
-    /// Directory holding all theme `.yaml` files.
-    let themesDirectory: URL
+    @ObservationIgnored private static var liveInstances: [WeakBox<ThemeManager>] = []
+    @ObservationIgnored private static var systemObservation: NSKeyValueObservation?
 
-    /// Per-file mtime/size cache so repeated reloads (import/delete/reset)
-    /// skip re-reading and re-decoding unchanged theme files.
-    @ObservationIgnored private let themeFileCache = ThemeFileCache()
-
-    init(activeThemeID: String = "treemux-dark") {
-        self.themesDirectory = treemuxStateDirectoryURL()
-            .appendingPathComponent("themes", isDirectory: true)
-
-        // Make sure built-ins exist on disk, then load.
-        try? BuiltInThemes.ensureInstalled(in: themesDirectory)
-        let result = ThemeLoader.load(from: themesDirectory, cache: themeFileCache)
-        self.availableThemes = result.themes
-        self.loadErrors = result.errors
-
-        self.activeTheme = ThemeManager.resolve(
-            id: activeThemeID, in: result.themes)
-    }
-
-    // MARK: - Loading
-
-    private static func resolve(id: String, in themes: [Theme]) -> Theme {
-        if let match = themes.first(where: { $0.id == id }) { return match }
-        if let dark = themes.first(where: { $0.id == "treemux-dark" }) { return dark }
-        if let first = themes.first { return first }
-        return BuiltInThemes.fallbackDark()
-    }
-
-    func reloadThemes() {
-        let result = ThemeLoader.load(from: themesDirectory, cache: themeFileCache)
-        availableThemes = result.themes
-        loadErrors = result.errors
-        // Re-resolve active theme (it may have been deleted/edited).
-        activeTheme = ThemeManager.resolve(id: activeTheme.id, in: result.themes)
+    /// - Parameters:
+    ///   - appearance: the mode to render with.
+    ///   - systemAppearance: the system appearance used to resolve `.system`;
+    ///     injectable for tests. Defaults to the application's effective appearance.
+    init(appearance: AppearanceMode, systemAppearance: NSAppearance? = NSApp?.effectiveAppearance) {
+        self.appearance = appearance
+        self.activeTheme = BuiltInThemes.theme(for: appearance, systemAppearance: systemAppearance)
+        Self.currentAppearance = appearance
+        Self.liveInstances.removeAll { $0.value == nil }
+        Self.liveInstances.append(WeakBox(self))
+        if appearance == .system { Self.installSystemObservation() }
     }
 
     // MARK: - Switching
 
-    func setActiveTheme(_ id: String) {
-        let resolved = ThemeManager.resolve(id: id, in: availableThemes)
-        activeTheme = resolved
-        NotificationCenter.default.post(name: .themeDidChange, object: resolved)
-    }
-
-    // MARK: - Management
-
-    func importTheme(from url: URL) throws {
-        let text = try String(contentsOf: url, encoding: .utf8)
-        let theme = try YAMLDecoderShim.decode(text)   // throws on parse/validation
-        let destination = themesDirectory
-            .appendingPathComponent("\(theme.id).yaml")
-        try FileManager.default.createDirectory(
-            at: themesDirectory, withIntermediateDirectories: true)
-        try text.write(to: destination, atomically: true, encoding: .utf8)
-        reloadThemes()
-    }
-
-    func deleteTheme(_ id: String) throws {
-        // Delete every file in the directory that declares this id
-        // (file names are not guaranteed to equal the theme id).
-        let entries = (try? FileManager.default.contentsOfDirectory(
-            at: themesDirectory, includingPropertiesForKeys: nil)) ?? []
-        for file in entries where ["yaml", "yml"].contains(file.pathExtension.lowercased()) {
-            if let text = try? String(contentsOf: file, encoding: .utf8),
-               let theme = try? YAMLDecoderShim.decodeWithoutValidation(text),
-               theme.id == id {
-                try FileManager.default.removeItem(at: file)
-            }
+    /// Switches every window to `mode`, posts one `.themeDidChange`, then
+    /// aligns `NSApp.appearance` so menus, sheets and child windows match.
+    /// Re-selecting the current mode is a no-op (windows are always in sync).
+    func setAppearance(_ mode: AppearanceMode) {
+        guard mode != appearance else { return }
+        let system = NSApp?.effectiveAppearance
+        Self.currentAppearance = mode
+        // 1. Every window first: each instance re-renders from its own
+        //    activeTheme (SwiftUI observation) and re-applies its window chrome.
+        for instance in Self.liveInstances where instance.value != nil {
+            instance.value?.apply(mode, system: system)
         }
-        reloadThemes()
+        // 2. One notification for the non-SwiftUI observers.
+        NotificationCenter.default.post(name: .themeDidChange, object: activeTheme)
+        // 3. App-level appearance last: forced modes pin menus/sheets to the
+        //    theme, system mode hands control back to macOS.
+        NSApp?.appearance = Self.nsAppAppearance(for: mode)
     }
 
-    func resetBuiltIns() {
-        try? BuiltInThemes.restore(in: themesDirectory)
-        reloadThemes()
+    private func apply(_ mode: AppearanceMode, system: NSAppearance?) {
+        let resolved = BuiltInThemes.theme(for: mode, systemAppearance: system)
+        appearance = mode
+        if activeTheme != resolved {
+            activeTheme = resolved
+        } else {
+            // Same colors, but the window chrome may still change (forced vs.
+            // system); make sure WindowContext re-evaluates its appearance.
+            activeThemeSubject.send(activeTheme)
+        }
+        if mode == .system { Self.installSystemObservation() }
     }
 
-    // MARK: - Resolved SwiftUI Colors (accessor names kept stable for views)
+    private static func nsAppAppearance(for mode: AppearanceMode) -> NSAppearance? {
+        switch mode {
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        case .system: return nil
+        }
+    }
 
+    // MARK: - System appearance tracking
+
+    private static func installSystemObservation() {
+        guard systemObservation == nil, let app = NSApp else { return }
+        systemObservation = app.observe(\.effectiveAppearance, options: [.new]) { _, _ in
+            MainActor.assumeIsolated { systemAppearanceDidChange() }
+        }
+    }
+
+    /// Re-resolves every window that follows the system. Fires at most once
+    /// per actual light/dark flip (KVO also fires on forced-mode changes and
+    /// app activation, which are filtered out by the resolved-theme compare).
+    private static func systemAppearanceDidChange() {
+        let system = NSApp?.effectiveAppearance
+        let followers = liveInstances.compactMap(\.value).filter { $0.appearance == .system }
+        guard !followers.isEmpty else { return }
+        let before = Set(followers.map(\.activeTheme.id))
+        for instance in followers {
+            instance.apply(.system, system: system)
+        }
+        let after = Set(followers.map(\.activeTheme.id))
+        if before != after {
+            NotificationCenter.default.post(name: .themeDidChange, object: followers.first?.activeTheme)
+        }
+    }
+
+    // MARK: - Test support
+
+    #if DEBUG
+    /// Drops the shared state so tests can start from a known mode.
+    static func _resetForTesting() {
+        currentAppearance = nil
+        liveInstances.removeAll()
+        systemObservation = nil
+    }
+    #endif
+
+    // MARK: - Resolved SwiftUI Colors
+
+    // Surfaces
+    var windowBackground: Color { Color(hex: activeTheme.ui.window) }
     var sidebarBackground: Color { Color(hex: activeTheme.ui.sidebar) }
-    var sidebarForeground: Color { Color(hex: activeTheme.ui.textPrimary) }
-    var sidebarSelection: Color { Color(hex: activeTheme.ui.selection) }
-    var tabBarBackground: Color { Color(hex: activeTheme.ui.tabBar) }
+    var raisedColor: Color { Color(hex: activeTheme.ui.raised) }
     var paneBackground: Color { Color(hex: activeTheme.ui.pane) }
-    var paneHeaderBackground: Color { Color(hex: activeTheme.ui.paneHeader) }
-    var dividerColor: Color { Color(hex: activeTheme.ui.hairline) }
-    var accentColor: Color { Color(hex: activeTheme.ui.accent) }
-    var onAccentColor: Color { Color(hex: activeTheme.ui.onAccent) }
-    var statusBarBackground: Color { Color(hex: activeTheme.ui.statusBar) }
+    /// Alias of `paneBackground`; pane headers share the pane surface.
+    var paneHeaderBackground: Color { paneBackground }
+    /// Tab bar track; the bar itself is transparent over the window canvas.
+    var tabBarBackground: Color { windowBackground }
+
+    // Structure
+    var hairlineColor: Color { Color(hex: activeTheme.ui.hairline) }
+    /// Alias of `hairlineColor` kept for the many existing call sites.
+    var dividerColor: Color { hairlineColor }
+    var borderStrongColor: Color { Color(hex: activeTheme.ui.borderStrong) }
+
+    // Overlays
+    var controlColor: Color { Color(hex: activeTheme.ui.control) }
+    var hoverColor: Color { Color(hex: activeTheme.ui.hover) }
+    var selectedColor: Color { Color(hex: activeTheme.ui.selected) }
+    var pressedColor: Color { Color(hex: activeTheme.ui.pressed) }
+
+    // Text
     var textPrimary: Color { Color(hex: activeTheme.ui.textPrimary) }
     var textSecondary: Color { Color(hex: activeTheme.ui.textSecondary) }
     var textMuted: Color { Color(hex: activeTheme.ui.textMuted) }
+    var sidebarForeground: Color { textPrimary }
+
+    // Accent
+    var accentColor: Color { Color(hex: activeTheme.ui.accent) }
+    var accentSolidColor: Color { Color(hex: activeTheme.ui.accentSolid) }
+    var onAccentColor: Color { Color(hex: activeTheme.ui.onAccent) }
+    var accentContainerColor: Color { Color(hex: activeTheme.ui.accentContainer) }
+    var onAccentContainerColor: Color { Color(hex: activeTheme.ui.onAccentContainer) }
+    var focusRingColor: Color { Color(hex: activeTheme.ui.focusRing) }
+
+    // Semantic
     var successColor: Color { Color(hex: activeTheme.ui.success) }
+    var successContainerColor: Color { Color(hex: activeTheme.ui.successContainer) }
     var warningColor: Color { Color(hex: activeTheme.ui.warning) }
+    var warningContainerColor: Color { Color(hex: activeTheme.ui.warningContainer) }
     var dangerColor: Color { Color(hex: activeTheme.ui.danger) }
+    var dangerContainerColor: Color { Color(hex: activeTheme.ui.dangerContainer) }
 
     // MARK: - Derived palette (file browser / syntax)
 
@@ -141,9 +197,6 @@ final class ThemeManager {
         return Color(hex: ansi[index])
     }
 
-    /// Accent for terminal/shell affordances (ANSI green slot).
-    var shellAccent: Color { ansiColor(2) }
-
     /// Resolves a file-tree icon tint role to a theme color.
     func fileIconTint(_ role: FileIconTintRole) -> Color {
         switch role {
@@ -152,23 +205,12 @@ final class ThemeManager {
         }
     }
 
-    // MARK: - Resolved AppKit Colors (NSOutlineView sidebar)
-
-    var sidebarSelectionFillNS: NSColor { NSColor(sidebarSelection) }
-    var sidebarSelectionStrokeNS: NSColor {
-        if let hex = activeTheme.ui.selectionStroke {
-            return NSColor(Color(hex: hex)).withAlphaComponent(0.9)
-        }
-        return NSColor(accentColor).withAlphaComponent(0.9)
-    }
-
     // MARK: - Window appearance
 
+    /// Per-window `NSAppearance`. Forced modes pin the window; `.system`
+    /// returns nil so the window follows macOS.
     var windowAppearance: NSAppearance? {
-        switch activeTheme.appearance {
-        case "light": return NSAppearance(named: .aqua)
-        default: return NSAppearance(named: .darkAqua)
-        }
+        Self.nsAppAppearance(for: appearance)
     }
 
     var nsWindowBackgroundColor: NSColor {
@@ -176,14 +218,9 @@ final class ThemeManager {
     }
 }
 
-/// Small wrapper so ThemeManager doesn't import Yams directly at call sites.
-private enum YAMLDecoderShim {
-    static func decode(_ text: String) throws -> Theme {
-        let theme = try decodeWithoutValidation(text)
-        try theme.validate()
-        return theme
-    }
-    static func decodeWithoutValidation(_ text: String) throws -> Theme {
-        try YAMLDecoder().decode(Theme.self, from: text)
-    }
+/// Weak reference box used to keep track of the per-window managers without
+/// extending their lifetime.
+private final class WeakBox<T: AnyObject> {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
 }

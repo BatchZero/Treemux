@@ -2,9 +2,12 @@
 //  TabAccentIndicator.swift
 //  Treemux
 //
-//  Flat 2px accent bar marking the selected tab. DESIGN.md: chrome carries no
-//  shadow; the active-tab indicator is a solid accent bar. Color is supplied by
-//  the caller (theme.accentColor); inactive tabs draw nothing.
+//  Selection marker for the main workspace tabs: a 2pt accent capsule hugging
+//  the bottom edge of the selected tab (design spec §5.2). The layer is always
+//  rendered and only its opacity animates, so switching tabs fades the old
+//  underline out and the new one in without any layout change. Color is
+//  supplied by the caller (theme.accentColor); inactive tabs keep a fully
+//  transparent layer.
 //
 
 import SwiftUI
@@ -12,45 +15,42 @@ import SwiftUI
 struct TabAccentIndicator: ViewModifier {
     let color: Color
     let isActive: Bool
-    var inset: CGFloat = Spacing.xs
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            if isActive {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(color)
-                    .frame(height: 2)
-                    .padding(.horizontal, inset)
-            }
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(height: 2)
+                .padding(.horizontal, Spacing.p8)
+                .padding(.bottom, Spacing.p4)
+                .opacity(isActive ? 1 : 0)
+                .animation(Motion.move, value: isActive)
         }
     }
 }
 
 extension View {
-    /// Applies the flat tab accent indicator when `active` is true.
-    func tabAccentIndicator(_ color: Color, active: Bool, inset: CGFloat = Spacing.xs) -> some View {
-        modifier(TabAccentIndicator(color: color, isActive: active, inset: inset))
+    /// Applies the accent underline when `active` is true. The underline spans
+    /// the tab width minus 16pt and sits 4pt above the bottom edge.
+    func tabAccentIndicator(_ color: Color, active: Bool) -> some View {
+        modifier(TabAccentIndicator(color: color, isActive: active))
     }
 }
 
 #Preview {
-    HStack(spacing: 6) {
-        Text("README.md")
-            .font(DesignFonts.dataLayer(size: 12.5))
-            .padding(8)
-            .background(Color(hex: "#232936"))
-            .tabAccentIndicator(Color(hex: "#5BA6F2"), active: true)
-        Text("zsh")
-            .font(DesignFonts.dataLayer(size: 12.5))
-            .padding(8)
-            .background(Color(hex: "#232936"))
-            .tabAccentIndicator(Color(hex: "#5BA6F2"), active: true)
-        Text("other.md")
-            .font(DesignFonts.dataLayer(size: 12.5))
-            .padding(8)
-            .background(Color(hex: "#232936"))
-            .tabAccentIndicator(Color(hex: "#5BA6F2"), active: false)
+    HStack(spacing: Spacing.p2) {
+        previewTab("README.md", active: true)
+        previewTab("zsh", active: false)
     }
-    .padding(24)
-    .background(Color(hex: "#191D26"))
+    .padding(Spacing.p24)
+    .background(Color(hex: "#f6f7f9"))
+}
+
+private func previewTab(_ title: String, active: Bool) -> some View {
+    Text(title)
+        .font(active ? DesignFonts.dataRowSelected : DesignFonts.dataRow)
+        .foregroundStyle(Color(hex: active ? "#1f2328" : "#666a6f"))
+        .padding(.horizontal, Spacing.p8)
+        .frame(width: 120, height: 28)
+        .tabAccentIndicator(Color(hex: "#0667d8"), active: active)
 }

@@ -83,12 +83,13 @@ struct FileViewerPanelView: View {
 
 private struct EmptyViewerState: View {
     let rootPath: String
+    @Environment(ThemeManager.self) private var theme
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "doc.text.magnifyingglass").font(.system(size: 36))
+            Image(systemName: "doc.text.magnifyingglass").font(DesignFonts.emptyGlyph)
             Text(LocalizedStringKey("Select a file from the tree"))
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .font(DesignFonts.body)
+                .foregroundStyle(theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -105,12 +106,13 @@ private struct LoadingViewerState: View {
 private struct ErrorViewerState: View {
     let path: String
     let message: String
+    @Environment(ThemeManager.self) private var theme
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 24))
-                .foregroundStyle(.orange)
-            Text(message).foregroundStyle(.secondary)
+                .font(DesignFonts.glyph(24, weight: .regular))
+                .foregroundStyle(theme.warningColor)
+            Text(message).foregroundStyle(theme.textSecondary)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)

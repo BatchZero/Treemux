@@ -26,7 +26,7 @@ struct BatchUnsavedChangesSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(dirtyRelativePaths, id: \.self) { p in
-                        Text(p).font(.system(size: 12, design: .monospaced))   // intentional monospaced: data layer
+                        Text(p).font(DesignFonts.dataRow)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -38,13 +38,13 @@ struct BatchUnsavedChangesSheet: View {
                 // tab-close queue marked as in progress.
                 Button(LocalizedStringKey("Cancel")) { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
                 Spacer()
                 Button(LocalizedStringKey("Don't Save")) { onDiscardAll() }
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
                 Button(LocalizedStringKey("Save All")) { onSaveAll() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+                    .buttonStyle(.primary)
             }
         }
         .padding(Spacing.lg)

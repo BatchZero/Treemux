@@ -9,6 +9,7 @@ struct LargeFileConfirmView: View {
     let sizeBytes: Int64
     let onConfirm: () -> Void
     let onCancel: () -> Void
+    @Environment(ThemeManager.self) private var theme
 
     private var sizeMB: String {
         String(format: "%.1f", Double(sizeBytes) / (1024 * 1024))
@@ -17,18 +18,18 @@ struct LargeFileConfirmView: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 28))
-                .foregroundStyle(.orange)
+                .font(DesignFonts.glyph(28, weight: .regular))
+                .foregroundStyle(theme.warningColor)
             Text(LocalizedStringKey("Large File"))
                 .font(.headline)
             Text("\(URL(fileURLWithPath: path).lastPathComponent) — \(sizeMB) MB")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary)
             HStack {
                 Button(LocalizedStringKey("Cancel"), action: onCancel)
                 Button(LocalizedStringKey("Open Anyway"), action: onConfirm)
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24)
+        .padding(Spacing.p24)
     }
 }

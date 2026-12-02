@@ -45,12 +45,15 @@ final class TreeSitterCodeHighlighterMemoTests: XCTestCase {
     private let table = CodeHighlightTheme.table(
         ansi: Array(repeating: "#FF8000", count: 16),
         ui: ThemeUIColors(
-            accent: "#AA0000", accentOnDark: "#AA0001", onAccent: "#FFFFFF",
-            window: "#111111", sidebar: "#121212", pane: "#131313",
-            paneHeader: "#141414", tabBar: "#151515", statusBar: "#161616",
-            selection: "#171717", selectionStroke: nil, hairline: "#181818",
+            window: "#111111", sidebar: "#121212", raised: "#191919", pane: "#131313",
+            hairline: "#181818", borderStrong: "#1A1A1A",
+            control: "#FFFFFF08", hover: "#FFFFFF0D", selected: "#FFFFFF14", pressed: "#FFFFFF1F",
             textPrimary: "#AAAAAA", textSecondary: "#BBBBBB", textMuted: "#CCCCCC",
-            success: "#00AA00", warning: "#AAAA00", danger: "#AA0000"))
+            accent: "#AA0000", accentSolid: "#AA0002", onAccent: "#FFFFFF",
+            accentContainer: "#1B1B1B", onAccentContainer: "#AA0003", focusRing: "#AA0004",
+            success: "#00AA00", successContainer: "#1C1C1C",
+            warning: "#AAAA00", warningContainer: "#1D1D1D",
+            danger: "#AA0000", dangerContainer: "#1E1E1E"))
 
     func test_identicalRequestsAreHighlightedOnce() {
         let highlighter = TreeSitterCodeHighlighter(captureColors: table)

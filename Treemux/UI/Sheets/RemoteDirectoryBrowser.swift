@@ -58,7 +58,7 @@ struct RemoteDirectoryBrowser: View {
     private var pathBar: some View {
         HStack(spacing: Spacing.xs) {
             Image(systemName: "folder")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary)
             TextField("/path/to/directory", text: $viewModel.pathBarText)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
@@ -91,8 +91,8 @@ struct RemoteDirectoryBrowser: View {
             ProgressView()
                 .controlSize(.small)
             Text("Connecting…")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(DesignFonts.callout)
+                .foregroundStyle(theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -100,13 +100,13 @@ struct RemoteDirectoryBrowser: View {
     private var passwordPromptView: some View {
         VStack(spacing: 12) {
             Image(systemName: "lock.shield")
-                .font(.system(size: 24))
-                .foregroundStyle(.secondary)
+                .font(DesignFonts.glyph(24, weight: .regular))
+                .foregroundStyle(theme.textSecondary)
             Text("Password Required")
-                .font(.system(size: 13, weight: .semibold))
+                .font(DesignFonts.sectionTitle)
             Text("Key-based authentication failed. Enter password to connect.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(DesignFonts.caption)
+                .foregroundStyle(theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
 
@@ -122,7 +122,7 @@ struct RemoteDirectoryBrowser: View {
             }
             .keyboardShortcut(.defaultAction)
             .disabled(viewModel.password.isEmpty)
-            .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+            .buttonStyle(.primary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -130,25 +130,25 @@ struct RemoteDirectoryBrowser: View {
     private func errorView(_ error: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 24))
-                .foregroundStyle(.secondary)
+                .font(DesignFonts.glyph(24, weight: .regular))
+                .foregroundStyle(theme.textSecondary)
             Text(error)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(DesignFonts.callout)
+                .foregroundStyle(theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
             Button("Retry") {
                 Task { await viewModel.connect() }
             }
-            .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+            .buttonStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyView: some View {
         Text("No directories found")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary)
+            .font(DesignFonts.callout)
+            .foregroundStyle(theme.textSecondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -158,6 +158,8 @@ struct RemoteDirectoryBrowser: View {
                 node: node,
                 selectedPath: $viewModel.selectedPath,
                 accentColor: theme.accentColor,
+                dangerColor: theme.dangerColor,
+                secondaryTextColor: theme.textSecondary,
                 expandAction: { n in
                     Task { await viewModel.expandNode(n) }
                 }
@@ -173,16 +175,16 @@ struct RemoteDirectoryBrowser: View {
             if let selected = viewModel.selectedPath {
                 Image(systemName: "folder.fill")
                     .font(DesignFonts.chromeCaption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                 Text(selected)
                     .font(DesignFonts.chromeStrong)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else {
                 Text("No directory selected")
                     .font(DesignFonts.chromeStrong)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             Spacer()
@@ -191,7 +193,7 @@ struct RemoteDirectoryBrowser: View {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
-            .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+            .buttonStyle(.secondary)
 
             Button("Open") {
                 if let path = viewModel.selectedPath {
@@ -201,7 +203,7 @@ struct RemoteDirectoryBrowser: View {
             }
             .keyboardShortcut(.defaultAction)
             .disabled(viewModel.selectedPath == nil)
-            .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+            .buttonStyle(.primary)
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.sm)
@@ -217,6 +219,11 @@ struct DirectoryNodeRow: View {
     /// Passed in from the parent that owns `ThemeManager` so this struct
     /// avoids an environment dependency while still using the themed color.
     var accentColor: Color = .accentColor
+    /// Themed danger tint for per-node error markers, injected like
+    /// `accentColor`.
+    let dangerColor: Color
+    /// Themed secondary text, injected like `accentColor`.
+    let secondaryTextColor: Color
     let expandAction: (DirectoryNode) -> Void
 
     private var isSelected: Bool {
@@ -240,8 +247,8 @@ struct DirectoryNodeRow: View {
                     ProgressView()
                         .controlSize(.mini)
                     Text("Loading…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(secondaryTextColor)
                 }
                 .padding(.leading, 4)
             } else if let children = node.children {
@@ -256,8 +263,8 @@ struct DirectoryNodeRow: View {
     private func childContent(_ children: [DirectoryNode]) -> some View {
         if children.isEmpty {
             Text("Empty directory")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(DesignFonts.caption)
+                .foregroundStyle(secondaryTextColor)
                 .padding(.leading, 4)
         } else {
             ForEach(children) { child in
@@ -265,6 +272,8 @@ struct DirectoryNodeRow: View {
                     node: child,
                     selectedPath: $selectedPath,
                     accentColor: accentColor,
+                    dangerColor: dangerColor,
+                    secondaryTextColor: secondaryTextColor,
                     expandAction: expandAction
                 )
             }
@@ -273,17 +282,19 @@ struct DirectoryNodeRow: View {
 
     private var nodeLabel: some View {
         HStack(spacing: 6) {
+            // Folder tint follows the theme accent (same role as
+            // `ThemeManager.fileIconTint(.folder)`), via the injected color.
             Image(systemName: "folder.fill")
-                .foregroundStyle(.blue)
-                .font(.system(size: 13))
+                .foregroundStyle(accentColor)
+                .font(DesignFonts.glyph(13, weight: .regular))
             Text(node.name)
                 .lineLimit(1)
-                .font(.system(size: 13))
+                .font(DesignFonts.body)
 
             if let error = node.error {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red.opacity(0.7))
-                    .font(.system(size: 11))
+                    .foregroundStyle(dangerColor)
+                    .font(DesignFonts.glyph(11, weight: .regular))
                     .help(error)
             }
         }
@@ -292,7 +303,7 @@ struct DirectoryNodeRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                 .fill(isSelected ? accentColor.opacity(0.2) : Color.clear)
         )
         .onTapGesture {

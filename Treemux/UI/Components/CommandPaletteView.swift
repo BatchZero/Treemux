@@ -30,30 +30,34 @@ struct CommandPaletteView: View {
 
     var body: some View {
         ZStack {
-            // Backdrop
-            Color.black.opacity(0.35)
+            // Scrim (spec §5.8): lighter than the old 0.35 so the terminal
+            // stays readable behind the opaque palette card.
+            Color.black.opacity(0.2)
                 .ignoresSafeArea()
                 .onTapGesture { isPresented = false }
 
             VStack(spacing: 0) {
-                // Search field
-                HStack(spacing: 10) {
+                // Search field: 48pt tall, 15pt SF, inset 12 / 24 / 12.
+                HStack(spacing: Spacing.p8) {
                     Image(systemName: "command")
+                        .font(DesignFonts.glyph(16))
                         .foregroundStyle(theme.textMuted)
+                        .frame(width: 20, height: 20)
                     TextField(
                         "Search commands…",
                         text: $query
                     )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(DesignFonts.searchField)
                     .focused($isSearchFocused)
                     .onSubmit { executeSelected() }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.horizontal, Spacing.p24)
+                .padding(.vertical, Spacing.p12)
+                .frame(minHeight: 48)
 
                 Divider()
-                    .overlay(theme.dividerColor)
+                    .overlay(theme.hairlineColor)
 
                 // Results list
                 ScrollView {
@@ -61,10 +65,10 @@ struct CommandPaletteView: View {
                         let filtered = filteredCommands
                         if filtered.isEmpty {
                             Text("No matching commands")
-                                .font(.system(size: 12))
+                                .font(DesignFonts.callout)
                                 .foregroundStyle(theme.textMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
+                                .padding(Spacing.p16)
                         } else {
                             ForEach(Array(filtered.enumerated()), id: \.element.id) { index, command in
                                 CommandRow(
@@ -79,18 +83,22 @@ struct CommandPaletteView: View {
                             }
                         }
                     }
-                    .padding(8)
+                    .padding(Spacing.p8)
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: 420)
             }
-            .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            // Opaque card: `raised` fill + 1pt `borderStrong` + popover shadow.
+            // Rows sit in an 8pt list inset so their r8 is concentric with r16.
+            // The open/close transition is owned by WindowCommandHost.
+            .background(theme.raisedColor)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(theme.dividerColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
+                    .strokeBorder(theme.borderStrongColor, lineWidth: 1)
             )
-            .frame(width: 520)
-            .padding(.top, 60)
+            .shadow(color: Shadow.popover.color, radius: Shadow.popover.radius, y: Shadow.popover.y)
+            .frame(width: 560)
+            .padding(.top, 64)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .onAppear {
@@ -220,42 +228,76 @@ struct CommandPaletteView: View {
 
 // MARK: - Command Row
 
+/// One palette row (spec §4.1 / §5.8): 36pt single-line / 40pt two-line,
+/// r8 selection fill inset 12 horizontally, 16pt glyph in a 20pt tile,
+/// 13pt title + 11pt subtitle, kbd caps on the trailing edge.
 private struct CommandRow: View {
     let command: PaletteCommand
     let isSelected: Bool
     let theme: ThemeManager
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.p8) {
             Image(systemName: command.icon)
-                .font(.system(size: 13))
+                .font(DesignFonts.glyph(16))
                 .foregroundStyle(isSelected ? theme.accentColor : theme.textSecondary)
-                .frame(width: 20)
+                .frame(width: 20, height: 20)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.p2) {
                 Text(LocalizedStringKey(command.title))
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .font(DesignFonts.body)
+                    .foregroundStyle(theme.textPrimary)
                 if let subtitle = command.subtitle {
                     Text(LocalizedStringKey(subtitle))
-                        .font(.system(size: 10))
-                        .foregroundStyle(theme.textMuted)
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textSecondary)
                 }
             }
 
             Spacer()
 
             if let shortcut = command.shortcut {
-                Text(shortcut)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(theme.textMuted)
+                ShortcutKeyCaps(shortcut: shortcut, theme: theme)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.p12)
+        .padding(.vertical, Spacing.p4)
+        .frame(minHeight: command.subtitle == nil ? 36 : 40)
         .background(
-            isSelected ? theme.accentColor.opacity(0.12) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 6)
+            // Selected row: `accentContainer` fill (spec §2.8); the icon above
+            // switches to `accent`. No hover state exists for palette rows.
+            RoundedRectangle(cornerRadius: Radius.md)
+                .fill(isSelected ? theme.accentContainerColor : Color.clear)
         )
         .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Shortcut Key Caps
+
+/// kbd badge (spec §5.4): one cap per key, 16pt tall, r4, `control` fill with
+/// a 0.5pt `hairline` stroke, 10pt mono `textSecondary` glyph.
+private struct ShortcutKeyCaps: View {
+    let shortcut: String
+    let theme: ThemeManager
+
+    var body: some View {
+        HStack(spacing: Spacing.p2) {
+            ForEach(Array(shortcut.enumerated()), id: \.offset) { _, key in
+                Text(String(key))
+                    .font(DesignFonts.dataMicro)
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, Spacing.p4)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.xs)
+                            .fill(theme.controlColor)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.xs)
+                            .strokeBorder(theme.hairlineColor, lineWidth: 0.5)
+                    )
+            }
+        }
     }
 }

@@ -5,10 +5,13 @@
 import SwiftUI
 
 /// Horizontal bar of sub-tabs inside a file-browser tab. Each entry corresponds
-/// to a `SubTabRuntime` on the controller. Active tab gets a bottom accent
-/// stripe; preview (unpinned) tabs render their title in italic. Hover reveals
-/// a close affordance; right-click exposes copy-path and close-set commands;
-/// drag reorders.
+/// to a `SubTabRuntime` on the controller. Tabs are chips (design spec §5.2):
+/// transparent by default, a `hover` fill while hovered, and a `selected` fill
+/// on the active tab — no underline. Preview (unpinned) tabs render their title
+/// in italic. Hover reveals a close affordance; right-click exposes copy-path
+/// and close-set commands; drag reorders.
+///
+/// The 1pt bottom hairline is applied by the host (`FileViewerPanelView`).
 struct FileSubTabBarView: View {
     @Environment(ThemeManager.self) private var theme
     let controller: FileBrowserTabController
@@ -23,7 +26,7 @@ struct FileSubTabBarView: View {
         TabBarLayout.uniformWidth(
             viewport: viewportWidth,
             tabCount: controller.subTabs.count,
-            reservedChrome: Spacing.xs * 2,
+            reservedChrome: Spacing.p8 * 2,
             minWidth: TabBarLayout.minTabWidth,
             maxWidth: TabBarLayout.maxTabWidth
         )
@@ -33,7 +36,7 @@ struct FileSubTabBarView: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 1) {
+            HStack(spacing: Spacing.p2) {
                 ForEach(controller.subTabs) { tab in
                     SubTabButton(
                         tab: tab,
@@ -62,7 +65,7 @@ struct FileSubTabBarView: View {
                     ))
                 }
             }
-            .padding(.horizontal, Spacing.xs)
+            .padding(.horizontal, Spacing.p8)
             .background(
                 GeometryReader { g in
                     Color.clear.preference(key: TabBarContentWidthKey.self, value: g.size.width)
@@ -89,7 +92,7 @@ struct FileSubTabBarView: View {
             }
         )
         .frame(height: 32)
-        .background(theme.tabBarBackground)
+        .background(theme.paneBackground)
     }
 
     private func dirtyState(for tab: SubTabRuntime) -> Bool {
@@ -124,7 +127,7 @@ private struct SubTabDropDelegate: DropDelegate {
               from != targetID,
               let i = controller.subTabs.firstIndex(where: { $0.id == from }),
               let j = controller.subTabs.firstIndex(where: { $0.id == targetID }) else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(Motion.reorder) {
             controller.reorderSubTabs(
                 from: IndexSet(integer: i),
                 to: j > i ? j + 1 : j
@@ -139,6 +142,8 @@ private struct SubTabDropDelegate: DropDelegate {
 
 // MARK: - Sub-tab button
 
+/// A 22pt chip (r6 continuous). Selected = `selected` fill + medium `textPrimary`
+/// title; hover = `hover` fill; no accent stripe.
 private struct SubTabButton: View {
     @Environment(ThemeManager.self) private var theme
     let tab: SubTabRuntime
@@ -155,16 +160,21 @@ private struct SubTabButton: View {
     let onCloseOthers: () -> Void
     let onCloseAll: () -> Void
 
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.sm, style: .continuous) }
+
+    /// Close affordance is revealed on hover and stays visible on the active chip.
+    private var showsClose: Bool { isHovered || isActive }
+
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.p4) {
                 Image(systemName: iconName)
-                    .font(.system(size: 11))
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .font(DesignFonts.glyph(11))
+                    .foregroundStyle(isActive ? theme.textPrimary : theme.textSecondary)
                 Text(URL(fileURLWithPath: tab.path).lastPathComponent)
-                    .font(.system(size: 11, weight: isActive ? .semibold : .regular))
+                    .font(isActive ? DesignFonts.dataLayer(size: 12, weight: .medium) : DesignFonts.dataRow)
                     .italic(!tab.isPinned)
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .foregroundStyle(isActive ? theme.textPrimary : theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,27 +183,37 @@ private struct SubTabButton: View {
                         .fill(theme.accentColor)
                         .frame(width: 5, height: 5)
                 }
-                if isHovered || isActive {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14, height: 14)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Color.clear.frame(width: 14, height: 14)
+                // Close button: always laid out (14pt frame, 18pt hit area) so the
+                // title width never shifts; an invisible button must not eat clicks.
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(DesignFonts.glyph(10, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(width: 14, height: 14)
+                        .contentShape(Rectangle().inset(by: -2))
+                }
+                .buttonStyle(.plain)
+                .opacity(showsClose ? 1 : 0)
+                .allowsHitTesting(showsClose)
+                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+            }
+            .padding(.horizontal, Spacing.p8)
+            .frame(height: 22)
+            .background {
+                // Both fills are always rendered; only opacity animates (spec §2.3).
+                // The hover layer is suppressed on the active chip so the two
+                // overlays never stack.
+                ZStack {
+                    shape
+                        .fill(theme.selectedColor)
+                        .opacity(isActive ? 1 : 0)
+                    shape
+                        .fill(theme.hoverColor)
+                        .opacity(isHovered && !isActive ? 1 : 0)
+                        .animation(Motion.hoverAnimation(isHovered), value: isHovered)
                 }
             }
-            .padding(.horizontal, Spacing.xs)
-            .padding(.vertical, Spacing.xxs)
-            .background(
-                isActive ? AnyShapeStyle(theme.sidebarSelection)
-                : isHovered ? AnyShapeStyle(theme.textPrimary.opacity(0.06))
-                : AnyShapeStyle(Color.clear)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: Radius.xs))
-            .tabAccentIndicator(theme.accentColor, active: isActive, inset: Spacing.xxs)
+            .clipShape(shape)
         }
         .buttonStyle(.plain)
         .frame(width: width)

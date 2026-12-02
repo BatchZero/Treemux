@@ -98,7 +98,9 @@ final class ShellSession: Identifiable {
     private let surfaceController: ManagedTerminalSessionSurfaceController
     @ObservationIgnored private let shellPIDResolver: (String) async -> Int32?
     @ObservationIgnored private var launchConfiguration: TerminalLaunchConfiguration
-    @ObservationIgnored private var isFocusedInWorkspace = false
+    /// Tracked (not ignored) so `TerminalPaneView` can draw the focus ring on
+    /// the pane that currently owns keyboard focus.
+    private(set) var isFocusedInWorkspace = false
     @ObservationIgnored private var reconnectBackend: SessionBackendConfiguration?
     @ObservationIgnored private var pendingInitialLaunchBackend: SessionBackendConfiguration?
     @ObservationIgnored private var activeLaunchBackend: SessionBackendConfiguration?

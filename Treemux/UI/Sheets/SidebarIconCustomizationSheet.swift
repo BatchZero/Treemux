@@ -22,16 +22,16 @@ struct SidebarIconEditorCard: View {
                 SidebarItemIconView(icon: icon, size: 26)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(DesignFonts.sectionTitle)
                     if let subtitle {
                         Text(subtitle)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .font(DesignFonts.caption)
+                            .foregroundStyle(theme.textSecondary)
                     }
                 }
                 Spacer()
                 Button("Random") { icon = randomizer() }
-                    .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                    .buttonStyle(.secondary)
             }
 
             // Row 2: Symbol picker dropdown
@@ -52,13 +52,13 @@ struct SidebarIconEditorCard: View {
             // Row 4: Palette grid
             VStack(alignment: .leading, spacing: 8) {
                 Text("Palette")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(DesignFonts.chromeStrong)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 8)], spacing: 8) {
                     ForEach(SidebarIconPalette.allCases) { palette in
                         Button {
                             icon.palette = palette
                         } label: {
-                            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                                 .fill(
                                     LinearGradient(
                                         colors: [palette.descriptor.gradientStart, palette.descriptor.gradientEnd],
@@ -67,7 +67,7 @@ struct SidebarIconEditorCard: View {
                                     )
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                                         .stroke(
                                             icon.palette == palette ? theme.accentColor : palette.descriptor.border,
                                             lineWidth: icon.palette == palette ? 2 : 1
@@ -82,7 +82,7 @@ struct SidebarIconEditorCard: View {
             }
         }
         .padding(Spacing.sm)
-        .background(theme.sidebarSelection.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .background(theme.controlColor, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
     }
 }
 
@@ -108,7 +108,7 @@ struct SidebarIconCustomizationSheet: View {
 
             Text(title)
                 .font(DesignFonts.chromeCaption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary)
 
             SidebarIconEditorCard(
                 title: "Icon",
@@ -123,16 +123,16 @@ struct SidebarIconCustomizationSheet: View {
                     store.resetSidebarIcon(for: request.target)
                     dismiss()
                 }
-                .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                .buttonStyle(.secondary)
                 Button("Cancel") {
                     dismiss()
                 }
-                .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor))
+                .buttonStyle(.secondary)
                 Button("Save") {
                     store.updateSidebarIcon(icon, for: request.target)
                     dismiss()
                 }
-                .buttonStyle(UtilityButtonStyle(tint: theme.textSecondary, activeTint: theme.accentColor, border: theme.dividerColor, fill: theme.accentColor, onFill: theme.onAccentColor))
+                .buttonStyle(.primary)
             }
         }
         .padding(Spacing.lg)

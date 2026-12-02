@@ -211,7 +211,7 @@ private struct FileTreeToolbar: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(URL(fileURLWithPath: controller.rootPath).lastPathComponent)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(DesignFonts.chromeStrong)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
@@ -253,14 +253,14 @@ private struct FileTreeToolbar: View {
                 .buttonStyle(.plain)
                 .help(LocalizedStringKey("Toggle Hidden Files"))
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Spacing.p8)
             .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .fill(isRootUploadTargeted ? theme.accentColor.opacity(0.10) : Color.clear)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(
                         isRootUploadTargeted ? theme.accentColor : Color.clear,
                         lineWidth: 1.5
@@ -282,11 +282,11 @@ private struct FileTreeToolbar: View {
     private var searchRow: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 10))
+                .font(DesignFonts.glyph(10, weight: .regular))
                 .foregroundStyle(theme.textMuted)
             TextField(LocalizedStringKey("Search"), text: $controller.searchQuery)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11))
+                .font(DesignFonts.caption)
                 .focused(searchFocused)
                 .onSubmit { Task { await controller.performRecursiveSearch() } }
             if !controller.searchQuery.isEmpty {
@@ -294,7 +294,7 @@ private struct FileTreeToolbar: View {
                     controller.clearSearch()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 10))
+                        .font(DesignFonts.glyph(10, weight: .regular))
                         .foregroundStyle(theme.textMuted)
                 }
                 .buttonStyle(.plain)
@@ -311,29 +311,29 @@ private struct FileTreeToolbar: View {
             Text(controller.isRemote
                  ? LocalizedStringKey("Press ⏎ to search the server")
                  : LocalizedStringKey("Press ⏎ to search all files"))
-                .font(.system(size: 10))
-                .foregroundStyle(theme.textMuted)
+                .font(DesignFonts.footnote)
+                .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
         }
         if controller.isSearching {
             Text(LocalizedStringKey("Searching…"))
-                .font(.system(size: 10))
-                .foregroundStyle(theme.textMuted)
+                .font(DesignFonts.footnote)
+                .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
         } else if controller.showingRecursiveResults {
             Text(controller.searchResults.isEmpty
                  ? LocalizedStringKey("No matches")
                  : LocalizedStringKey("\(controller.searchResults.count) matches"))
-                .font(.system(size: 10))
-                .foregroundStyle(theme.textMuted)
+                .font(DesignFonts.footnote)
+                .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
         }
         if let err = controller.searchError {
             Text(err)
-                .font(.system(size: 10))
+                .font(DesignFonts.footnote)
                 .foregroundStyle(theme.dangerColor)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
@@ -344,6 +344,7 @@ private struct FileTreeToolbar: View {
 
 private struct FileTreeErrorBanner: View {
     let controller: FileBrowserTabController
+    @Environment(ThemeManager.self) private var theme
     @State private var password: String = ""
 
     var body: some View {
@@ -352,9 +353,9 @@ private struct FileTreeErrorBanner: View {
             case .generic(let message):
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(theme.warningColor)
                     Text(message)
-                        .font(.system(size: 11))
+                        .font(DesignFonts.caption)
                         .lineLimit(2)
                     Spacer()
                     Button(LocalizedStringKey("Retry")) {
@@ -362,17 +363,17 @@ private struct FileTreeErrorBanner: View {
                     }
                     .controlSize(.small)
                 }
-                .padding(8)
+                .padding(Spacing.p8)
                 .background(.thickMaterial)
 
             case .needsPassword(let host):
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: "lock")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(theme.warningColor)
                         Text(String.localizedStringWithFormat(
                             String(localized: "Cannot connect to %@", bundle: L10n.bundle), host))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(DesignFonts.chrome(size: 11, weight: .medium))
                     }
                     HStack(spacing: 6) {
                         SecureField(LocalizedStringKey("Enter Password"), text: $password)
@@ -387,7 +388,7 @@ private struct FileTreeErrorBanner: View {
                         .disabled(password.isEmpty)
                     }
                 }
-                .padding(8)
+                .padding(Spacing.p8)
                 .background(.thickMaterial)
 
             case .none:
@@ -461,7 +462,7 @@ private struct FileTreeRow: View, Equatable {
             }
             if node.isExpandableDirectory {
                 Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(DesignFonts.glyph(10, weight: .semibold))
                     .foregroundStyle(theme.textMuted)
                     .frame(width: 12)
             } else {
@@ -484,23 +485,33 @@ private struct FileTreeRow: View, Equatable {
                 .truncationMode(.middle)
             if let error = row.symlinkError {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
+                    .font(DesignFonts.glyph(10, weight: .regular))
                     .foregroundStyle(theme.dangerColor)
                     .help(error)
             }
             Spacer()
         }
         .frame(height: density.rowHeight)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.p8)
+        // Always-rendered layers with opacity-driven state so the hover fade
+        // interpolates linearly (spec §2.3): hover beneath, selection above,
+        // drop-target tint on top. The 2.5pt leading bar is untouched.
         .background(
-            RoundedRectangle(cornerRadius: 4)
-                .fill(isUploadTargeted ? theme.accentColor.opacity(0.10)
-                      : row.isSelected ? theme.sidebarSelection
-                      : isHovered ? theme.textPrimary.opacity(0.06)
-                      : Color.clear)
+            ZStack {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .fill(theme.hoverColor)
+                    .opacity(isHovered && !row.isSelected ? 1 : 0)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .fill(theme.selectedColor)
+                    .opacity(row.isSelected ? 1 : 0)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .fill(theme.accentColor.opacity(0.10))
+                    .opacity(isUploadTargeted ? 1 : 0)
+            }
+            .animation(Motion.hoverAnimation(isHovered), value: isHovered)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .stroke(
                     isUploadTargeted ? theme.accentColor : Color.clear,
                     lineWidth: 1.5
@@ -618,10 +629,10 @@ private struct FileTreeRow: View, Equatable {
 
     private func color(for status: FileStatus) -> Color {
         switch status {
-        case .untracked: return .gray
-        case .modified, .renamed(_): return .orange
-        case .added: return .green
-        case .deleted: return .red
+        case .untracked: return theme.textSecondary
+        case .modified, .renamed(_): return theme.warningColor
+        case .added: return theme.successColor
+        case .deleted: return theme.dangerColor
         }
     }
 }
@@ -666,7 +677,7 @@ private struct FileTransferProgressView: View {
                 Int64(coordinator.summary.failedItems)
             ))
                 .font(DesignFonts.dataLayer(size: 10))
-                .foregroundStyle(theme.textMuted)
+                .foregroundStyle(theme.textSecondary)
         }
         .padding(10)
         .background(theme.paneBackground)
@@ -744,11 +755,11 @@ private struct LoadMoreRow: View {
                         .padding(.trailing, 13)
                 }
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.glyph(11, weight: .regular))
+                    .foregroundStyle(theme.textSecondary)
                 Text(LocalizedStringKey("Load more"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(DesignFonts.caption)
+                    .foregroundStyle(theme.textSecondary)
                 Spacer()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -804,7 +815,7 @@ private struct NewEntryEditorRow: View {
             .padding(.horizontal, 8)
             if let err = controller.newEntryDraft?.errorMessage {
                 Text(err)
-                    .font(.system(size: 10))
+                    .font(DesignFonts.footnote)
                     .foregroundStyle(theme.dangerColor)
                     .padding(.leading, CGFloat(depth) * 14 + 40)
             }

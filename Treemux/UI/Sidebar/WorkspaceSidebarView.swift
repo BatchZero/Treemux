@@ -21,6 +21,7 @@ struct WorkspaceSidebarView: View {
 
     // Open project sheet state
     @State private var showOpenProjectSheet = false
+    @State private var isOpenProjectHovered = false
 
     var body: some View {
         @Bindable var store = store
@@ -44,20 +45,37 @@ struct WorkspaceSidebarView: View {
                 }
             )
 
-            // Bottom bar with "Open Project" button
-            Divider()
+            // Bottom bar (44pt): hairline + a full-width row button that
+            // lights up on hover, aligned with the outline rows above it.
+            Rectangle()
+                .fill(theme.hairlineColor)
+                .frame(height: 1)
             Button {
                 showOpenProjectSheet = true
             } label: {
-                HStack {
+                HStack(spacing: Spacing.p8) {
                     Image(systemName: "plus.circle")
+                        .font(DesignFonts.glyph(13))
                     Text("Open Project...")
+                        .font(DesignFonts.body)
                 }
+                .foregroundStyle(theme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, Spacing.p8)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(theme.hoverColor)
+                        .opacity(isOpenProjectHovered ? 1 : 0)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             }
             .buttonStyle(.plain)
+            .onHover { isOpenProjectHovered = $0 }
+            .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
+            .padding(.horizontal, Spacing.p8)
+            .padding(.vertical, Spacing.p8)
+            .help("Open Project...")
         }
         .background(theme.sidebarBackground)
         // Rename alert

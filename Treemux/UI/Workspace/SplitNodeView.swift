@@ -24,6 +24,11 @@ struct SplitNodeView: View {
     @State private var draggedPaneID: UUID?
     @State private var dropTarget: PaneDropTarget?
 
+    private var isSplit: Bool {
+        if case .split = node { return true }
+        return false
+    }
+
     var body: some View {
         Group {
             if let zoomedID = sessionController.zoomedPaneID {
@@ -38,7 +43,9 @@ struct SplitNodeView: View {
                     node: node,
                     onClosePane: onClosePane,
                     draggedPaneID: $draggedPaneID,
-                    dropTarget: $dropTarget
+                    dropTarget: $dropTarget,
+                    // Panes only need a focus ring when there is more than one.
+                    showsFocusRing: isSplit
                 )
             }
         }
@@ -53,6 +60,7 @@ private struct SplitNodeBranchView: View {
     var onClosePane: (UUID) -> Void
     @Binding var draggedPaneID: UUID?
     @Binding var dropTarget: PaneDropTarget?
+    var showsFocusRing: Bool = false
 
     @ViewBuilder
     var body: some View {
@@ -63,7 +71,8 @@ private struct SplitNodeBranchView: View {
                 sessionController: sessionController,
                 onClosePane: onClosePane,
                 draggedPaneID: $draggedPaneID,
-                dropTarget: $dropTarget
+                dropTarget: $dropTarget,
+                showsFocusRing: showsFocusRing
             )
         case .split(let splitNode):
             GeometryReader { geometry in
@@ -74,7 +83,8 @@ private struct SplitNodeBranchView: View {
 
     @ViewBuilder
     private func splitBody(_ split: PaneSplitNode, in size: CGSize) -> some View {
-        let dividerThickness: CGFloat = 6
+        // Single source of truth: the layout reserves exactly what the divider draws.
+        let dividerThickness = SplitDivider.thickness
         let clampedFraction = split.clampedFraction
 
         if split.axis == .horizontal {
@@ -126,7 +136,8 @@ private struct SplitNodeBranchView: View {
             node: child,
             onClosePane: onClosePane,
             draggedPaneID: $draggedPaneID,
-            dropTarget: $dropTarget
+            dropTarget: $dropTarget,
+            showsFocusRing: showsFocusRing
         )
     }
 }
@@ -137,6 +148,7 @@ private struct PaneDropHostView: View {
     var onClosePane: (UUID) -> Void
     @Binding var draggedPaneID: UUID?
     @Binding var dropTarget: PaneDropTarget?
+    var showsFocusRing: Bool = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -160,7 +172,8 @@ private struct PaneDropHostView: View {
                     item: paneID.uuidString as NSString,
                     typeIdentifier: PaneDragPasteboard.type.identifier
                 )
-            }
+            },
+            showsFocusRing: showsFocusRing
         )
         .onDrop(of: [PaneDragPasteboard.type], delegate: PaneDropDelegate(
             targetPaneID: paneID,
@@ -254,13 +267,14 @@ private struct PaneDropPreview: View {
         GeometryReader { geometry in
             switch zone {
             case .center:
-                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .fill(theme.accentColor.opacity(0.08))
                     .overlay {
-                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                            .strokeBorder(theme.accentColor, lineWidth: 2)
+                        // Concentric with the pane card: r12 outer − 4pt inset = r8.
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                            .strokeBorder(theme.accentColor, lineWidth: 1.5)
                     }
-                    .padding(Spacing.xxs)
+                    .padding(Spacing.p4)
             case .left:
                 HStack(spacing: 0) {
                     Rectangle()

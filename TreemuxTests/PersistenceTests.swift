@@ -11,7 +11,7 @@ final class PersistenceTests: XCTestCase {
     func testAppSettingsDefaultValues() {
         let settings = AppSettings()
         XCTAssertEqual(settings.language, "system")
-        XCTAssertEqual(settings.activeThemeID, "treemux-dark")
+        XCTAssertEqual(settings.appearance, .light, "light is the product default")
         XCTAssertTrue(settings.startup.restoreLastSession)
         XCTAssertEqual(settings.defaultLocalTerminalIcon, .localTerminalDefault)
     }
@@ -19,11 +19,74 @@ final class PersistenceTests: XCTestCase {
     func testAppSettingsCodableRoundTrip() throws {
         var settings = AppSettings()
         settings.language = "zh-Hans"
-        settings.activeThemeID = "treemux-light"
+        settings.appearance = .dark
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
         XCTAssertEqual(decoded.language, "zh-Hans")
-        XCTAssertEqual(decoded.activeThemeID, "treemux-light")
+        XCTAssertEqual(decoded.appearance, .dark)
+    }
+
+    // MARK: - AppearanceMode
+
+    func testAppearanceModeRoundTripsThroughAppSettingsJSON() throws {
+        XCTAssertEqual(AppearanceMode.allCases, [.light, .dark, .system])
+        for mode in AppearanceMode.allCases {
+            var settings = AppSettings()
+            settings.appearance = mode
+            let data = try JSONEncoder().encode(settings)
+            let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+            XCTAssertEqual(decoded.appearance, mode, "\(mode.rawValue) must round-trip")
+        }
+    }
+
+    func testAppearanceModeRawValuesAreStable() {
+        XCTAssertEqual(AppearanceMode.light.rawValue, "light")
+        XCTAssertEqual(AppearanceMode.dark.rawValue, "dark")
+        XCTAssertEqual(AppearanceMode.system.rawValue, "system")
+        XCTAssertEqual(AppearanceMode.system.themeAppearance, nil)
+        XCTAssertEqual(AppearanceMode.light.themeAppearance, .light)
+        XCTAssertEqual(AppearanceMode.dark.themeAppearance, .dark)
+    }
+
+    func testLegacyThemeIDAndSystemAppearanceDecodeToLight() throws {
+        // Settings written before the visual refresh carried a theme id and an
+        // ignored "system" string. The old default was dark, but it cannot be
+        // told apart from an explicit choice, so a legacy file lands on light.
+        let json = #"{"activeThemeID":"treemux-dark","appearance":"system"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: json)
+        XCTAssertEqual(decoded.appearance, .light)
+    }
+
+    func testLegacyThemeIDResetsAnyAppearanceToLight() throws {
+        let json = #"{"activeThemeID":"treemux-light","appearance":"dark"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: json)
+        XCTAssertEqual(decoded.appearance, .light)
+    }
+
+    func testDarkAppearanceWithoutLegacyKeyDecodesToDark() throws {
+        let json = #"{"appearance":"dark"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: json)
+        XCTAssertEqual(decoded.appearance, .dark)
+    }
+
+    func testUnknownOrMissingAppearanceFallsBackToLight() throws {
+        for json in [#"{"appearance":"sepia"}"#, "{}"] {
+            let decoded = try JSONDecoder().decode(AppSettings.self, from: json.data(using: .utf8)!)
+            XCTAssertEqual(decoded.appearance, .light, json)
+        }
+    }
+
+    func testEncodedSettingsDoNotWriteTheLegacyThemeID() throws {
+        var settings = AppSettings()
+        settings.appearance = .dark
+        let data = try JSONEncoder().encode(settings)
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(json.contains("activeThemeID"), "the legacy key must never be re-encoded")
+        guard let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return XCTFail("encoded AppSettings was not a JSON object")
+        }
+        XCTAssertNil(dict["activeThemeID"])
+        XCTAssertEqual(dict["appearance"] as? String, "dark")
     }
 
     func testTreemuxStateDirectoryName() {

@@ -357,7 +357,7 @@ final class WindowManagerTests: XCTestCase {
         workspace.tabs = []
         workspace.activeTabID = nil
         store.workspaces = [workspace]
-        let theme = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
         let root = SingleWorkspaceWindowView(workspace: workspace)
             .environment(store)
             .environment(theme)
@@ -391,7 +391,7 @@ final class WindowManagerTests: XCTestCase {
         )
         workspace.worktrees = [worktree, siblingWorktree]
         store.workspaces = [workspace]
-        let theme = ThemeManager(activeThemeID: store.settings.activeThemeID)
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
         let root = DetachedRootView(
             ref: .worktree(workspaceID: workspace.id, worktreeID: worktree.id)
         )
