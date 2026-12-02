@@ -11,23 +11,32 @@ import CoreGraphics
 /// effective PPI.
 ///
 /// Formula:
-///     finalFontSize = clamp(round((BASE + offset) × currentPPI / REF_PPI), 6, 72)
+///     finalFontSize = clamp(round((BASE + offset) × currentPPI / REF_PPI), POINT_RANGE)
 ///
-/// `BASE` and `REF_PPI` are source-code constants — the user only ever supplies
-/// an integer `offset`. Anchoring on a fixed reference PPI lets the absolute
-/// "pt" value stay an implementation detail; the offset alone is what gets
-/// persisted and exposed to the user.
+/// `BASE`, `REF_PPI` and `POINT_RANGE` are source-code constants — the user
+/// only ever supplies an integer `offset`. Anchoring on a fixed reference PPI
+/// lets the absolute "pt" value stay an implementation detail; the offset
+/// alone is what gets persisted and exposed to the user.
 enum AdaptiveFontSizeCalculator {
-    static let base: Int = 14
+    /// Rendered size at offset 0 on a reference-PPI display.
+    static let base: Int = 11
     static let referencePPI: CGFloat = 109
-    static let offsetRange: ClosedRange<Int> = -8 ... 36
+    /// User-adjustable offset span. The lower bound lands exactly on
+    /// `pointRange.lowerBound` at reference PPI (11 − 10 = 1) so the slider has
+    /// no dead steps at the bottom; the upper bound keeps the historical 50pt
+    /// maximum (11 + 39 = 50).
+    static let offsetRange: ClosedRange<Int> = -10 ... 39
+    /// Hard bounds applied after PPI scaling. The floor matches Ghostty's own
+    /// minimum (`set_font_size` clamps to 1pt), so the value shown in Settings
+    /// never diverges from what the surface actually renders.
+    static let pointRange: ClosedRange<Int> = 1 ... 72
 
     /// Pure formula — used for tests and when PPI is already known.
     static func fontSize(forPPI ppi: CGFloat, offset: Int) -> Int {
         let clamped = clampOffset(offset)
         let raw = CGFloat(base + clamped) * ppi / referencePPI
         let rounded = Int(raw.rounded())
-        return max(6, min(72, rounded))
+        return max(pointRange.lowerBound, min(pointRange.upperBound, rounded))
     }
 
     /// Runtime convenience — falls back to `referencePPI` when the screen has no

@@ -248,28 +248,41 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.cursorStyle, "bar")
     }
 
-    func testTerminalSettings_decodesLegacyFontSize_18_toOffset4() throws {
+    func testTerminalSettings_decodesLegacyFontSize_18_toOffset7() throws {
+        // Legacy key was an absolute point size; 18 − base(11) = 7.
         let json = #"{"defaultShell":"/bin/zsh","fontSize":18,"cursorStyle":"bar"}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(TerminalSettings.self, from: json)
-        XCTAssertEqual(decoded.fontSizeOffset, 4)
+        XCTAssertEqual(decoded.fontSizeOffset, 7)
     }
 
-    func testTerminalSettings_decodesLegacyFontSize_8_toOffsetMinus6() throws {
+    func testTerminalSettings_decodesLegacyFontSize_8_toOffsetMinus3() throws {
         let json = #"{"fontSize":8}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(TerminalSettings.self, from: json)
-        XCTAssertEqual(decoded.fontSizeOffset, -6)
+        XCTAssertEqual(decoded.fontSizeOffset, -3)
+    }
+
+    func testTerminalSettings_legacyMigration_preservesRenderedPointSize() throws {
+        // The whole point of migrating against the *current* base: a legacy user
+        // who picked 18pt must still render 18pt at reference PPI afterwards.
+        let json = #"{"fontSize":18}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(TerminalSettings.self, from: json)
+        XCTAssertEqual(
+            AdaptiveFontSizeCalculator.fontSize(forPPI: AdaptiveFontSizeCalculator.referencePPI,
+                                                offset: decoded.fontSizeOffset),
+            18
+        )
     }
 
     func testTerminalSettings_decodesLegacyFontSize_99_clampsToUpperBound() throws {
         let json = #"{"fontSize":99}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(TerminalSettings.self, from: json)
-        XCTAssertEqual(decoded.fontSizeOffset, 36)
+        XCTAssertEqual(decoded.fontSizeOffset, 39)
     }
 
     func testTerminalSettings_decodesLegacyFontSize_0_clampsToLowerBound() throws {
         let json = #"{"fontSize":0}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(TerminalSettings.self, from: json)
-        XCTAssertEqual(decoded.fontSizeOffset, -8)
+        XCTAssertEqual(decoded.fontSizeOffset, -10)
     }
 
     func testTerminalSettings_missingBoth_defaultsToZero() throws {
@@ -298,7 +311,7 @@ final class PersistenceTests: XCTestCase {
         let migrated = try JSONDecoder().decode(TerminalSettings.self, from: legacyJSON)
         let reEncoded = try JSONEncoder().encode(migrated)
         let reDecoded = try JSONDecoder().decode(TerminalSettings.self, from: reEncoded)
-        XCTAssertEqual(reDecoded.fontSizeOffset, 4)
+        XCTAssertEqual(reDecoded.fontSizeOffset, 7)
         XCTAssertEqual(reDecoded, migrated)
         let reEncodedString = String(data: reEncoded, encoding: .utf8) ?? ""
         XCTAssertFalse(reEncodedString.contains("\"fontSize\""), "re-encoded JSON should not reintroduce the legacy fontSize key")
