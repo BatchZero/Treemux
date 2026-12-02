@@ -28,6 +28,9 @@ enum GhosttyTerminalConfig {
     /// background: every palette entry already clears 3.0 on it.
     static let minimumContrast = "3.0"
 
+    /// Inner padding (points) around the terminal grid, on the 4pt grid.
+    static let padding = 8
+
     static func lines(for colors: ThemeTerminalColors, cursorStyle: String, appearance: ThemeAppearance) -> [String] {
         var lines: [String] = []
         lines.append("background = \(GhosttyHex.normalize(colors.background))")
@@ -51,6 +54,11 @@ enum GhosttyTerminalConfig {
             lines.append("palette-harmonious = true")
         }
         lines.append("minimum-contrast = \(minimumContrast)")
+        // Breathing room inside the r12 pane card: without it the first text
+        // line sits under the rounded corner and reads as clipped. 8pt is
+        // the canvas inset the card itself floats in.
+        lines.append("window-padding-x = \(padding)")
+        lines.append("window-padding-y = \(padding)")
         lines.append("cursor-style = \(cursorStyle)")
         return lines
     }

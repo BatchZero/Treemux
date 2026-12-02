@@ -820,3 +820,14 @@ grep -rn -E "\.foregroundStyle\(\.tertiary\)" Treemux  # 期望无输出
 | 12 | 工具栏 "+" 归 trailing（HIG）还是挪到 leading 紧跟侧边栏开关（Rex 手感） | 本文 trailing（HIG） | 1 处 |
 | 13 | `Form .grouped` 背景是否接管为 token（`.scrollContentBackground(.hidden)` + `windowBackground`） | 本次不接管（系统 white/#1e1e1e ≈ raised）；与 Sheets 批次一起评估 | Phase B |
 | 14 | 设置 Sheet 是否可拖拽缩放（`.frame(min:ideal:max:)` 在 `.sheet` 中的行为需实测） | 若不可缩放则固定 720×520 | 1 处 |
+
+---
+
+## 11. 修订记录（实施后）
+
+| 日期 | 修订 | 原因 |
+|---|---|---|
+| 2026-12-02 | **主 Tab 语法改为「中性 raised 胶囊 + 非激活细线」，取消 2pt accent 下划线**：激活 tab = `raised` 填充 r8 + 1px 描边（浅色 `borderStrong`、深色 `hairline`）+ 浅色 `Shadow.selection`；非激活 tab 透明、hover 5% 填充，两个相邻非激活 tab 之间画 1×16pt 细线（浅色 `borderStrong`、深色 `hairline`，hover 任一侧时淡出，不参与布局）；tab 间距 4pt；"+" 紧贴最后一个 tab，溢出滚动时钉在栏尾并加 `window` 渐隐；Tab 栏不再画底线（下方 r12 pane 卡已是边界）。§5.2、§9 #3、§6.2 #13 相应作废 | 实机 2 tab 场景下划线语法失效：两个长 mono 标题仅隔 2pt、激活态只有一条蓝线，用户反馈「都容到一起了」。重新评估后（含外部设计顾问意见）：只在非激活 tab 间画线在 2 tab 时一根线都画不出；卡片 + 蓝线是双重强调且偏 Web 风；raised 胶囊与侧边栏选中面、Tahoe 玻璃胶囊同语言，accent 只剩焦点环 / 主按钮 / 未读铃铛 |
+| 2026-12-02 | 终端 surface 增加 `window-padding-x/y = 8` | r12 白卡内首行文字贴着圆角顶边，读作被裁切 |
+| 2026-12-02 | 侧边栏 `SidebarCellView` 取消裁切后必须显式关闭 `NSHostingView.focusRingType` | 选中面阴影溢出 1pt 被裁（§10 #9）；不裁切后系统键盘焦点环露出，形成蓝环 |
+| 2026-12-02 | `Form .grouped` 画布实测为不透明系统色（浅 #ffffff / 深 #282828），设置页详情列改用 `Color(nsColor: .windowBackgroundColor)`（实测与画布同值），去掉外层 ScrollView 与 4pt 内边距 | 原 `raisedColor` 底在 Form 页面露不出来，深色下头部→内容出现台阶 |

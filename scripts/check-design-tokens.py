@@ -50,7 +50,6 @@ HEX_WHITELIST_FILES = {
     "Treemux/Services/Terminal/Ghostty/TreemuxGhosttyRuntime.swift",
     "Treemux/UI/FileBrowser/TextEditorView.swift",
     "Treemux/UI/FileBrowser/RenderedMarkdownView.swift",
-    "Treemux/UI/Components/TabAccentIndicator.swift",
 }
 HEX_WHITELIST_DIRS = ("Treemux/UI/Theme/",)
 

@@ -308,7 +308,6 @@
 		DE6EAB7D7462C0840364D1F2 /* UnsavedQuitPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83FB54806051215EA124EE47 /* UnsavedQuitPrompt.swift */; };
 		E140A719022E59E56633B434 /* WorkspaceStoreDetachTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71B61720EBB0C01A02B2D18F /* WorkspaceStoreDetachTests.swift */; };
 		E1DE0D95217E95CD1EB1A02D /* FileIconCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B7D707F4CF11D6790D042C0 /* FileIconCatalog.swift */; };
-		E2C72C794E93E57094D67663 /* TabAccentIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36FB4E7DCC3318B7E1832016 /* TabAccentIndicator.swift */; };
 		E72FAED1376EB9235DA523BF /* SSHTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8629D2D5813F897F85840289 /* SSHTarget.swift */; };
 		E7BAC53680D60DCBDFB74EB8 /* HardenedWebContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF482F8A5D19B5272822AEBF /* HardenedWebContent.swift */; };
 		E92F6879AA1ED4C640482B6B /* RenderedMarkdownViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1268822711C015C7535F8B2B /* RenderedMarkdownViewTests.swift */; };
@@ -440,7 +439,6 @@
 		3579E21F95E49A08C0BE1E5F /* RemoteDirectoryBrowserViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDirectoryBrowserViewModel.swift; sourceTree = "<group>"; };
 		366A2C62666B97FE0D91DA48 /* SheetDismisserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetDismisserTests.swift; sourceTree = "<group>"; };
 		366B6078D7723479FB62B851 /* SessionCloseSimplificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionCloseSimplificationTests.swift; sourceTree = "<group>"; };
-		36FB4E7DCC3318B7E1832016 /* TabAccentIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabAccentIndicator.swift; sourceTree = "<group>"; };
 		37636DA8DB467C8F1CA6CDB7 /* FileBrowserTransferEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowserTransferEndpoint.swift; sourceTree = "<group>"; };
 		3791DE3E069CBBE9382CA4BF /* TmuxServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TmuxServiceTests.swift; sourceTree = "<group>"; };
 		383CC60F01FDAD8B71C8EF65 /* EmptyTabStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyTabStateView.swift; sourceTree = "<group>"; };
@@ -899,7 +897,6 @@
 				392FAAD89DE33F2304AC313E /* FieldStyles.swift */,
 				860BE08474960AA84EB76155 /* Hairline.swift */,
 				938EF990581C5D5F78F501BA /* ScrollWheelHorizontalRedirect.swift */,
-				36FB4E7DCC3318B7E1832016 /* TabAccentIndicator.swift */,
 				5C2110A46976203DDBF9D707 /* TerminalHostView.swift */,
 				D42EFEEEC17155AB22FB09A2 /* TreemuxEmptyState.swift */,
 				F740B61C237047793AB2DC4F /* WindowToolbar.swift */,
@@ -1646,7 +1643,6 @@
 				3342176CAA82F4D5A9EA3AC0 /* SplitNodeView.swift in Sources */,
 				385A3EF810559BD598E183D9 /* StoredShortcut.swift in Sources */,
 				7405B7C02F6B819CB0A772E5 /* String+Helpers.swift in Sources */,
-				E2C72C794E93E57094D67663 /* TabAccentIndicator.swift in Sources */,
 				BBCD29138D6A5534C7468092 /* TabBarLayout.swift in Sources */,
 				430EEC769877E62F8575D557 /* TabGrouping.swift in Sources */,
 				44D9A39F7E62E88E88ED2DAD /* TerminalHostView.swift in Sources */,

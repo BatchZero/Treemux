@@ -10,12 +10,16 @@ import SwiftUI
 /// drag-to-reorder. With a single tab the bar also carries the lone pane's
 /// cwd, right after that tab (the pane draws no header of its own).
 ///
-/// Tab grammar (design spec §5.2): tabs are transparent by default, show a
-/// `hover` fill while hovered, and the selected tab is marked by a 2pt accent
-/// underline plus a semibold title — there is no selection fill. The underline
-/// is one floating layer for the whole bar positioned under the selected tab
-/// (see `TabUnderlineOverlay` / `TabAccentIndicator`); tabs are content-adaptive
-/// (see `TabBarLayout`).
+/// Tab grammar (revised 2026-12 after a user review of the 2+ tab case; the
+/// original §5.2 underline-only grammar let neighbouring tabs read as one
+/// strip — see the design doc's amendment note). The bar is transparent on
+/// the window canvas. The selected tab is a neutral raised capsule (`raised`
+/// fill + 1px stroke, soft shadow in the light skin): the same "face"
+/// language as the sidebar selection, so the two levels agree. Inactive tabs
+/// are transparent with a `hover` fill, and a 1×16pt hairline separates two
+/// adjacent inactive tabs (it fades out on hover and never changes layout).
+/// There is no accent underline — blue stays with focus rings, primary
+/// buttons and the unread bell. Tabs are content-adaptive (`TabBarLayout`).
 struct WorkspaceTabBarView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,14 +32,27 @@ struct WorkspaceTabBarView: View {
     @State private var contentWidth: CGFloat = 0
     @State private var scrollPosition = ScrollPosition()
     @State private var liveScrollX: CGFloat = 0
-    @State private var isScrolling = false
-    /// Tab frames reported by each tab; read only by the underline overlay so
-    /// the per-frame writes a strip animation produces never re-evaluate this
-    /// body.
-    @State private var frameStore = TabFrameStore()
+    /// Last overflow decision, so the pinned / inline "+" never flip-flops
+    /// around the threshold (the inline button is part of the measured width).
+    @State private var overflowing = false
 
-    /// Coordinate space shared by the tab frame reports and the underline overlay.
-    private static let coordinateSpace = "TabBar"
+    /// Width of the pinned "+" slot (28pt tile + the strip gap), subtracted
+    /// from the measured strip width when the button sits inside the strip so
+    /// the overflow decision is the same in both positions (no toggling).
+    private static let newTabSlotWidth: CGFloat = 28 + Spacing.p4
+
+    /// True once the tabs alone need more width than the viewport: the strip
+    /// scrolls and the "+" button is pinned at the trailing edge. Computed
+    /// from the measured width minus the inline "+" slot so the decision is
+    /// the same whichever position the button is in.
+    private func tabsOverflow() -> Bool {
+        contentWidth - (overflowing ? 0 : Self.newTabSlotWidth) > viewportWidth + 0.5
+    }
+
+    private func updateOverflow() {
+        let next = tabsOverflow()
+        if next != overflowing { overflowing = next }
+    }
 
     private var groups: (files: [WorkspaceTabStateRecord], shell: [WorkspaceTabStateRecord]) {
         TabGrouping.partition(workspace.tabs) { $0.kind }
@@ -58,24 +75,39 @@ struct WorkspaceTabBarView: View {
         HStack(spacing: 0) {
             tabStrip
 
-            // New tab button ("+"): the icon style supplies the 28pt tile, hover
-            // and pressed overlays; only the glyph size is set here.
-            Button {
-                workspace.createTab()
-            } label: {
-                Image(systemName: "plus")
-                    .font(DesignFonts.glyph(12))
+            if overflowing {
+                // Pinned "+" once the strip scrolls: the icon style supplies the
+                // 28pt tile, hover and pressed overlays. A window-colored fade
+                // in front of it softens the scrolling tabs underneath.
+                newTabButton
+                    .padding(.trailing, Spacing.p8)
+                    .background(alignment: .leading) {
+                        LinearGradient(
+                            colors: [theme.windowBackground.opacity(0), theme.windowBackground],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: Spacing.p16)
+                        .offset(x: -Spacing.p16)
+                    }
             }
-            .buttonStyle(.iconLarge)
-            .help("New Tab (⌘T)")
-            .padding(.trailing, Spacing.p8)
         }
+        // No bottom hairline: the pane card 4pt below (r12 + 1px border) is
+        // the boundary; a second line read as a double rule.
         .frame(height: 36)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(height: 1)
+    }
+
+    /// New tab button ("+"): the icon style supplies the 28pt tile, hover and
+    /// pressed overlays; only the glyph size is set here.
+    private var newTabButton: some View {
+        Button {
+            workspace.createTab()
+        } label: {
+            Image(systemName: "plus")
+                .font(DesignFonts.glyph(12))
         }
+        .buttonStyle(.iconLarge)
+        .help("New Tab (⌘T)")
+        .accessibilityLabel(Text("New Tab"))
     }
 
     // MARK: - Strip
@@ -84,13 +116,13 @@ struct WorkspaceTabBarView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             AdaptiveTabBarLayout(
                 availableWidth: viewportWidth - Spacing.p8 * 2,
-                spacing: Spacing.p2
+                spacing: Spacing.p4
             ) {
                 if !groups.files.isEmpty {
                     if showsGroupEyebrows {
                         groupIcon("folder", "Files")
                     }
-                    ForEach(groups.files) { tab in tabItem(tab) }
+                    tabGroup(groups.files)
                 }
                 if showsGroupEyebrows {
                     groupHairline
@@ -99,7 +131,12 @@ struct WorkspaceTabBarView: View {
                     if showsGroupEyebrows {
                         groupIcon("terminal", "Shell")
                     }
-                    ForEach(groups.shell) { tab in tabItem(tab) }
+                    tabGroup(groups.shell)
+                }
+                // Inline "+" right after the last tab; pinned at the trailing
+                // edge by `body` once the strip overflows.
+                if !overflowing {
+                    newTabButton.layoutValue(key: TabBarItemKey.self, value: false)
                 }
                 if let tab = singlePaneTab, let path = singlePaneInfo(for: tab).path {
                     cwdLabel(path)
@@ -118,16 +155,13 @@ struct WorkspaceTabBarView: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
             liveScrollX = x
         }
-        .onScrollPhaseChange { _, phase in
-            isScrolling = phase != .idle
-        }
         .background(
             GeometryReader { g in
                 Color.clear.preference(key: TabBarViewportWidthKey.self, value: g.size.width)
             }
         )
-        .onPreferenceChange(TabBarViewportWidthKey.self) { viewportWidth = $0 }
-        .onPreferenceChange(TabBarContentWidthKey.self) { contentWidth = $0 }
+        .onPreferenceChange(TabBarViewportWidthKey.self) { viewportWidth = $0; updateOverflow() }
+        .onPreferenceChange(TabBarContentWidthKey.self) { contentWidth = $0; updateOverflow() }
         .overlay(
             ScrollWheelHorizontalRedirect { deltaY in
                 // Wheel down scrolls toward the trailing edge. Sign/step
@@ -136,16 +170,38 @@ struct WorkspaceTabBarView: View {
                 scrollPosition.scrollTo(x: target)
             }
         )
-        .overlay(alignment: .topLeading) {
-            TabUnderlineOverlay(
-                store: frameStore,
-                selectedTabID: workspace.activeTabID,
-                reduceMotion: reduceMotion,
-                isScrolling: isScrolling
-            )
-        }
         .clipShape(Rectangle())
-        .coordinateSpace(.named(Self.coordinateSpace))
+    }
+
+    /// Tabs of one kind with a hairline between two adjacent inactive tabs.
+    /// The separator is always laid out (1pt) so fading it never moves the
+    /// tabs; it is hidden next to the selected tab or while either neighbour
+    /// is hovered.
+    @ViewBuilder
+    private func tabGroup(_ tabs: [WorkspaceTabStateRecord]) -> some View {
+        ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+            tabItem(tab)
+            if index + 1 < tabs.count {
+                tabSeparator(between: tab, and: tabs[index + 1])
+            }
+        }
+    }
+
+    private func tabSeparator(
+        between lhs: WorkspaceTabStateRecord,
+        and rhs: WorkspaceTabStateRecord
+    ) -> some View {
+        let visible = lhs.id != workspace.activeTabID
+            && rhs.id != workspace.activeTabID
+            && hoveredTabID != lhs.id
+            && hoveredTabID != rhs.id
+        return Rectangle()
+            .fill(theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor)
+            .frame(width: 1, height: 16)
+            .opacity(visible ? 1 : 0)
+            .animation(Motion.hoverAnimation(visible), value: visible)
+            .layoutValue(key: TabBarItemKey.self, value: false)
+            .accessibilityHidden(true)
     }
 
     /// Kind icon marking a tab group. Fixed chrome for the strip layout.
@@ -247,11 +303,6 @@ struct WorkspaceTabBarView: View {
             insertion: .opacity.combined(with: .scale(scale: 0.96)),
             removal: .opacity
         ))
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named(Self.coordinateSpace))
-        } action: { frame in
-            frameStore.frames[tab.id] = frame
-        }
     }
 
     private func paneCount(for tab: WorkspaceTabStateRecord) -> Int {
@@ -287,59 +338,6 @@ struct WorkspaceTabBarView: View {
             return false
         }
         return controller.sessions.values.contains { $0.lifecycle == .exited || $0.reconnectError != nil }
-    }
-}
-
-// MARK: - Underline
-
-/// Tab frames in the bar's coordinate space, reported by each tab. An
-/// observable object rather than bar `@State` on purpose: frames change on
-/// every layout frame while the strip animates (drag-reorder, neighbours
-/// widening after a close), and only the overlay reading `frames` should be
-/// invalidated for that — never the whole bar body.
-@Observable
-private final class TabFrameStore {
-    var frames: [UUID: CGRect] = [:]
-}
-
-/// Floating selection marker, positioned from the selected tab's measured
-/// frame so switching tabs animates its position rather than swapping two
-/// per-tab underlines.
-///
-/// The spring is keyed on the selection alone. Frame changes from scroll,
-/// reorder and resize are plain state writes with no animation, so the marker
-/// snaps to each measured frame and stays glued to its tab; keying the
-/// animation on the frame itself restarted the spring every frame and left
-/// it lagging behind. Under Reduce Motion the marker is re-identified per
-/// selection so the old one fades out where it was and the new one fades in.
-private struct TabUnderlineOverlay: View {
-    @Environment(ThemeManager.self) private var theme
-    let store: TabFrameStore
-    let selectedTabID: UUID?
-    let reduceMotion: Bool
-    /// While the strip is scrolling a selection change snaps rather than
-    /// springing toward a target that is itself moving.
-    let isScrolling: Bool
-
-    private var selectedFrame: CGRect? { selectedTabID.flatMap { store.frames[$0] } }
-
-    private var underlineAnimation: Animation? {
-        if isScrolling { return nil }
-        return reduceMotion ? Motion.reduced : Motion.move
-    }
-
-    var body: some View {
-        Group {
-            if let frame = selectedFrame {
-                TabAccentIndicator(color: theme.accentColor, width: frame.width - Spacing.p16)
-                    // Tab width minus 8pt per side, hugging the tab's bottom edge
-                    // (= bar height − 4 − 2 for the 28pt tab in the 36pt bar).
-                    .offset(x: frame.minX + Spacing.p8, y: frame.maxY - TabAccentIndicator.height)
-                    .id(reduceMotion ? AnyHashable(selectedTabID) : AnyHashable("underline"))
-                    .transition(.opacity)
-            }
-        }
-        .animation(underlineAnimation, value: selectedTabID)
     }
 }
 
@@ -445,15 +443,36 @@ private struct TabButton: View {
             .padding(.horizontal, Spacing.p8)
             .frame(height: 28)
             .background {
-                // Hover fill is always rendered; only its opacity animates so the
+                // Both layers are always rendered; only opacity animates so the
                 // interpolation is linear and cheap (spec §2.3 / §6.3).
-                shape
-                    .fill(theme.hoverColor)
-                    .opacity(isHovered ? 1 : 0)
-                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                ZStack {
+                    // Hover fill, only for a tab that is not selected.
+                    shape
+                        .fill(theme.hoverColor)
+                        .opacity(isHovered && !isSelected ? 1 : 0)
+                        .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                    // Selected tab: a neutral raised capsule, the sidebar's
+                    // selection "face". 1px stroke so it holds on the window
+                    // canvas in both skins; the soft shadow is light-only.
+                    shape
+                        .fill(theme.raisedColor)
+                        .shadow(
+                            color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
+                            radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,
+                            y: theme.isDarkAppearance ? 0 : Shadow.selection.y
+                        )
+                        .overlay(
+                            shape.strokeBorder(
+                                theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor,
+                                lineWidth: 1
+                            )
+                        )
+                        .opacity(isSelected ? 1 : 0)
+                        .animation(Motion.hover, value: isSelected)
+                }
             }
             .overlay {
-                // Keyboard focus ring (1.5pt focusRing) drawn on the hover
+                // Keyboard focus ring (1.5pt focusRing) drawn on the same
                 // shape; always rendered, opacity only.
                 shape
                     .strokeBorder(theme.focusRingColor, lineWidth: 1.5)
@@ -464,7 +483,7 @@ private struct TabButton: View {
         }
         .buttonStyle(.plain)
         // The custom ring above is the focus indicator; the system effect
-        // would double up with it and the accent underline.
+        // would double up with it.
         .focusEffectDisabled()
         .focused($isFocused)
         // Content-adaptive width, clamped to the tab range; the strip layout
