@@ -12,7 +12,8 @@ import SwiftUI
 ///
 /// Tab grammar (revised 2026-12 after three user reviews; see the design
 /// doc's amendment note). The bar is one rounded **track** — a subtle 8%
-/// `selected` fill — inset 2pt on all four sides of the 32pt bar, in the
+/// `selected` fill — inset 2pt vertically in the 32pt bar and 8pt
+/// horizontally so its ends line up with the pane card below — in the
 /// macOS 26 compact-tab-bar / segmented-control idiom, so the tabs read as
 /// one control instead of chips floating on the canvas. The selected tab is
 /// a raised white capsule inside the track (1px `borderStrong` stroke, soft
@@ -93,12 +94,12 @@ struct WorkspaceTabBarView: View {
             }
         }
         // Segments sit 2pt inside the track (segmented-control inset); the
-        // track is 28pt tall and inset 2pt on all four sides of the 32pt
-        // bar (user request: equal margins). No bottom hairline: the pane
-        // card below is the boundary.
+        // track is 28pt tall, inset 2pt vertically in the 32pt bar and 8pt
+        // horizontally so its ends line up with the pane card below (user
+        // request). No bottom hairline: the card is the boundary.
         .padding(Spacing.p2)
         .background { trackShape.fill(trackColor) }
-        .padding(.horizontal, Spacing.p2)
+        .padding(.horizontal, Spacing.p8)
         .padding(.vertical, Spacing.p2)
         .frame(height: 32)
     }

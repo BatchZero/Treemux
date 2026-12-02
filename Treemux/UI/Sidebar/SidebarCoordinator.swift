@@ -372,6 +372,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     private func refreshVisibleRows(on outlineView: NSOutlineView) {
         let selectedRows = outlineView.selectedRowIndexes
         outlineView.enumerateAvailableRowViews { rowView, row in
+            if let face = rowView as? SidebarRowView, let theme {
+                face.apply(palette: SidebarRowView.Palette.from(theme))
+            }
             guard let node = outlineView.item(atRow: row) as? SidebarNodeItem,
                   let cell = rowView.view(atColumn: 0) as? SidebarCellView else {
                 return
@@ -894,9 +897,11 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        // Highlights live in the SwiftUI cell content, so the row view needs
-        // no theme configuration.
-        SidebarRowView()
+        // The row view draws the selection / hover faces (full row width, see
+        // SidebarRowView); it needs the theme's face colors.
+        let row = SidebarRowView()
+        if let theme { row.apply(palette: SidebarRowView.Palette.from(theme)) }
+        return row
     }
 
     /// Row heights (§4.1, revised 2026-12 for Rex-like density). Each value is

@@ -70,60 +70,6 @@ struct SidebarNodeRow: View {
     }
 }
 
-// MARK: - Row highlight layers
-
-/// Selection and hover highlights for a sidebar row, drawn in SwiftUI (the
-/// AppKit row view no longer paints anything). Both layers are always
-/// rendered and share the same geometry — the row inset by 8pt horizontally
-/// and 2pt vertically — so only opacity is animated and hover -> selected is
-/// a linear crossfade (design spec §2.3, §5.3, §6.3).
-///
-/// - hover: 5% overlay, visible only while hovered and not selected (on top
-///   of the raised face it would cancel the "lifted" look in the light theme).
-/// - selected: opaque `raised` face; the light appearance adds the selection
-///   drop shadow, the dark appearance none (dark surfaces separate by tone).
-///   (A flat 8% fill was tried in between; the user preferred the white card.)
-///
-/// Text and icon colors are deliberately untouched by selection.
-private struct SidebarRowHighlight: View {
-    let theme: ThemeManager
-    let isHovered: Bool
-    let isSelected: Bool
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-    }
-
-    var body: some View {
-        ZStack {
-            shape
-                .fill(theme.hoverColor)
-                .opacity(isHovered && !isSelected ? 1 : 0)
-                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-                // Clicking a hovered row swaps hover for selection; fade the
-                // hover layer out instead of snapping it off.
-                .animation(Motion.hover, value: isSelected)
-
-            selectionLayer
-                .opacity(isSelected ? 1 : 0)
-                .animation(Motion.hover, value: isSelected)
-        }
-        .padding(.horizontal, Spacing.p8)
-        .padding(.vertical, Spacing.p2)
-    }
-
-    @ViewBuilder
-    private var selectionLayer: some View {
-        if theme.isDarkAppearance {
-            shape.fill(theme.raisedColor)
-        } else {
-            shape
-                .fill(theme.raisedColor)
-                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
-        }
-    }
-}
-
 // MARK: - SidebarRowActionButton
 
 /// Hover-revealed "Open File Browser" action for a sidebar row. The glyph is
@@ -237,8 +183,7 @@ struct WorkspaceRowContent: View {
         // 28) so the highlight layers are sized from the row bounds and the
         // content is centered inside it.
         .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
-        .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
-        .contentShape(Rectangle())
+                .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .onHover { hovering in
             isHovered = hovering
@@ -298,8 +243,7 @@ struct WorktreeRowContent: View {
         // 24 mirrors the coordinator's heightOfRow for worktrees; the content
         // is centered inside it.
         .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
-        .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
-        // The action overlays the trailing edge instead of taking stack room,
+                // The action overlays the trailing edge instead of taking stack room,
         // so at rest the badge sits 8pt from the face edge. On hover the
         // button fades in above it on a 20pt face-colored circle.
         .overlay(alignment: .trailing) {
