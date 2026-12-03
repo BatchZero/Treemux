@@ -3,7 +3,8 @@
 //  Treemux
 //
 //  1px theme-driven hairline replacing heavy Divider()/Rectangle separators.
-//  DESIGN.md: hairlines replace heavy dividers; color from theme.dividerColor.
+//  DESIGN.md: hairlines replace heavy dividers; color from theme.hairlineColor
+//  (the `hairline` token, spec §2.2 / §5.5).
 //
 
 import SwiftUI
@@ -15,7 +16,7 @@ private struct HairlineModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: alignment) {
             Rectangle()
-                .fill(theme.dividerColor)
+                .fill(theme.hairlineColor)
                 .frame(
                     width: edge == .leading || edge == .trailing ? 1 : nil,
                     height: edge == .top || edge == .bottom ? 1 : nil

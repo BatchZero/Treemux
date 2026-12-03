@@ -372,11 +372,18 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     private func refreshVisibleRows(on outlineView: NSOutlineView) {
         let selectedRows = outlineView.selectedRowIndexes
         outlineView.enumerateAvailableRowViews { rowView, row in
+            if let face = rowView as? SidebarRowView, let theme {
+                face.apply(palette: SidebarRowView.Palette.from(theme))
+            }
             guard let node = outlineView.item(atRow: row) as? SidebarNodeItem,
                   let cell = rowView.view(atColumn: 0) as? SidebarCellView else {
                 return
             }
-            cell.apply(content: makeCellContent(for: node, isSelected: selectedRows.contains(row)))
+            let isSelected = selectedRows.contains(row)
+            cell.apply(
+                content: makeCellContent(for: node, isSelected: isSelected),
+                selectionBackground: isSelected ? theme?.raisedColor : nil
+            )
         }
     }
 
@@ -889,22 +896,32 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         let row = outlineView.row(forItem: node)
         let isSelected = row >= 0 && outlineView.selectedRowIndexes.contains(row)
-        cell.apply(content: makeCellContent(for: node, isSelected: isSelected))
+        cell.apply(
+            content: makeCellContent(for: node, isSelected: isSelected),
+            selectionBackground: isSelected ? theme?.raisedColor : nil
+        )
         return cell
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        // Highlights live in the SwiftUI cell content, so the row view needs
-        // no theme configuration.
-        SidebarRowView()
+        // The row view draws the selection / hover faces (full row width, see
+        // SidebarRowView); it needs the theme's face colors.
+        let row = SidebarRowView()
+        if let theme { row.apply(palette: SidebarRowView.Palette.from(theme)) }
+        return row
     }
 
+    /// Row heights (§4.1, revised 2026-12 for Rex-like density). Each value is
+    /// mirrored by the SwiftUI row's `minHeight` in `SidebarNodeRow.swift`:
+    /// section 28 (8pt top included), workspace 28 (single line, 20pt tile),
+    /// worktree 24. The fallback is the workspace height, which also matches
+    /// `outlineView.rowHeight`.
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let node = item as? SidebarNodeItem else { return 36 }
+        guard let node = item as? SidebarNodeItem else { return 28 }
         switch node.kind {
-        case .section: return 24
-        case .workspace: return 36
-        case .worktree: return 28
+        case .section: return 28
+        case .workspace: return 28
+        case .worktree: return 24
         }
     }
 

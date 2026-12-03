@@ -10,14 +10,16 @@ import XCTest
 @MainActor
 final class SidebarContextMenuTests: XCTestCase {
 
-    // Localized expected titles. We resolve them with String(localized:) so the
-    // assertions hold regardless of whether the test host loads the app's
-    // localized resources (e.g. zh-Hans) or falls back to the source language.
-    private let changeIconTitle = String(localized: "Change Icon…")
-    private let renameTitle = String(localized: "Rename…")
-    private let deleteTitle = String(localized: "Delete")
-    private let openInNewWindowTitle = String(localized: "Open in New Window")
-    private let alreadyInNewWindowTitle = String(localized: "Already in New Window")
+    // Localized expected titles. Production resolves menu titles through
+    // `L10n.bundle` (the active UI language), which may be zh-Hans when the
+    // test host launches with the user's system language, while `Bundle.main`
+    // stays on the development language under Xcode. Resolve the expectations
+    // through the same bundle, at assertion time, so they always match.
+    private var changeIconTitle: String { String(localized: "Change Icon…", bundle: L10n.bundle) }
+    private var renameTitle: String { String(localized: "Rename…", bundle: L10n.bundle) }
+    private var deleteTitle: String { String(localized: "Delete", bundle: L10n.bundle) }
+    private var openInNewWindowTitle: String { String(localized: "Open in New Window", bundle: L10n.bundle) }
+    private var alreadyInNewWindowTitle: String { String(localized: "Already in New Window", bundle: L10n.bundle) }
 
     private func nonSeparatorTitles(_ items: [NSMenuItem]) -> [String] {
         items.filter { !$0.isSeparatorItem }.map { $0.title }

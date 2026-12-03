@@ -820,3 +820,17 @@ grep -rn -E "\.foregroundStyle\(\.tertiary\)" Treemux  # 期望无输出
 | 12 | 工具栏 "+" 归 trailing（HIG）还是挪到 leading 紧跟侧边栏开关（Rex 手感） | 本文 trailing（HIG） | 1 处 |
 | 13 | `Form .grouped` 背景是否接管为 token（`.scrollContentBackground(.hidden)` + `windowBackground`） | 本次不接管（系统 white/#1e1e1e ≈ raised）；与 Sheets 批次一起评估 | Phase B |
 | 14 | 设置 Sheet 是否可拖拽缩放（`.frame(min:ideal:max:)` 在 `.sheet` 中的行为需实测） | 若不可缩放则固定 720×520 | 1 处 |
+
+---
+
+## 11. 修订记录（实施后）
+
+| 日期 | 修订 | 原因 |
+|---|---|---|
+| 2026-12-02 | **主 Tab 语法改为「中性 raised 胶囊 + 非激活细线」，取消 2pt accent 下划线**：激活 tab = `raised` 填充 r8 + 1px 描边（浅色 `borderStrong`、深色 `hairline`）+ 浅色 `Shadow.selection`；非激活 tab 透明、hover 5% 填充，两个相邻非激活 tab 之间画 1×16pt 细线（浅色 `borderStrong`、深色 `hairline`，hover 任一侧时淡出，不参与布局）；tab 间距 4pt；"+" 紧贴最后一个 tab，溢出滚动时钉在栏尾并加 `window` 渐隐；Tab 栏不再画底线（下方 r12 pane 卡已是边界）。§5.2、§9 #3、§6.2 #13 相应作废 | 实机 2 tab 场景下划线语法失效：两个长 mono 标题仅隔 2pt、激活态只有一条蓝线，用户反馈「都容到一起了」。重新评估后（含外部设计顾问意见）：只在非激活 tab 间画线在 2 tab 时一根线都画不出；卡片 + 蓝线是双重强调且偏 Web 风；raised 胶囊与侧边栏选中面、Tahoe 玻璃胶囊同语言，accent 只剩焦点环 / 主按钮 / 未读铃铛 |
+| 2026-12-02 | 终端 surface 增加 `window-padding-x/y = 8` | r12 白卡内首行文字贴着圆角顶边，读作被裁切 |
+| 2026-12-02 | 侧边栏 `SidebarCellView` 取消裁切后必须显式关闭 `NSHostingView.focusRingType` | 选中面阴影溢出 1pt 被裁（§10 #9）；不裁切后系统键盘焦点环露出，形成蓝环 |
+| 2026-12-02 | `Form .grouped` 画布实测为不透明系统色（浅 #ffffff / 深 #282828），设置页详情列改用 `Color(nsColor: .windowBackgroundColor)`（实测与画布同值），去掉外层 ScrollView 与 4pt 内边距 | 原 `raisedColor` 底在 Form 页面露不出来，深色下头部→内容出现台阶 |
+| 2026-12-02 | **第二轮用户评审后的再修订**：(1) 侧边栏选中改为中性 `selected` 8% 填充（r8，inset (8,2)，无阴影），不再用 raised 白卡——在 32pt 行 + 单字符标题上它读作悬空的白药丸；行高改 28/24（workspace 瓦片 20），浅色 `sidebar` 由 #eceef2 提亮到 #f2f4f7（Rex 实测 #f9f9f9）；§2.9 #6 的 `raised vs sidebar ≥ 1.10` 不变量改为「激活 tab 段 vs 轨道 ≥ 1.15」。(2) 主 Tab 栏改为**分段轨道**：整条 r8 轨道（浅色 `selected` 8% / 深色 `hover` 5%，栏高 32、轨道 28、段 24 r6 同心、段距 2pt），激活段浅色用终端背景色 #fff + `Shadow.selection`、深色用 `raised` + `selected` 叠加；非激活段透明 + hover 5%，相邻非激活段间 1×14pt 细线（浅 `borderStrong` / 深 `hairline`，hover 淡出）；"+" 固定在轨道末端（溢出时钉住，无渐隐——半透明轨道上叠加会出现暗带）；单 tab 隐藏 ×，cwd 右对齐填充轨道；去掉分组 eyebrow 图标（与首个 tab 的 kind 图标双绘），仅保留分组间 1×16 发丝线 | 用户：「侧边栏 UI 不好看」「tab UI 依旧不好看」；外部设计顾问独立得出同一结论（Finder/Tahoe 中性填充 + Tahoe Safari 紧凑 Tab 栏 / 分段控件语法） |
+| 2026-12-02 | **第三轮用户评审修订**：(1) 侧边栏选中恢复为白色 raised 卡 + 浅色软阴影（用户明确要求「颜色改回去」；8% 灰填充被形容为「灰灰的」），浅色 `sidebar` 恢复 #eceef2；行高保持 28/24。(2) Tab 轨道四周留白统一为 2pt（原左右 8pt）。(3) 激活 tab 恢复为带 1px `borderStrong` 描边的 raised 胶囊（深色 raised + 8% + hairline 描边）；**tab 宽度改为等分**（`TabBarLayout.uniformWidth`：可用宽度 / 数量，夹在 96–240；溢出时同缩到 96 再滚动），内容自适应模型作废——用户要求「不管什么时候 tab 的大小都应该一致」；文件子 tab 同样等分。 | 用户反馈 |
+| 2026-12-02 | **第四轮用户评审修订**：(1) 侧边栏选中面/hover 面从 SwiftUI 单元格内容挪到 AppKit 行视图（`SidebarRowView` 的两个 CALayer，位于内容与 disclosure 三角形之下）：整行宽度、四周统一 inset 2pt、r8 continuous、浅色软阴影、hover 5%（Core Animation 120/80ms）；覆盖 `drawSelection`/`drawBackground` 关掉 Tahoe 在 `.none` 之外仍绘制的系统灰胶囊。原因：单元格受 disclosure 列与右侧预留影响左右各缩进 16–25pt，SwiftUI 面永远做不到「左右留白 = 上下留白」。(2) Tab 轨道左右留白改回 8pt 与下方 pane 卡对齐（上一条的 2pt 尝试被用户否决）。 | 用户反馈 |

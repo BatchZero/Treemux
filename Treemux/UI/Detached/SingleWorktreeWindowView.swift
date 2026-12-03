@@ -36,7 +36,9 @@ struct SingleWorktreeWindowView: View {
                            let tabID = workspace.activeTabID {
                             workspace.requestCloseTab(tabID)
                         }
-                    }
+                    },
+                    // No tab bar in this window: the lone pane keeps its header.
+                    showsSinglePaneHeader: true
                 )
             } else if (commandContext?.activeTab ?? workspace.activeTab(forWorktreePathReadOnly: worktree.path.path))?.kind == .terminal {
                 // The active terminal tab has no controller yet (first render of
@@ -49,10 +51,10 @@ struct SingleWorktreeWindowView: View {
                             ?? workspace.sessionController(forWorktreePathReadOnly: worktree.path.path)
                     }
             } else {
-                ContentUnavailableView(
-                    String(localized: "No Terminal Session", bundle: L10n.bundle),
+                TreemuxEmptyState(
+                    title: "No Terminal Session",
                     systemImage: "terminal",
-                    description: Text(String(localized: "This worktree has no active terminal session.", bundle: L10n.bundle))
+                    description: "This worktree has no active terminal session."
                 )
             }
         }

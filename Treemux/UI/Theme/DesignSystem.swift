@@ -23,14 +23,6 @@ enum Spacing {
     static let p32: CGFloat = 32
     static let p48: CGFloat = 48
     static let p64: CGFloat = 64
-
-    // Legacy names kept as aliases so existing call sites keep compiling.
-    static let xxs: CGFloat = p4
-    static let xs: CGFloat = p8
-    static let sm: CGFloat = p12
-    static let lg: CGFloat = p24
-    static let xl: CGFloat = p32
-    static let xxl: CGFloat = p48
 }
 
 /// Corner-radius scale, aligned with the macOS control radii (4 / 6 / 8 / 12 /
@@ -81,16 +73,17 @@ enum Motion {
 }
 
 /// Elevation. Shadows are the only non-token color exception: they are
-/// derived from the light appearance's text color at a fixed alpha, and the
-/// dark appearance draws none (dark surfaces separate by tone, not shadow).
+/// derived from the light appearance's text color at a fixed alpha (8% for
+/// the sidebar selection face, 12% for floating panels), and the dark
+/// appearance draws none (dark surfaces separate by tone, not shadow).
 enum Shadow {
     case selection
     case popover
 
     var color: Color {
         switch self {
-        case .selection: return Color(hex: "#1F23281A")
-        case .popover: return Color(hex: "#1F232826")
+        case .selection: return Color(hex: "#1F232814")
+        case .popover: return Color(hex: "#1F23281F")
         }
     }
 

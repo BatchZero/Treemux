@@ -36,6 +36,9 @@ class RemoteDirectoryBrowserViewModel {
     var connectionError: String? = nil
     var needsPassword: Bool = false
     var password: String = ""
+    /// Whether an SFTP session is open. The path bar and the footer's primary
+    /// action read this instead of inferring connectivity from the node list.
+    var isConnected: Bool = false
 
     private let sftpService = SFTPService()
     private let sshTarget: SSHTarget
@@ -50,9 +53,11 @@ class RemoteDirectoryBrowserViewModel {
         isConnecting = true
         connectionError = nil
         needsPassword = false
+        isConnected = false
         do {
             try await sftpService.connect(target: sshTarget)
             try await loadHomeDirectory()
+            isConnected = true
         } catch SFTPServiceError.authenticationFailed {
             // Key auth failed — prompt the user for a password
             needsPassword = true
@@ -70,6 +75,7 @@ class RemoteDirectoryBrowserViewModel {
             try await sftpService.connectWithPassword(target: sshTarget, password: password)
             needsPassword = false
             try await loadHomeDirectory()
+            isConnected = true
         } catch {
             connectionError = error.localizedDescription
         }

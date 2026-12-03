@@ -59,6 +59,8 @@ final class GhosttyTerminalConfigTests: XCTestCase {
             XCTAssertTrue(lines.contains("cursor-color = #C5C8C6"), appearance.rawValue)
             XCTAssertTrue(lines.contains("selection-background = #373B41"), appearance.rawValue)
             XCTAssertTrue(lines.contains("cursor-style = bar"), appearance.rawValue)
+            XCTAssertTrue(lines.contains("window-padding-x = 8"), appearance.rawValue)
+            XCTAssertTrue(lines.contains("window-padding-y = 8"), appearance.rawValue)
         }
     }
 

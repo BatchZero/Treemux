@@ -121,6 +121,10 @@ final class ObservableBridgeTests: XCTestCase {
         var received: [Locale] = []
         let sub = manager.localePublisher.sink { received.append($0) }
         defer { sub.cancel() }
+        // `apply` repoints the process-wide `L10n.bundle`, which later test
+        // classes read for their AppKit strings; put it back on the source
+        // language so this test does not leak a zh-Hans UI into them.
+        defer { manager.apply(languageCode: "en") }
 
         XCTAssertEqual(received, [], "bridge must not replay the initial locale")
         manager.apply(languageCode: "zh-Hans")

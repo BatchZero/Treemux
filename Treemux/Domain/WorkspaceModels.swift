@@ -745,6 +745,12 @@ final class WorkspaceModel: Identifiable {
         fileBrowserController(forTabID: tabID, worktreePath: activeWorktreePath)
     }
 
+    /// The file browser controller for `tabID` if one already exists, without
+    /// creating one. Safe to call from a view body (tab bar dirty state).
+    func existingFileBrowserController(forTabID tabID: UUID) -> FileBrowserTabController? {
+        fileBrowserControllers[activeWorktreePath]?[tabID]
+    }
+
     private func fileBrowserController(
         forTabID tabID: UUID,
         worktreePath path: String

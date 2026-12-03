@@ -70,64 +70,15 @@ struct SidebarNodeRow: View {
     }
 }
 
-// MARK: - Row highlight layers
-
-/// Selection and hover highlights for a sidebar row, drawn in SwiftUI (the
-/// AppKit row view no longer paints anything). Both layers are always
-/// rendered and share the same geometry — the row inset by 8pt horizontally
-/// and 2pt vertically — so only opacity is animated and hover -> selected is
-/// a linear crossfade (design spec §2.3, §5.3, §6.3).
-///
-/// - hover: 5% overlay, visible only while hovered and not selected (on top
-///   of the raised face it would cancel the "lifted" look in the light theme).
-/// - selected: opaque `raised` face; the light appearance adds the selection
-///   drop shadow, the dark appearance none (dark surfaces separate by tone).
-///
-/// Text and icon colors are deliberately untouched by selection.
-private struct SidebarRowHighlight: View {
-    let theme: ThemeManager
-    let isHovered: Bool
-    let isSelected: Bool
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-    }
-
-    var body: some View {
-        ZStack {
-            shape
-                .fill(theme.hoverColor)
-                .opacity(isHovered && !isSelected ? 1 : 0)
-                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-                // Clicking a hovered row swaps hover for selection; fade the
-                // hover layer out instead of snapping it off.
-                .animation(Motion.hover, value: isSelected)
-
-            selectionLayer
-                .opacity(isSelected ? 1 : 0)
-                .animation(Motion.hover, value: isSelected)
-        }
-        .padding(.horizontal, Spacing.p8)
-        .padding(.vertical, Spacing.p2)
-    }
-
-    @ViewBuilder
-    private var selectionLayer: some View {
-        if theme.activeTheme.appearance == .light {
-            shape
-                .fill(theme.raisedColor)
-                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
-        } else {
-            shape.fill(theme.raisedColor)
-        }
-    }
-}
-
 // MARK: - SidebarRowActionButton
 
 /// Hover-revealed "Open File Browser" action for a sidebar row. The glyph is
 /// always rendered and faded via opacity; it only accepts hits while visible
 /// so the invisible button never swallows clicks meant for the row.
+///
+/// `background` fills a 20pt circle behind the glyph: the worktree row
+/// overlays the button on its trailing edge, on top of the "current" badge,
+/// and passes the face color so the glyph stays legible.
 ///
 /// Keeps `.buttonStyle(.plain)`: rows are hosted in an `NSHostingView` inside
 /// an `NSOutlineView`, where the custom `ButtonStyle` environments are not
@@ -135,21 +86,27 @@ private struct SidebarRowHighlight: View {
 private struct SidebarRowActionButton: View {
     let theme: ThemeManager
     let isHovered: Bool
+    var background: Color? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "folder.badge.plus")
-                .font(DesignFonts.glyph(12))
+                .font(DesignFonts.glyph(12, weight: .regular))
                 .foregroundStyle(theme.textSecondary)
                 .frame(width: 20, height: 20)
+                .background {
+                    if let background {
+                        Circle().fill(background)
+                    }
+                }
                 .opacity(isHovered ? 1 : 0)
                 .animation(Motion.hoverAnimation(isHovered), value: isHovered)
         }
         .buttonStyle(.plain)
         .allowsHitTesting(isHovered)
+        .accessibilityLabel("Open File Browser")
         .help(LocalizedStringKey("Open File Browser"))
-        .padding(.trailing, Spacing.p2)
     }
 }
 
@@ -167,52 +124,67 @@ struct WorkspaceRowContent: View {
     let activityIndicator: SidebarIconActivityIndicator
 
     @State private var isHovered = false
-
-    // Natural height of the two-line case (12pt name + 2pt spacing + 10pt branch).
-    // Pinning the VStack to this minHeight keeps single-line rows (no git, or
-    // multi-worktree) the same overall height as two-line rows so the project
-    // name is vertically centered.
-    private static let contentMinHeight: CGFloat = 24
+    /// Width of the row as laid out (the outline cell's width). The branch
+    /// label is dropped below 220pt so the name keeps room (§4.1 "workspace
+    /// 行高"); 0 until the first layout pass, which hides it for one frame.
+    @State private var rowWidth: CGFloat = 0
 
     var body: some View {
+        // Single line (B2-2): tile, name, then the branch label at the
+        // trailing edge with the hover action beside it (not replacing it).
         HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
-                size: 22,
+                size: 20,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
-                activityRingColor: theme.sidebarBackground,
+                activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
-            VStack(alignment: .leading, spacing: Spacing.p2) {
-                Text(workspace.name)
-                    .font(DesignFonts.sectionTitle)
-                    .foregroundStyle(theme.sidebarForeground)
+            // The name is the primary label and the branch is metadata. The
+            // priority makes the HStack size the name first: without it the
+            // stack splits the free width in half and truncates the name while
+            // an equally wide gap sits next to it.
+            Text(workspace.name)
+                .font(DesignFonts.sectionTitle)
+                .foregroundStyle(theme.textPrimary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            // Hidden once worktrees are listed as children: each child row
+            // shows its own branch, so the parent's would be ambiguous.
+            if rowWidth >= 220,
+               workspace.worktrees.count <= 1,
+               let branch = workspace.currentBranch, !branch.isEmpty {
+                // A trailing-aligned flexible frame, not `Spacer` + `Text`:
+                // it takes exactly the room the name leaves and the label
+                // truncates inside it. A low-priority truncating Text beside
+                // a Spacer makes the row overflow by the ellipsis width.
+                Text(branch)
+                    .font(DesignFonts.dataMeta)
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
-                if workspace.worktrees.count <= 1, let branch = workspace.currentBranch, !branch.isEmpty {
-                    Text(branch)
-                        .font(DesignFonts.dataMeta)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                Spacer(minLength: Spacing.p8)
             }
-            .frame(minHeight: Self.contentMinHeight)
-            Spacer()
             SidebarRowActionButton(theme: theme, isHovered: isHovered) {
                 let root = workspace.repositoryRoot?.path ?? workspace.activeWorktreePath
                 workspace.createFileBrowserTab(rootPath: root, rootKind: .project,
                                               title: workspace.name)
             }
+            .padding(.trailing, Spacing.p2)
         }
-        .padding(.vertical, Spacing.p8)
-        .padding(.leading, Spacing.p2)
-        .padding(.trailing, Spacing.p4)
-        // Fill the row (its height comes from the coordinator's
-        // heightOfRow) so the highlight layers are sized from the row bounds,
-        // not from the content's own height.
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
-        .contentShape(Rectangle())
+        // 8pt on each side keeps the icon and the action inside the selection
+        // face (itself inset 8pt), i.e. the icon starts at x = 16 (§4.1
+        // "行内 inset").
+        .padding(.leading, Spacing.p8)
+        .padding(.trailing, Spacing.p8)
+        // Fill the row (its height comes from the coordinator's heightOfRow,
+        // 28) so the highlight layers are sized from the row bounds and the
+        // content is centered inside it.
+        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .onHover { hovering in
             isHovered = hovering
         }
@@ -239,36 +211,52 @@ struct WorktreeRowContent: View {
 
     var body: some View {
         HStack(spacing: Spacing.p8) {
+            // No fixed-width slot: the icon view is exactly the circle's frame
+            // (16 + 2pt for the activity dot), so the gap to the label is the
+            // stack spacing and nothing more.
             SidebarItemIconView(
                 icon: icon,
                 size: 16,
                 usesCircularShape: true,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
-                activityRingColor: theme.sidebarBackground,
+                activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme)
             )
-            .frame(width: 24, alignment: .leading)
+            // Same priority rule as the workspace name: the label takes the
+            // room before the spacer, so it only truncates when it has to.
             Text(worktree.branch ?? worktree.path.lastPathComponent)
                 .font(DesignFonts.dataMeta)
-                .foregroundStyle(theme.sidebarForeground)
+                .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
-            Spacer()
+                .layoutPriority(1)
+            Spacer(minLength: Spacing.p8)
             // Badge follows the active worktree, not the activity indicator,
             // so it remains visible even when terminal sessions are running.
             if isCurrentWorktree {
                 SidebarInfoBadge(text: "current", tone: .subtleSuccess, theme: theme)
             }
-            SidebarRowActionButton(theme: theme, isHovered: isHovered) {
+        }
+        // Same 8pt side insets as the workspace row (§4.1 "行内 inset").
+        .padding(.leading, Spacing.p8)
+        .padding(.trailing, Spacing.p8)
+        // 24 mirrors the coordinator's heightOfRow for worktrees; the content
+        // is centered inside it.
+        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
+                // The action overlays the trailing edge instead of taking stack room,
+        // so at rest the badge sits 8pt from the face edge. On hover the
+        // button fades in above it on a 20pt face-colored circle.
+        .overlay(alignment: .trailing) {
+            SidebarRowActionButton(
+                theme: theme,
+                isHovered: isHovered,
+                background: isSelected ? theme.raisedColor : theme.sidebarBackground
+            ) {
                 workspace.createFileBrowserTab(rootPath: worktree.path.path, rootKind: .worktree,
                                               title: worktree.path.lastPathComponent)
             }
+            .padding(.trailing, Spacing.p8)
         }
-        .padding(.vertical, Spacing.p4)
-        .padding(.leading, Spacing.p4)
-        .padding(.trailing, Spacing.p4)
-        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity, alignment: .leading)
-        .background { SidebarRowHighlight(theme: theme, isHovered: isHovered, isSelected: isSelected) }
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
@@ -300,7 +288,14 @@ struct SectionHeaderRow: View {
                 .lineLimit(1)
             Spacer()
         }
-        .padding(.leading, 2)
-        .padding(.vertical, Spacing.xxs)
+        // Leading 16 lines the label up with the row icons (8pt face inset +
+        // 8pt content inset); trailing 16 keeps remote group titles
+        // (`user@host`) off the edge. The 8pt above the label are part of the
+        // 28pt row (§4.1 "section 行高", "含 top 8"), so the label is pinned to
+        // the top instead of being centered in the row.
+        .padding(.leading, Spacing.p16)
+        .padding(.trailing, Spacing.p16)
+        .padding(.top, Spacing.p8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

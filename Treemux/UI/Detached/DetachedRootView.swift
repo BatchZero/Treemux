@@ -46,8 +46,8 @@ struct DetachedRootView: View {
     /// render path against races (e.g. a workspace deleted while the window
     /// is on screen).
     private var missingNodeView: some View {
-        ContentUnavailableView(
-            String(localized: "This project is no longer available.", bundle: L10n.bundle),
+        TreemuxEmptyState(
+            title: "This project is no longer available.",
             systemImage: "exclamationmark.triangle"
         )
     }

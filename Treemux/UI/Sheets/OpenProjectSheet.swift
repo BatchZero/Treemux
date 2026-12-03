@@ -32,33 +32,49 @@ struct OpenProjectSheet: View {
     @State private var serverEditMode: SSHServerEditSheet.Mode?
 
     var body: some View {
-        VStack(spacing: 16) {
-            // Title
-            Text("Open Project")
-                .font(DesignFonts.dialogTitle)
-                .tracking(DesignFonts.dialogTitleTracking)
-
-            // Mode picker
-            Picker("", selection: $mode) {
-                Text("Local Project").tag(ProjectMode.local)
-                Text("Remote Server").tag(ProjectMode.remote)
+        VStack(spacing: 0) {
+            // Header
+            VStack(alignment: .leading, spacing: Spacing.p4) {
+                Text("Open Project")
+                    .font(DesignFonts.pageTitle)
+                    .tracking(DesignFonts.pageTitleTracking)
+                Text("Open a directory as a project.")
+                    .font(DesignFonts.callout)
+                    .foregroundStyle(theme.textSecondary)
             }
-            .pickerStyle(.segmented)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.p24)
+            .padding(.top, Spacing.p20)
+            .padding(.bottom, Spacing.p12)
 
-            if mode == .local {
-                localModeView
-            } else {
-                remoteModeView
+            // Content: one leading-aligned column on the header's left edge
+            // (the 24pt inset); fields fill the column so nothing floats in
+            // the middle of the sheet.
+            VStack(alignment: .leading, spacing: Spacing.p16) {
+                Picker("", selection: $mode) {
+                    Text("Local Project").tag(ProjectMode.local)
+                    Text("Remote Server").tag(ProjectMode.remote)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+
+                if mode == .local {
+                    localModeView
+                } else {
+                    remoteModeView
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.p24)
 
-            // Action buttons
-            HStack {
+            // Footer
+            HStack(spacing: Spacing.p8) {
                 Spacer()
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                .buttonStyle(.secondary)
+                .buttonStyle(.treemux(.secondary, size: .large))
 
                 Button("Open") {
                     openProject()
@@ -66,10 +82,12 @@ struct OpenProjectSheet: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canOpen)
-                .buttonStyle(.primary)
+                .buttonStyle(.treemux(.primary, size: .large))
             }
+            .padding(.horizontal, Spacing.p24)
+            .padding(.top, Spacing.p16)
+            .padding(.bottom, Spacing.p20)
         }
-        .padding(Spacing.lg)
         .frame(width: 420)
         .task {
             await loadSSHTargets()
@@ -79,64 +97,50 @@ struct OpenProjectSheet: View {
     // MARK: - Local Mode
 
     private var localModeView: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text("Choose a local folder:")
-                .font(.subheadline)
+        VStack(alignment: .leading, spacing: Spacing.p4) {
+            Text("Choose a local folder")
+                .font(DesignFonts.caption)
                 .foregroundStyle(theme.textSecondary)
 
-            HStack {
+            HStack(spacing: Spacing.p8) {
+                // Read-only path on the same field surface as the remote path,
+                // filling the column up to the button.
                 Text(localPath?.path ?? String(localized: "No folder selected", bundle: L10n.bundle))
-                    .foregroundStyle(localPath == nil ? theme.textSecondary : .primary)
+                    .font(DesignFonts.dataRow)
+                    .foregroundStyle(localPath == nil ? theme.textSecondary : theme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .treemuxField()
                 Button("Choose…") {
                     chooseLocalFolder()
                 }
-                .buttonStyle(.secondary)
+                .buttonStyle(.ghost)
             }
-            .padding(Spacing.xs)
-            .background(theme.controlColor)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
     }
 
     // MARK: - Remote Mode
 
     private var remoteModeView: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            // Server section: picker and its management buttons share one row so
-            // New/Edit sit next to the thing they operate on.
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Server:")
-                    .font(.subheadline)
-                    .foregroundStyle(theme.textSecondary)
-
-                HStack(spacing: 8) {
-                    if isLoadingTargets {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if sshTargets.isEmpty {
-                        Text("No SSH hosts found in ~/.ssh/config")
-                            .foregroundStyle(theme.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Picker("", selection: $selectedTargetIndex) {
-                            ForEach(sshTargets.indices, id: \.self) { index in
-                                let target = sshTargets[index]
-                                Text(targetLabel(target))
-                                    .tag(index)
-                            }
-                        }
-                        .labelsHidden()
-                    }
-
+        VStack(alignment: .leading, spacing: Spacing.p12) {
+            // Server section: the management buttons sit on the label row so
+            // New/Edit stay next to the picker (or its empty state) they
+            // operate on.
+            VStack(alignment: .leading, spacing: Spacing.p4) {
+                HStack(spacing: Spacing.p4) {
+                    Text("Server")
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textSecondary)
+                    Spacer()
+                    // 20pt circle icon buttons (spec §5.1 iconOnly S): the style
+                    // supplies the 12pt glyph, `textSecondary` tint and hover.
                     Button {
                         serverEditMode = .add
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .buttonStyle(.iconSmall)
                     .help(LocalizedStringKey("New Server"))
 
                     Button {
@@ -146,24 +150,43 @@ struct OpenProjectSheet: View {
                     } label: {
                         Image(systemName: "pencil")
                     }
+                    .buttonStyle(.iconSmall)
                     .help(LocalizedStringKey("Edit Server"))
                     .disabled(selectedManagedEntry()?.isEditable != true)
+                }
+
+                if isLoadingTargets {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if sshTargets.isEmpty {
+                    emptyHostsView
+                } else {
+                    Picker("", selection: $selectedTargetIndex) {
+                        ForEach(sshTargets.indices, id: \.self) { index in
+                            let target = sshTargets[index]
+                            Text(targetLabel(target))
+                                .tag(index)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
                 }
             }
 
             // Remote path section.
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Remote Path:")
-                    .font(.subheadline)
+            VStack(alignment: .leading, spacing: Spacing.p4) {
+                Text("Remote Path")
+                    .font(DesignFonts.caption)
                     .foregroundStyle(theme.textSecondary)
 
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.p8) {
                     TextField("/home/user/project", text: $remotePath)
-                        .textFieldStyle(.roundedBorder)
+                        .treemuxField()
                     Button("Choose…") {
                         showRemoteBrowser = true
                     }
-                    .buttonStyle(.secondary)
+                    .buttonStyle(.ghost)
                     .disabled(sshTargets.isEmpty)
                 }
             }
@@ -188,6 +211,16 @@ struct OpenProjectSheet: View {
                 Task { await loadSSHTargets(selecting: savedTarget.displayName) }
             }
         }
+    }
+
+    /// No managed/configured hosts: the "+" on the label row above is the way
+    /// out, so the description points at it.
+    private var emptyHostsView: some View {
+        TreemuxEmptyState(
+            title: "No SSH hosts found in ~/.ssh/config",
+            systemImage: "server.rack",
+            description: LocalizedStringKey("Add a server with +")
+        )
     }
 
     // MARK: - Actions

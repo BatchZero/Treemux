@@ -1121,16 +1121,6 @@
         }
       }
     },
-    "No directory selected": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未选择目录"
-          }
-        }
-      }
-    },
     "Not a git repository": {
       "localizations": {
         "zh-Hans": {
@@ -2061,26 +2051,6 @@
         }
       }
     },
-    "Choose a local folder:": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择本地文件夹："
-          }
-        }
-      }
-    },
-    "Choose a symbol, palette, and fill treatment": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择符号、调色板和填充样式"
-          }
-        }
-      }
-    },
     "Choose…": {
       "localizations": {
         "zh-Hans": {
@@ -2271,16 +2241,6 @@
         }
       }
     },
-    "Cursor Style": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "光标样式"
-          }
-        }
-      }
-    },
     "Customize Sidebar Icon": {
       "localizations": {
         "zh-Hans": {
@@ -2327,16 +2287,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认"
-          }
-        }
-      }
-    },
-    "Default Shell": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认 Shell"
           }
         }
       }
@@ -2481,32 +2431,12 @@
         }
       }
     },
-    "Enable code completion in editor": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启用编辑器代码补全"
-          }
-        }
-      }
-    },
     "Enter Password": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "输入密码"
-          }
-        }
-      }
-    },
-    "File Tree Density": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件树密度"
           }
         }
       }
@@ -2567,16 +2497,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "主机 (HostName)"
-          }
-        }
-      }
-    },
-    "Icon": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图标"
           }
         }
       }
@@ -3071,16 +2991,6 @@
         }
       }
     },
-    "On Startup": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动时"
-          }
-        }
-      }
-    },
     "Open": {
       "localizations": {
         "zh-Hans": {
@@ -3117,16 +3027,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开项目"
-          }
-        }
-      }
-    },
-    "Open Project...": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开项目…"
           }
         }
       }
@@ -3217,16 +3117,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "路径："
-          }
-        }
-      }
-    },
-    "Pause Rendering of Hidden Terminals": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂停渲染隐藏的终端"
           }
         }
       }
@@ -3367,16 +3257,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新安装"
-          }
-        }
-      }
-    },
-    "Remote Path:": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "远程路径："
           }
         }
       }
@@ -3691,16 +3571,6 @@
         }
       }
     },
-    "Server:": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务器："
-          }
-        }
-      }
-    },
     "Settings": {
       "localizations": {
         "zh-Hans": {
@@ -3747,16 +3617,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "快捷键"
-          }
-        }
-      }
-    },
-    "Show Default Terminal (~)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示默认终端 (~)"
           }
         }
       }
@@ -4381,16 +4241,6 @@
         }
       }
     },
-    "⌘T to create a new tab": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按 ⌘T 创建新标签页"
-          }
-        }
-      }
-    },
     "1 file has unsaved changes.": {
       "localizations": {
         "zh-Hans": {
@@ -4731,16 +4581,6 @@
         }
       }
     },
-    "Session running": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会话运行中"
-          }
-        }
-      }
-    },
     "Agent working": {
       "localizations": {
         "zh-Hans": {
@@ -5041,16 +4881,6 @@
         }
       }
     },
-    "Keep sessions running when quitting": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "退出时会话继续运行"
-          }
-        }
-      }
-    },
     "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.": {
       "localizations": {
         "zh-Hans": {
@@ -5317,6 +5147,146 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法安装 Treemux Server"
+          }
+        }
+      }
+    },
+    "Add a server with +": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击 + 添加服务器"
+          }
+        }
+      }
+    },
+    "Choose a file in the sidebar tree to open it here.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在左侧文件树中选择一个文件以在此打开。"
+          }
+        }
+      }
+    },
+    "Choose a local folder": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择本地文件夹"
+          }
+        }
+      }
+    },
+    "Cursor style": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "光标样式"
+          }
+        }
+      }
+    },
+    "Default shell": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认 Shell"
+          }
+        }
+      }
+    },
+    "Disabled": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用"
+          }
+        }
+      }
+    },
+    "Enable code completion in the editor": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用编辑器中的代码补全"
+          }
+        }
+      }
+    },
+    "File tree density": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件树密度"
+          }
+        }
+      }
+    },
+    "On startup": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时"
+          }
+        }
+      }
+    },
+    "Pause rendering of hidden terminals": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停渲染隐藏的终端"
+          }
+        }
+      }
+    },
+    "Remote Path": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程路径"
+          }
+        }
+      }
+    },
+    "Reopen panes on next launch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下次启动时恢复窗格"
+          }
+        }
+      }
+    },
+    "Show default terminal (~)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示默认终端 (~)"
+          }
+        }
+      }
+    },
+    "Unsaved Changes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未保存的修改"
           }
         }
       }

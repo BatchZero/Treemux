@@ -22,6 +22,7 @@ struct PaletteCommand: Identifiable {
 /// Fuzzy-search overlay for executing commands. Activated by ⌘⇧P.
 struct CommandPaletteView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let commandContext: WindowCommandContext
     @Binding var isPresented: Bool
     @State private var query: String = ""
@@ -31,79 +32,34 @@ struct CommandPaletteView: View {
     var body: some View {
         ZStack {
             // Scrim (spec §5.8): lighter than the old 0.35 so the terminal
-            // stays readable behind the opaque palette card.
-            Color.black.opacity(0.2)
-                .ignoresSafeArea()
-                .onTapGesture { isPresented = false }
-
-            VStack(spacing: 0) {
-                // Search field: 48pt tall, 15pt SF, inset 12 / 24 / 12.
-                HStack(spacing: Spacing.p8) {
-                    Image(systemName: "command")
-                        .font(DesignFonts.glyph(16))
-                        .foregroundStyle(theme.textMuted)
-                        .frame(width: 20, height: 20)
-                    TextField(
-                        "Search commands…",
-                        text: $query
-                    )
-                    .textFieldStyle(.plain)
-                    .font(DesignFonts.searchField)
-                    .focused($isSearchFocused)
-                    .onSubmit { executeSelected() }
-                }
-                .padding(.horizontal, Spacing.p24)
-                .padding(.vertical, Spacing.p12)
-                .frame(minHeight: 48)
-
-                Divider()
-                    .overlay(theme.hairlineColor)
-
-                // Results list
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        let filtered = filteredCommands
-                        if filtered.isEmpty {
-                            Text("No matching commands")
-                                .font(DesignFonts.callout)
-                                .foregroundStyle(theme.textMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(Spacing.p16)
-                        } else {
-                            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, command in
-                                CommandRow(
-                                    command: command,
-                                    isSelected: index == selectedIndex,
-                                    theme: theme
-                                )
-                                .onTapGesture {
-                                    selectedIndex = index
-                                    executeSelected()
-                                }
-                            }
-                        }
-                    }
-                    .padding(Spacing.p8)
-                }
-                .frame(maxHeight: 420)
+            // stays readable behind the opaque palette card. It is its own
+            // insertion so the full-window mask only ever fades — a scale on
+            // this layer would leave a strip of unmasked content at the bottom.
+            if isPresented {
+                Color.black.opacity(0.2)
+                    .ignoresSafeArea()
+                    .onTapGesture { isPresented = false }
+                    .transition(.opacity)
             }
-            // Opaque card: `raised` fill + 1pt `borderStrong` + popover shadow.
-            // Rows sit in an 8pt list inset so their r8 is concentric with r16.
-            // The open/close transition is owned by WindowCommandHost.
-            .background(theme.raisedColor)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
-                    .strokeBorder(theme.borderStrongColor, lineWidth: 1)
-            )
-            .shadow(color: Shadow.popover.color, radius: Shadow.popover.radius, y: Shadow.popover.y)
-            .frame(width: 560)
-            .padding(.top, 64)
-            .frame(maxHeight: .infinity, alignment: .top)
-        }
-        .onAppear {
-            isSearchFocused = true
-            selectedIndex = 0
+
+            if isPresented {
+                paletteCard
+                    .padding(.top, Spacing.p64)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    // Large surface: fade + a 2% scale from the top edge; Reduce
+                    // Motion keeps the fade only. Dismissal is faster (the
+                    // curve lives in WindowCommandHost).
+                    .transition(.opacity.combined(with: reduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.98, anchor: .top)))
+                    .onAppear {
+                        // The view is now hosted for the window's lifetime, so
+                        // each presentation starts from an empty query.
+                        query = ""
+                        isSearchFocused = true
+                        selectedIndex = 0
+                    }
+            }
         }
         .onKeyPress(.upArrow) {
             if selectedIndex > 0 { selectedIndex -= 1 }
@@ -121,6 +77,80 @@ struct CommandPaletteView: View {
         .onChange(of: query) { _, _ in
             selectedIndex = 0
         }
+    }
+
+    // MARK: - Card
+
+    private var paletteCard: some View {
+        VStack(spacing: 0) {
+            // Search field: 48pt tall, 15pt SF, inset 12 / 20 / 12. The 20pt
+            // horizontal inset matches the rows (8pt list inset + 12pt row
+            // padding) so the field text and the row titles share a column.
+            HStack(spacing: Spacing.p8) {
+                Image(systemName: "command")
+                    .font(DesignFonts.glyph(16))
+                    .foregroundStyle(theme.textMuted)
+                    .frame(width: 20, height: 20)
+                TextField(
+                    "Search commands…",
+                    text: $query
+                )
+                .textFieldStyle(.plain)
+                .font(DesignFonts.searchField)
+                .focused($isSearchFocused)
+                .onSubmit { executeSelected() }
+            }
+            .padding(.horizontal, Spacing.p20)
+            .padding(.vertical, Spacing.p12)
+            .frame(minHeight: 48)
+            .hairline(.bottom)
+
+            // Results list
+            ScrollView {
+                LazyVStack(spacing: Spacing.p2) {
+                    let filtered = filteredCommands
+                    if filtered.isEmpty {
+                        Text("No matching commands")
+                            .font(DesignFonts.callout)
+                            .foregroundStyle(theme.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(Spacing.p16)
+                    } else {
+                        ForEach(Array(filtered.enumerated()), id: \.element.id) { index, command in
+                            CommandRow(
+                                command: command,
+                                isSelected: index == selectedIndex,
+                                theme: theme
+                            )
+                            .onTapGesture {
+                                selectedIndex = index
+                                executeSelected()
+                            }
+                        }
+                    }
+                }
+                .padding(Spacing.p8)
+            }
+        }
+        // The 420pt cap belongs to the whole card (spec §4.1): search field
+        // 48 + hairline + the list, which flexes to the remaining height.
+        .frame(maxHeight: 420)
+        // Opaque card: `raised` fill + 1pt `borderStrong` + popover shadow.
+        // Rows sit in an 8pt list inset so their r8 is concentric with r16.
+        // The open/close transition is owned by this view's two insertions.
+        .background(theme.raisedColor)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
+                .strokeBorder(theme.borderStrongColor, lineWidth: 1)
+        )
+        // Dark surfaces separate by tone, not shadow (spec: `Shadow` doc).
+        .shadow(
+            color: theme.isDarkAppearance ? .clear : Shadow.popover.color,
+            radius: theme.isDarkAppearance ? 0 : Shadow.popover.radius,
+            y: theme.isDarkAppearance ? 0 : Shadow.popover.y
+        )
+        .frame(width: 560)
     }
 
     // MARK: - Commands
@@ -201,7 +231,7 @@ struct CommandPaletteView: View {
                 action: {}
             ),
             PaletteCommand(
-                title: "Open Project...",
+                title: "Open Project…",
                 subtitle: nil, icon: "plus.circle",
                 shortcut: nil,
                 action: {}
@@ -265,8 +295,10 @@ private struct CommandRow: View {
         .frame(minHeight: command.subtitle == nil ? 36 : 40)
         .background(
             // Selected row: `accentContainer` fill (spec §2.8); the icon above
-            // switches to `accent`. No hover state exists for palette rows.
-            RoundedRectangle(cornerRadius: Radius.md)
+            // switches to `accent`. No hover-to-select: the row under an idle
+            // cursor would steal the keyboard selection whenever the query
+            // re-lays the list out.
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .fill(isSelected ? theme.accentContainerColor : Color.clear)
         )
         .contentShape(Rectangle())
@@ -276,8 +308,9 @@ private struct CommandRow: View {
 // MARK: - Shortcut Key Caps
 
 /// kbd badge (spec §5.4): one cap per key, 16pt tall, r4, `control` fill with
-/// a 0.5pt `hairline` stroke, 10pt mono `textSecondary` glyph.
-private struct ShortcutKeyCaps: View {
+/// a 0.5pt `hairline` stroke, 10pt mono `textSecondary` glyph. Shared by the
+/// command palette rows and the empty-state keyboard hint.
+struct ShortcutKeyCaps: View {
     let shortcut: String
     let theme: ThemeManager
 

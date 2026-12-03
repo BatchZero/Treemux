@@ -87,7 +87,7 @@ struct DocumentViewerView: View {
     var body: some View {
         VStack(spacing: 0) {
             modePicker
-            Divider()
+                .hairline(.bottom)
             viewContent(for: mode)
         }
         // Kick off the debounce timer whenever the outer content binding changes
@@ -130,7 +130,10 @@ struct DocumentViewerView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .padding(6)
+        // 32pt strip, matching the sub-tab bar above it.
+        .padding(.horizontal, Spacing.p12)
+        .frame(maxWidth: .infinity)
+        .frame(height: Spacing.p32)
         // Persist the chosen mode back to the controller so pinned tabs remember it.
         .onChange(of: mode) { _, newMode in
             controller.setViewMode(newMode, forSubTab: subTabID)
@@ -145,6 +148,8 @@ struct DocumentViewerView: View {
         case .render:
             renderedSide()
         case .split:
+            // `HSplitView` is kept: the source/render split is user-resizable
+            // and SwiftUI offers no token-driven styling for its divider.
             HSplitView {
                 sourceEditor(scrollSync: kind == .markdown ? scrollSync : nil)
                 renderedSide(scrollSync: kind == .markdown ? scrollSync : nil)

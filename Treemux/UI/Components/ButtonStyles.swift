@@ -12,6 +12,12 @@
 //  and a 1.2pt displacement is invisible anyway — while the hero button gets
 //  a 0.97 press scale that is dropped under Reduce Motion.
 //
+//  Every state layer (hover, pressed) is always rendered and only its
+//  opacity animates, so transitions interpolate linearly and stay cheap.
+//  Filled buttons lighten on hover and deepen on press in the light skin; in
+//  the dark skin the text color is light, so the same two overlays both
+//  lighten — which is how a bright fill reads as "pressed in" at night.
+//
 
 import SwiftUI
 
@@ -83,24 +89,31 @@ private struct TreemuxButtonBody: View {
 
     private var isPressed: Bool { configuration.isPressed && isEnabled }
     private var isHero: Bool { kind == .hero }
+    private var isFilled: Bool { kind == .primary || isHero }
+    private var isDark: Bool { theme.activeTheme.appearance == .dark }
     private var radius: CGFloat { isHero ? Radius.pill : Radius.sm }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
     var body: some View {
         configuration.label
-            .font(DesignFonts.chrome(size: 13, weight: labelWeight))
+            .font(DesignFonts.body.weight(labelWeight))
             .foregroundStyle(isEnabled ? foreground : disabledForeground)
-            .padding(.horizontal, size.horizontalPadding)
+            .padding(.horizontal, horizontalPadding)
             .frame(height: size.height)
             .background {
                 shape
                     .fill(isEnabled ? baseFill : disabledFill)
                     .overlay {
-                        // Always rendered; only the fill swaps between the hover
-                        // and pressed tokens, and only opacity animates.
+                        // Hover layer: always rendered, opacity only.
                         shape
-                            .fill(isPressed ? pressedOverlay : hoverOverlay)
-                            .opacity(isPressed ? pressedOpacity : (isHovered && isEnabled ? hoverOpacity : 0))
+                            .fill(hoverOverlay)
+                            .opacity(isHovered && isEnabled ? hoverOpacity : 0)
+                    }
+                    .overlay {
+                        // Pressed layer: sits on top of the hover layer.
+                        shape
+                            .fill(pressedOverlay)
+                            .opacity(isPressed ? pressedOpacity : 0)
                     }
                     .overlay {
                         if let border {
@@ -111,7 +124,7 @@ private struct TreemuxButtonBody: View {
             .clipShape(shape)
             .contentShape(shape)
             .scaleEffect(pressScale)
-            .animation(isPressed ? Motion.press : Motion.move, value: isPressed)
+            .animation(Motion.hover, value: isPressed)
             .animation(Motion.hoverAnimation(isHovered), value: isHovered)
             .onHover { isHovered = $0 }
     }
@@ -123,11 +136,19 @@ private struct TreemuxButtonBody: View {
         return 0.97
     }
 
-    // MARK: Colors
+    // MARK: Layout
+
+    private var horizontalPadding: CGFloat {
+        // Ghost buttons are text-first: they sit closer to their label.
+        guard kind == .ghost, !isHero else { return size.horizontalPadding }
+        return Spacing.p8
+    }
 
     private var labelWeight: Font.Weight {
-        (kind == .primary || kind == .hero) ? .medium : .regular
+        isFilled ? .medium : .regular
     }
+
+    // MARK: Colors
 
     private var foreground: Color {
         switch kind {
@@ -139,7 +160,9 @@ private struct TreemuxButtonBody: View {
 
     private var disabledForeground: Color {
         switch kind {
-        case .primary, .hero: return theme.onAccentColor
+        // A muted label on a neutral fill stays readable; white on a 40%
+        // accent wash falls under 2:1.
+        case .primary, .hero: return theme.textMuted
         case .destructive: return theme.dangerColor.opacity(0.4)
         case .secondary, .ghost: return theme.textMuted
         }
@@ -155,9 +178,8 @@ private struct TreemuxButtonBody: View {
 
     private var disabledFill: Color {
         switch kind {
-        case .primary, .hero: return theme.accentSolidColor.opacity(0.4)
-        case .secondary: return .clear
-        case .ghost, .destructive: return .clear
+        case .primary, .hero: return theme.controlColor
+        case .secondary, .ghost, .destructive: return .clear
         }
     }
 
@@ -168,38 +190,42 @@ private struct TreemuxButtonBody: View {
         }
     }
 
+    /// Overlay shown while hovering. Filled buttons take a light wash (the
+    /// label color in the light skin, the light text color in the dark skin);
+    /// the others take their surface overlay token.
     private var hoverOverlay: Color {
         switch kind {
-        case .primary, .hero:
-            // Light: a wash of the (white) label lightens the fill; dark: the
-            // (dark) label deepens it. Both read as "pressed in".
-            return theme.onAccentColor
-        case .secondary, .ghost:
-            return theme.hoverColor
-        case .destructive:
-            return theme.dangerContainerColor
+        case .primary, .hero: return isDark ? theme.textPrimary : theme.onAccentColor
+        case .secondary, .ghost: return theme.hoverColor
+        case .destructive: return theme.dangerContainerColor
         }
     }
 
+    /// Overlay shown while pressed. Filled buttons deepen (light skin) or
+    /// lighten further (dark skin) with the text color; the destructive
+    /// button stacks the neutral press layer on its container fill.
     private var pressedOverlay: Color {
         switch kind {
-        case .primary, .hero: return theme.onAccentColor
+        case .primary, .hero: return theme.textPrimary
         case .secondary, .ghost: return theme.pressedColor
-        case .destructive: return theme.dangerContainerColor
+        case .destructive: return theme.pressedColor
         }
     }
 
     private var hoverOpacity: Double {
         switch kind {
-        case .primary, .hero: return 0.10
+        case .primary, .hero: return isDark ? 0.10 : 0.08
         case .secondary, .ghost, .destructive: return 1
         }
     }
 
     private var pressedOpacity: Double {
         switch kind {
-        case .primary, .hero: return 0.18
-        case .secondary, .ghost, .destructive: return 1
+        case .primary, .hero: return isDark ? 0.14 : 0.12
+        case .secondary, .ghost: return 1
+        // Pressed destructive = dangerContainer (hover layer, still visible
+        // under the pointer) + the neutral 12% press layer.
+        case .destructive: return 1
         }
     }
 }

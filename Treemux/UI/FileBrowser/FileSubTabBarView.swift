@@ -14,6 +14,7 @@ import SwiftUI
 /// The 1pt bottom hairline is applied by the host (`FileViewerPanelView`).
 struct FileSubTabBarView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: FileBrowserTabController
     @State private var hoveredID: UUID?
     @State private var draggedID: UUID?
@@ -22,29 +23,28 @@ struct FileSubTabBarView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var liveScrollX: CGFloat = 0
 
-    private var uniformTabWidth: CGFloat {
-        TabBarLayout.uniformWidth(
-            viewport: viewportWidth,
-            tabCount: controller.subTabs.count,
-            reservedChrome: Spacing.p8 * 2,
-            minWidth: TabBarLayout.minTabWidth,
-            maxWidth: TabBarLayout.maxTabWidth
-        )
-    }
+    /// Chips may shrink further than main tabs (design spec §5.2: 22pt chips).
+    static let minChipWidth: CGFloat = 88
 
     private var maxScrollX: CGFloat { max(0, contentWidth - viewportWidth) }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.p2) {
+            // Same content-adaptive mechanism as the main tab bar: chips at
+            // their ideal width, shrunk proportionally (never under the
+            // minimum) once the bar overflows, then horizontal scroll.
+            AdaptiveTabBarLayout(
+                availableWidth: viewportWidth - Spacing.p8 * 2,
+                minTabWidth: Self.minChipWidth,
+                maxTabWidth: TabBarLayout.maxTabWidth,
+                spacing: Spacing.p2
+            ) {
                 ForEach(controller.subTabs) { tab in
                     SubTabButton(
                         tab: tab,
                         isActive: tab.id == controller.activeSubTabID,
                         isHovered: hoveredID == tab.id,
                         isDirty: dirtyState(for: tab),
-                        rootPath: controller.rootPath,
-                        width: uniformTabWidth,
                         onSelect: { controller.activateSubTab(tab.id) },
                         onClose: { controller.closeSubTab(tab.id) },
                         onCopyAbsolute: { controller.copyPath(tab.path, mode: .absolute) },
@@ -61,7 +61,8 @@ struct FileSubTabBarView: View {
                     .onDrop(of: [.text], delegate: SubTabDropDelegate(
                         targetID: tab.id,
                         controller: controller,
-                        draggedID: $draggedID
+                        draggedID: $draggedID,
+                        animatesReorder: !reduceMotion
                     ))
                 }
             }
@@ -116,6 +117,8 @@ private struct SubTabDropDelegate: DropDelegate {
     let targetID: UUID
     let controller: FileBrowserTabController
     @Binding var draggedID: UUID?
+    /// false under Reduce Motion: the reorder applies without the spring.
+    var animatesReorder = true
 
     func performDrop(info: DropInfo) -> Bool {
         draggedID = nil
@@ -127,7 +130,7 @@ private struct SubTabDropDelegate: DropDelegate {
               from != targetID,
               let i = controller.subTabs.firstIndex(where: { $0.id == from }),
               let j = controller.subTabs.firstIndex(where: { $0.id == targetID }) else { return }
-        withAnimation(Motion.reorder) {
+        withAnimation(animatesReorder ? Motion.reorder : nil) {
             controller.reorderSubTabs(
                 from: IndexSet(integer: i),
                 to: j > i ? j + 1 : j
@@ -143,15 +146,14 @@ private struct SubTabDropDelegate: DropDelegate {
 // MARK: - Sub-tab button
 
 /// A 22pt chip (r6 continuous). Selected = `selected` fill + medium `textPrimary`
-/// title; hover = `hover` fill; no accent stripe.
+/// title; hover = `hover` fill; no accent stripe. Width is content-adaptive
+/// within `FileSubTabBarView.minChipWidth…TabBarLayout.maxTabWidth`.
 private struct SubTabButton: View {
     @Environment(ThemeManager.self) private var theme
     let tab: SubTabRuntime
     let isActive: Bool
     let isHovered: Bool
     let isDirty: Bool
-    let rootPath: String
-    let width: CGFloat
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCopyAbsolute: () -> Void
@@ -172,7 +174,7 @@ private struct SubTabButton: View {
                     .font(DesignFonts.glyph(11))
                     .foregroundStyle(isActive ? theme.textPrimary : theme.textSecondary)
                 Text(URL(fileURLWithPath: tab.path).lastPathComponent)
-                    .font(isActive ? DesignFonts.dataLayer(size: 12, weight: .medium) : DesignFonts.dataRow)
+                    .font(isActive ? DesignFonts.dataRowMedium : DesignFonts.dataRow)
                     .italic(!tab.isPinned)
                     .foregroundStyle(isActive ? theme.textPrimary : theme.textSecondary)
                     .lineLimit(1)
@@ -216,7 +218,7 @@ private struct SubTabButton: View {
             .clipShape(shape)
         }
         .buttonStyle(.plain)
-        .frame(width: width)
+        .frame(minWidth: FileSubTabBarView.minChipWidth, maxWidth: TabBarLayout.maxTabWidth)
         .contextMenu {
             Button(LocalizedStringKey("Copy Absolute Path")) { onCopyAbsolute() }
             Button(LocalizedStringKey("Copy Relative Path")) { onCopyRelative() }

@@ -56,7 +56,9 @@ struct SplitDivider: View {
             width: axis == .horizontal ? Self.thickness : nil,
             height: axis == .vertical ? Self.thickness : nil
         )
-        .contentShape(Rectangle())
+        // Hit area 16 = the 8pt strip plus 4pt overlapping each pane (design
+        // spec §5.6); only the strip itself is ever drawn.
+        .contentShape(Rectangle().inset(by: -Spacing.p4))
         .onHover { inside in
             isHovered = inside
             if inside {

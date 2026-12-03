@@ -5,33 +5,27 @@
 import SwiftUI
 
 /// Empty state shown when all tabs have been closed.
-/// Displays an icon, message, and "New Terminal" button.
+/// Shares the `TreemuxEmptyState` layout (glyph, title, hero "New Terminal"
+/// button) and adds a keyboard hint below it: the keystroke as kbd caps next
+/// to the command name, so it reads as "this is the shortcut" rather than a
+/// second call to action (design spec §4.1 空状态 / §5.4 kbd).
 struct EmptyTabStateView: View {
     @Environment(ThemeManager.self) private var theme
     let onCreateTab: () -> Void
 
     var body: some View {
-        // 16 between icon and title, 12 on both sides of the hero button.
-        VStack(spacing: Spacing.p12) {
-            VStack(spacing: Spacing.p16) {
-                Image(systemName: "terminal")
-                    .font(DesignFonts.emptyGlyph)
-                    .foregroundStyle(theme.textMuted)
-
-                Text("No open terminals")
-                    .font(DesignFonts.emptyTitle)
-                    .foregroundStyle(theme.textPrimary)
+        TreemuxEmptyState(
+            title: "No open terminals",
+            systemImage: "terminal",
+            action: (title: "New Terminal", handler: onCreateTab)
+        ) {
+            HStack(spacing: Spacing.p4) {
+                ShortcutKeyCaps(shortcut: "⌘T", theme: theme)
+                Text("New Terminal")
+                    .font(DesignFonts.dataCaption)
+                    .foregroundStyle(theme.textSecondary)
             }
-
-            Button(action: onCreateTab) {
-                Label("New Terminal", systemImage: "plus")
-            }
-            .buttonStyle(.hero)
-
-            Text("⌘T to create a new tab")
-                .font(DesignFonts.caption)
-                .foregroundStyle(theme.textSecondary)
+            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

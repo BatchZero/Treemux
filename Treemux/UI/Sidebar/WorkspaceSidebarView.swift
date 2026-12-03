@@ -45,18 +45,16 @@ struct WorkspaceSidebarView: View {
                 }
             )
 
-            // Bottom bar (44pt): hairline + a full-width row button that
-            // lights up on hover, aligned with the outline rows above it.
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(height: 1)
+            // Bottom bar (44pt = 8 + 28 + 8, B2-3): a full-width hover row
+            // button, aligned with the outline rows above it. No divider —
+            // the sidebar is one surface and the list already ends in a gap.
             Button {
                 showOpenProjectSheet = true
             } label: {
                 HStack(spacing: Spacing.p8) {
                     Image(systemName: "plus.circle")
                         .font(DesignFonts.glyph(13))
-                    Text("Open Project...")
+                    Text("Open Project…")
                         .font(DesignFonts.body)
                 }
                 .foregroundStyle(theme.textSecondary)
@@ -75,7 +73,6 @@ struct WorkspaceSidebarView: View {
             .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
             .padding(.horizontal, Spacing.p8)
             .padding(.vertical, Spacing.p8)
-            .help("Open Project...")
         }
         .background(theme.sidebarBackground)
         // Rename alert

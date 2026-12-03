@@ -50,7 +50,8 @@ final class HookDiffTests: XCTestCase {
         let result = HookDiff.compute(current: nil, proposed: "first\nsecond")
 
         XCTAssertEqual(result.before.count, 1)
-        XCTAssertEqual(result.before[0].text, String(localized: "(file does not exist)"))
+        // Same lookup path as production (`L10n.bundle`), see SidebarContextMenuTests.
+        XCTAssertEqual(result.before[0].text, String(localized: "(file does not exist)", bundle: L10n.bundle))
         XCTAssertEqual(result.before[0].mark, .unchanged)
 
         XCTAssertEqual(result.after.map(\.text), ["first", "second"])
