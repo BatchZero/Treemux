@@ -50,6 +50,13 @@ final class TerminalViewContainer: NSView {
             }
             view.removeFromSuperview()
             hostedView = view
+            // Preserve the hosted view's current frame until this container
+            // receives its real layout bounds so reparenting never pushes a
+            // transient 0×0 frame through Auto Layout.
+            if bounds.width >= TreemuxGhosttySurfaceSizePolicy.minimumViewDimension,
+               bounds.height >= TreemuxGhosttySurfaceSizePolicy.minimumViewDimension {
+                view.frame = bounds
+            }
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
@@ -58,6 +65,7 @@ final class TerminalViewContainer: NSView {
                 view.topAnchor.constraint(equalTo: topAnchor),
                 view.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
+            needsLayout = true
         }
 
         guard restoreFocus, needsAttach else { return }
@@ -66,6 +74,16 @@ final class TerminalViewContainer: NSView {
             if window.firstResponder !== view {
                 window.makeFirstResponder(view)
             }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        guard let hostedView, hostedView.superview === self else { return }
+        if bounds.width >= TreemuxGhosttySurfaceSizePolicy.minimumViewDimension,
+           bounds.height >= TreemuxGhosttySurfaceSizePolicy.minimumViewDimension,
+           hostedView.frame != bounds {
+            hostedView.frame = bounds
         }
     }
 }

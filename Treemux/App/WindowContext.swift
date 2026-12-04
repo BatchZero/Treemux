@@ -28,6 +28,40 @@ final class WindowCommandContext {
 
     var showCommandPalette = false
 
+    /// Mirrors `NSWindow` full-screen transitions so the custom top chrome bar
+    /// can drop the traffic-light leading inset once macOS hides window buttons.
+    var isWindowFullScreen = false
+
+    /// Measured horizontal offset from the window's leading edge past the green
+    /// zoom traffic light, updated from the live `NSWindow` so controls never
+    /// collide with window buttons across macOS 15–26.
+    var trafficLightLeadingInset: CGFloat = WindowChromeMetrics.trafficLightLeadingInset
+
+    /// Measured vertical center of the macOS traffic lights measured from the
+    /// top edge of the window so inline top-bar buttons align 1:1 on the exact
+    /// same horizontal axis as the red/yellow/green window buttons.
+    var trafficLightCenterY: CGFloat = WindowChromeMetrics.defaultTrafficLightCenterY
+
+    /// Unified top chrome bar height hosting both the traffic-light-aligned
+    /// controls and the workspace tab track.
+    var topChromeHeight: CGFloat = WindowChromeMetrics.topBarHeight
+
+    /// Effective leading inset for top-bar chrome controls (collapses in full screen).
+    var resolvedLeadingInset: CGFloat {
+        isWindowFullScreen ? Spacing.p8 : trafficLightLeadingInset
+    }
+
+    /// Effective vertical midpoint for top-bar buttons (aligned to traffic
+    /// lights in windowed mode, centered in `topBarHeight` in full screen).
+    var resolvedChromeRowHeight: CGFloat {
+        isWindowFullScreen ? WindowChromeMetrics.topBarHeight : ceil(trafficLightCenterY * 2)
+    }
+
+    /// Effective height for the shared sidebar/detail top chrome row.
+    var resolvedTopBarHeight: CGFloat {
+        isWindowFullScreen ? WindowChromeMetrics.topBarHeight : topChromeHeight
+    }
+
     var workspace: WorkspaceModel? {
         if followsStoreSelection {
             return store.selectedWorkspace
@@ -450,12 +484,13 @@ final class WindowContext: NSObject, NSWindowDelegate {
         // workspace controls we actually use.
         window.tabbingMode = .disallowed
 
-        // Transparent titlebar lets the themed window background show through the
-        // toolbar area, so the title bar shares the app's surface tone instead of
-        // the opaque system material (which reads as a stark white strip in light
-        // themes and breaks the single-surface look against the sidebar).
+        // Toolbarless full-size chrome (Rex-style): let content run cleanly to
+        // the top edge so traffic lights sit inline with the sidebar top bar
+        // and the workspace tab bar rises to the top without a tall toolbar.
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.toolbarStyle = .unifiedCompact
+        window.titlebarSeparatorStyle = .none
 
         // System-managed frame persistence: setFrameAutosaveName returns true
         // when it synchronously restored a saved frame. Only center on a fresh
@@ -473,6 +508,10 @@ final class WindowContext: NSObject, NSWindowDelegate {
         }
 
         self.window = window
+        syncTrafficLightMetrics()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncTrafficLightMetrics()
+        }
 
         // Observe theme changes to keep the window appearance in sync.
         themeCancellable = themeManager.activeThemePublisher
@@ -585,10 +624,12 @@ final class WindowContext: NSObject, NSWindowDelegate {
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
+        commandContext.isWindowFullScreen = true
         refreshFullScreenTitlebar()
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
+        commandContext.isWindowFullScreen = true
         refreshFullScreenTitlebar()
         DispatchQueue.main.async { [weak self] in
             self?.refreshFullScreenTitlebar()
@@ -598,8 +639,69 @@ final class WindowContext: NSObject, NSWindowDelegate {
         }
     }
 
+    func windowWillExitFullScreen(_ notification: Notification) {
+        commandContext.isWindowFullScreen = false
+    }
+
     func windowDidExitFullScreen(_ notification: Notification) {
+        commandContext.isWindowFullScreen = false
         refreshFullScreenTitlebar()
+        syncTrafficLightMetrics()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        syncTrafficLightMetrics()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        syncTrafficLightMetrics()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        syncTrafficLightMetrics()
+    }
+
+    /// Aligns the standard macOS traffic-light buttons vertically onto the same
+    /// `y = 20pt` centerline as the `8pt`-inset `24pt` top chrome controls and
+    /// integrated tabs, then records their live trailing edge.
+    func syncTrafficLightMetrics() {
+        guard let window,
+              !commandContext.isWindowFullScreen,
+              let closeButton = window.standardWindowButton(.closeButton),
+              let miniButton = window.standardWindowButton(.miniaturizeButton),
+              let zoomButton = window.standardWindowButton(.zoomButton),
+              let superview = closeButton.superview else { return }
+
+        let targetCenterFromTop = WindowChromeMetrics.defaultTrafficLightCenterY
+        for button in [closeButton, miniButton, zoomButton] {
+            let buttonHeight = button.frame.height
+            let maxOrigin = max(0, superview.bounds.height - buttonHeight)
+            let desiredOriginY: CGFloat
+            if superview.isFlipped {
+                desiredOriginY = min(max(0, targetCenterFromTop - buttonHeight / 2), maxOrigin)
+            } else {
+                desiredOriginY = min(max(0, superview.bounds.height - targetCenterFromTop - buttonHeight / 2), maxOrigin)
+            }
+            if abs(button.frame.origin.y - desiredOriginY) > 0.25 {
+                button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: desiredOriginY))
+            }
+        }
+
+        let rectInWindow = zoomButton.convert(zoomButton.bounds, to: nil)
+        let trailingX = ceil(rectInWindow.maxX)
+        let centerFromTop = window.frame.height - rectInWindow.midY
+
+        if trailingX > 24, trailingX < 140 {
+            let nextInset = trailingX + Spacing.p12
+            if abs(commandContext.trafficLightLeadingInset - nextInset) > 0.5 {
+                commandContext.trafficLightLeadingInset = nextInset
+            }
+        }
+        if centerFromTop >= 12, centerFromTop <= 32 {
+            if abs(commandContext.trafficLightCenterY - centerFromTop) > 0.25 {
+                commandContext.trafficLightCenterY = centerFromTop
+            }
+        }
     }
 
     /// Re-applies appearance to the current window (call when theme changes).

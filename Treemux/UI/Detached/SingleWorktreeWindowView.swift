@@ -15,47 +15,56 @@ struct SingleWorktreeWindowView: View {
     @Bindable var workspace: WorkspaceModel
     let worktree: WorktreeModel
     @Environment(\.windowCommandContext) private var commandContext
+    @Environment(\.isSidebarCollapsed) private var isSidebarCollapsed
 
     var body: some View {
         let _ = commandContext?.revision
-        Group {
-            if commandContext?.activeTab?.kind == .fileBrowser,
-               let controller = commandContext?.activeFileBrowserController {
-                FileBrowserTabContentView(controller: controller)
-            } else if let controller = commandContext?.existingActiveSessionController
-                        ?? workspace.existingSessionController(forWorktreePathReadOnly: worktree.path.path) {
-                WorkspaceSessionDetailView(
-                    controller: controller,
-                    onCloseTab: {
-                        // Closing the last pane in a detached worktree window
-                        // closes that worktree's terminal tab. Only close when
-                        // the workspace is currently viewing this worktree;
-                        // otherwise the inactive tab state has no live UI to
-                        // dismiss and there is nothing to do here.
-                        if workspace.activeWorktreePath == worktree.path.path,
-                           let tabID = workspace.activeTabID {
-                            workspace.requestCloseTab(tabID)
-                        }
-                    },
-                    // No tab bar in this window: the lone pane keeps its header.
-                    showsSinglePaneHeader: true
-                )
-            } else if (commandContext?.activeTab ?? workspace.activeTab(forWorktreePathReadOnly: worktree.path.path))?.kind == .terminal {
-                // The active terminal tab has no controller yet (first render of
-                // this window). Resolving the creating accessor from `body`
-                // would start sessions mid-update and crash AttributeGraph, so
-                // create it on the next run-loop turn and re-render then.
-                Color.clear
-                    .task {
-                        _ = commandContext?.activeSessionController
-                            ?? workspace.sessionController(forWorktreePathReadOnly: worktree.path.path)
-                    }
+        VStack(spacing: 0) {
+            if isSidebarCollapsed {
+                DetailEmptyTopChromeBar()
             } else {
-                TreemuxEmptyState(
-                    title: "No Terminal Session",
-                    systemImage: "terminal",
-                    description: "This worktree has no active terminal session."
-                )
+                Color.clear
+                    .frame(height: Spacing.p4)
+                    .background { WindowDragRegion() }
+            }
+
+            Group {
+                if commandContext?.activeTab?.kind == .fileBrowser,
+                   let controller = commandContext?.activeFileBrowserController {
+                    FileBrowserTabContentView(controller: controller)
+                } else if let controller = commandContext?.existingActiveSessionController
+                            ?? workspace.existingSessionController(forWorktreePathReadOnly: worktree.path.path) {
+                    WorkspaceSessionDetailView(
+                        controller: controller,
+                        onCloseTab: {
+                            // Closing the last pane in a detached worktree window
+                            // closes that worktree's terminal tab. Only close when
+                            // the workspace is currently viewing this worktree;
+                            // otherwise the inactive tab state has no live UI to
+                            // dismiss and there is nothing to do here.
+                            if workspace.activeWorktreePath == worktree.path.path,
+                               let tabID = workspace.activeTabID {
+                                workspace.requestCloseTab(tabID)
+                            }
+                        }
+                    )
+                } else if (commandContext?.activeTab ?? workspace.activeTab(forWorktreePathReadOnly: worktree.path.path))?.kind == .terminal {
+                    // The active terminal tab has no controller yet (first render of
+                    // this window). Resolving the creating accessor from `body`
+                    // would start sessions mid-update and crash AttributeGraph, so
+                    // create it on the next run-loop turn and re-render then.
+                    Color.clear
+                        .task {
+                            _ = commandContext?.activeSessionController
+                                ?? workspace.sessionController(forWorktreePathReadOnly: worktree.path.path)
+                        }
+                } else {
+                    TreemuxEmptyState(
+                        title: "No Terminal Session",
+                        systemImage: "terminal",
+                        description: "This worktree has no active terminal session."
+                    )
+                }
             }
         }
     }

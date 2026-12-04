@@ -323,7 +323,7 @@ private struct IconButtonBody: View {
     }
 
     private var glyphColor: Color {
-        guard isEnabled else { return theme.textMuted }
+        guard isEnabled else { return theme.textMuted.opacity(0.45) }
         if isPressed || isActive { return theme.accentColor }
         return isHovered ? theme.textPrimary : theme.textSecondary
     }

@@ -15,7 +15,28 @@ struct SingleWorkspaceWindowView: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
     @Environment(\.windowCommandContext) private var commandContext
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var detailMinX: CGFloat = 240
     @State private var localSelection: UUID?
+
+    private var leadingInset: CGFloat {
+        commandContext?.resolvedLeadingInset ?? WindowChromeMetrics.trafficLightLeadingInset
+    }
+
+    private var collapsedProgress: CGFloat {
+        WindowChromeLayoutMath.collapsedAccessoryProgress(
+            detailMinX: detailMinX,
+            leadingInset: leadingInset,
+            isSidebarCollapsed: columnVisibility == .detailOnly
+        )
+    }
+
+    private var detailTopBarLeadingInset: CGFloat {
+        WindowChromeLayoutMath.detailTopBarLeadingInset(
+            detailMinX: detailMinX,
+            leadingInset: leadingInset
+        )
+    }
 
     /// `initialSelection` lets a worktree tear-off reuse this complete project
     /// layout while opening directly on the worktree that was dragged out.
@@ -69,59 +90,82 @@ struct SingleWorkspaceWindowView: View {
         let _ = workspace.sessionActivityRevision
         let _ = AgentActivityCoordinator.shared.activityRevision
         let _ = store.workspaces
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             // No `selection:` binding: rows draw their own hover and selection
             // faces (see `SidebarRowHighlight`), so the system selection and
             // the Tahoe row hover would only compete with them. A tap on a row
             // sets `localSelection` directly. Row insets are zeroed so the
             // row's own 8pt face + 8pt content inset put the icon at x = 16,
             // like the outline view in the main window.
-            List {
-                sidebarRow(
-                    SidebarNodeItem(kind: .workspace(workspace)),
-                    id: workspace.id,
-                    activity: workspace.sidebarActivityIndicator
-                )
+            VStack(spacing: 0) {
+                SidebarTopChromeBar(title: workspace.name)
 
-                ForEach(visibleWorktrees) { worktree in
-                    // One outline level (16pt), mirroring NSOutlineView's
-                    // indentationPerLevel.
+                List {
                     sidebarRow(
-                        SidebarNodeItem(kind: .worktree(workspace, worktree)),
-                        id: worktree.id,
-                        activity: workspace.sidebarActivityIndicator(forWorktreePath: worktree.path.path),
-                        indent: Spacing.p16
+                        SidebarNodeItem(kind: .workspace(workspace)),
+                        id: workspace.id,
+                        activity: workspace.sidebarActivityIndicator
                     )
+
+                    ForEach(visibleWorktrees) { worktree in
+                        // One outline level (16pt), mirroring NSOutlineView's
+                        // indentationPerLevel.
+                        sidebarRow(
+                            SidebarNodeItem(kind: .worktree(workspace, worktree)),
+                            id: worktree.id,
+                            activity: workspace.sidebarActivityIndicator(forWorktreePath: worktree.path.path),
+                            indent: Spacing.p16
+                        )
+                    }
                 }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .environment(\.defaultMinListRowHeight, 0)
+                .scrollContentBackground(.hidden)
             }
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .environment(\.defaultMinListRowHeight, 0)
-            .scrollContentBackground(.hidden)
             .background(theme.sidebarBackground)
-            .navigationTitle(workspace.name)
+            .ignoresSafeArea(.container, edges: .top)
+            .environment(\.sidebarCollapsedProgress, collapsedProgress)
             .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
         } detail: {
-            if let worktree = selectedWorktree {
-                if scopedWorktreeID == nil {
-                    // A detached workspace exclusively owns this model, so its
-                    // local worktree selection can reuse the complete tab UI.
-                    WorkspaceTabContainerView(workspace: workspace)
-                        .id(worktree.id)
+            Group {
+                if let worktree = selectedWorktree {
+                    if scopedWorktreeID == nil {
+                        // A detached workspace exclusively owns this model, so its
+                        // local worktree selection can reuse the complete tab UI.
+                        WorkspaceTabContainerView(workspace: workspace)
+                            .id(worktree.id)
+                    } else {
+                        // A detached child worktree may coexist with another window
+                        // showing the same workspace, so it must stay read-only.
+                        SingleWorktreeWindowView(workspace: workspace, worktree: worktree)
+                            .id(worktree.id)
+                    }
                 } else {
-                    // A detached child worktree may coexist with another window
-                    // showing the same workspace, so it must stay read-only.
-                    SingleWorktreeWindowView(workspace: workspace, worktree: worktree)
-                        .id(worktree.id)
+                    WorkspaceTabContainerView(workspace: workspace)
+                        .id(workspace.id)
                 }
-            } else {
-                WorkspaceTabContainerView(workspace: workspace)
-                    .id(workspace.id)
             }
+            .ignoresSafeArea(.container, edges: .top)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(WindowChromeSpace.name)).minX
+            } action: { _, minX in
+                detailMinX = minX
+            }
+            .environment(\.isSidebarCollapsed, columnVisibility == .detailOnly)
+            .environment(\.detailTopBarLeadingInset, detailTopBarLeadingInset)
         }
+        .coordinateSpace(name: WindowChromeSpace.name)
         .navigationSplitViewStyle(.prominentDetail)
         .treemuxWindowToolbar()
+        .overlay(alignment: .topLeading) {
+            WindowTopLeadingChromeOverlay(collapsedProgress: collapsedProgress)
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        .overlay {
+            TreemuxToastOverlay()
+        }
         .overlay(alignment: .topTrailing) {
             AgentNotificationBannerOverlay()
         }
@@ -158,7 +202,9 @@ struct SingleWorkspaceWindowView: View {
         activity: SidebarIconActivityIndicator,
         indent: CGFloat = 0
     ) -> some View {
-        let selected = (localSelection ?? workspace.id) == id
+        let activeSelection = localSelection ?? workspace.id
+        let selected = activeSelection == id
+        let isParentSelected = activeSelection == workspace.id
         return SidebarNodeRow(
             node: node,
             store: store,
@@ -166,7 +212,8 @@ struct SingleWorkspaceWindowView: View {
             isSelected: selected,
             activityIndicator: activity,
             icon: SidebarNodeRow.icon(for: node, store: store),
-            isCurrentWorktree: node.worktree.map { currentWorktreePath == $0.path.path } ?? false
+            isCurrentWorktree: node.worktree.map { currentWorktreePath == $0.path.path } ?? false,
+            isParentWorkspaceSelected: isParentSelected
         )
         .padding(.leading, indent)
         .detachedSidebarRowSurface(isSelected: selected, theme: theme)

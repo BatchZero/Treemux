@@ -125,19 +125,49 @@ struct AgentStatusGlyph: View {
 }
 
 /// Monochrome glyph identifying an AI tool (or generic agent). Uniform style,
-/// no brand logos — tinted by the theme so it reads in light and dark.
+/// tinted by the theme so it reads cleanly in light and dark.
 struct AgentToolIcon: View {
     @Environment(ThemeManager.self) private var theme
     let tool: AgentTool
     var size: CGFloat = 11
     var emphasized = false
 
+    private var tint: Color {
+        emphasized ? theme.textPrimary : theme.textSecondary
+    }
+
     var body: some View {
-        Image(systemName: tool.descriptor.symbolName)
-            .font(DesignFonts.glyph(size, weight: .semibold))
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(emphasized ? theme.textPrimary : theme.textSecondary)
-            .accessibilityLabel(tool.descriptor.displayName)
+        Group {
+            if tool == .antigravity {
+                AntigravityMarkShape()
+                    .fill(tint)
+                    .frame(width: size, height: size)
+            } else {
+                Image(systemName: tool.descriptor.symbolName)
+                    .font(DesignFonts.glyph(size, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(tint)
+            }
+        }
+        .accessibilityLabel(tool.descriptor.displayName)
+    }
+}
+
+/// Crisp geometric Λ mark for Antigravity panes, echoing the icon grammar in
+/// `Quiet Precision` without introducing un-themed bitmap colors.
+private struct AntigravityMarkShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + w * 0.50, y: rect.minY + h * 0.08))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.92, y: rect.minY + h * 0.92))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.69, y: rect.minY + h * 0.92))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.50, y: rect.minY + h * 0.52))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.31, y: rect.minY + h * 0.92))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.08, y: rect.minY + h * 0.92))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -174,7 +204,7 @@ struct AgentStatusBadge: View {
 
     @ViewBuilder
     private var statusPart: some View {
-        if let status = activity.status {
+        if let status = activity.status, status.state != .idle {
             AgentStatusGlyph(status: status)
         } else if activity.bellPending {
             bell

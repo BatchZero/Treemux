@@ -29,8 +29,12 @@ struct SidebarNodeRow: View {
     /// inside the row observes, so it must arrive as a plain value too.
     let icon: SidebarItemIcon?
     /// Precomputed by the caller (worktree rows only): `activeWorktreePath`
-    /// is unobserved, so the "current" badge must arrive as a plain value.
+    /// is unobserved, so the "current" indicator must arrive as a plain value.
     var isCurrentWorktree: Bool = false
+    /// True when this worktree's parent workspace row itself is selected.
+    /// Used to show the subtle "current" pill only when the parent is active
+    /// (avoiding redundancy when the worktree row already has the selection card).
+    var isParentWorkspaceSelected: Bool = false
 
     /// Resolves the icon a caller should pass for `node`.
     static func icon(for node: SidebarNodeItem, store: WorkspaceStore) -> SidebarItemIcon? {
@@ -64,7 +68,8 @@ struct SidebarNodeRow: View {
                 theme: theme,
                 isSelected: isSelected,
                 activityIndicator: activityIndicator,
-                isCurrentWorktree: isCurrentWorktree
+                isCurrentWorktree: isCurrentWorktree,
+                isParentWorkspaceSelected: isParentWorkspaceSelected
             )
         }
     }
@@ -207,7 +212,34 @@ struct WorkspaceRowContent: View {
 
 // MARK: - WorktreeRowContent
 
-/// Displays worktree icon, branch name, and current badge.
+/// Visual treatment for a worktree row's active/current indicator so the
+/// sidebar never duplicates the white selection card with a redundant "current"
+/// pill, yet clearly identifies which worktree backs a selected parent project.
+enum WorktreeRowHighlightRole: Equatable, Sendable {
+    /// The worktree row itself is selected (white raised card + accent rail).
+    case selectedDirectly
+    /// The parent project row is selected and this child is its active worktree
+    /// (subtle success rail + non-squishable "current" pill).
+    case activeUnderSelectedParent
+    /// Passive sibling or worktree under an unselected project.
+    case passive
+
+    static func resolve(
+        isSelected: Bool,
+        isCurrentWorktree: Bool,
+        isParentWorkspaceSelected: Bool
+    ) -> WorktreeRowHighlightRole {
+        if isSelected {
+            return .selectedDirectly
+        }
+        if isCurrentWorktree && isParentWorkspaceSelected {
+            return .activeUnderSelectedParent
+        }
+        return .passive
+    }
+}
+
+/// Displays worktree icon, branch name, and contextual active indicator.
 struct WorktreeRowContent: View {
     let workspace: WorkspaceModel
     let worktree: WorktreeModel
@@ -220,16 +252,51 @@ struct WorktreeRowContent: View {
     let activityIndicator: SidebarIconActivityIndicator
     /// Precomputed by the caller; see `SidebarNodeRow.isCurrentWorktree`.
     let isCurrentWorktree: Bool
+    /// Precomputed by the caller; see `SidebarNodeRow.isParentWorkspaceSelected`.
+    var isParentWorkspaceSelected: Bool = false
 
     @State private var isHovered = false
 
+    private var highlightRole: WorktreeRowHighlightRole {
+        WorktreeRowHighlightRole.resolve(
+            isSelected: isSelected,
+            isCurrentWorktree: isCurrentWorktree,
+            isParentWorkspaceSelected: isParentWorkspaceSelected
+        )
+    }
+
+    private var trunkColor: Color {
+        switch highlightRole {
+        case .selectedDirectly:
+            return theme.accentColor
+        case .activeUnderSelectedParent:
+            return theme.successColor
+        case .passive:
+            return theme.hairlineColor
+        }
+    }
+
+    private var trunkWidth: CGFloat {
+        highlightRole == .passive ? 1 : 2
+    }
+
+    private var labelColor: Color {
+        switch highlightRole {
+        case .selectedDirectly, .activeUnderSelectedParent:
+            return theme.textPrimary
+        case .passive:
+            return isHovered ? theme.textPrimary : theme.textSecondary
+        }
+    }
+
     var body: some View {
         HStack(spacing: Spacing.p8) {
-            // Delicate vertical trunk hairline tying worktree rows visually to
-            // their parent workspace.
-            Rectangle()
-                .fill(theme.hairlineColor)
-                .frame(width: 1, height: 16)
+            // Vertical trunk rail tying worktree rows to their parent workspace;
+            // softly illuminates to anchor the active worktree without noise.
+            Capsule()
+                .fill(trunkColor)
+                .frame(width: trunkWidth, height: 14)
+                .frame(width: 2, alignment: .center)
 
             // No fixed-width slot: the icon view is exactly the circle's frame
             // (16 + 2pt for the activity dot), so the gap to the label is the
@@ -239,23 +306,25 @@ struct WorktreeRowContent: View {
                 size: 16,
                 usesCircularShape: true,
                 activityIndicator: activityIndicator,
-                isEmphasized: isSelected,
+                isEmphasized: highlightRole != .passive,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
                 attentionColor: activityIndicator.attentionColor(theme: theme),
                 appearance: theme.activeTheme.appearance
             )
-            // Same priority rule as the workspace name: the label takes the
-            // room before the spacer, so it only truncates when it has to.
             Text(worktree.branch ?? worktree.path.lastPathComponent)
-                .font(DesignFonts.dataMeta)
-                .foregroundStyle(theme.textPrimary)
+                .font(highlightRole == .passive ? DesignFonts.dataCaption : DesignFonts.dataMeta)
+                .foregroundStyle(labelColor)
                 .lineLimit(1)
-                .layoutPriority(1)
-            Spacer(minLength: Spacing.p8)
-            // Badge follows the active worktree, not the activity indicator,
-            // so it remains visible even when terminal sessions are running.
-            if isCurrentWorktree {
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // Show the "current" pill only when the parent project row is
+            // selected (so the user sees which worktree it points to) and hide
+            // it when this row itself already has the selection highlight — or
+            // while hovered so the trailing file-browser button replaces it cleanly.
+            if highlightRole == .activeUnderSelectedParent {
                 SidebarInfoBadge(text: "current", tone: .subtleSuccess, theme: theme)
+                    .opacity(isHovered ? 0 : 1)
+                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
             }
         }
         // Same 8pt side insets as the workspace row (§4.1 "行内 inset").

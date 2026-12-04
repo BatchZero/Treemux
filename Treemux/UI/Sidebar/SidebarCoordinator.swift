@@ -369,8 +369,22 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// Re-applies cell content for every realized row, including rows AppKit
     /// keeps prepared outside the visible rect: those scroll back in without
     /// a new `viewFor` call, so a visible-rect-only pass leaves them stale.
+    private func resolveSelectedParentWorkspaceID(on outlineView: NSOutlineView?) -> UUID? {
+        if let outlineView, outlineView.selectedRow >= 0 {
+            if let selectedItem = outlineView.item(atRow: outlineView.selectedRow) as? SidebarNodeItem,
+               case .workspace(let ws) = selectedItem.kind {
+                return ws.id
+            }
+            // A non-workspace row (e.g. a worktree) is selected; do not fall
+            // back to a potentially stale `store.selectedWorkspaceID`.
+            return nil
+        }
+        return store?.selectedWorkspaceID
+    }
+
     private func refreshVisibleRows(on outlineView: NSOutlineView) {
         let selectedRows = outlineView.selectedRowIndexes
+        let selectedParentWorkspaceID = resolveSelectedParentWorkspaceID(on: outlineView)
         outlineView.enumerateAvailableRowViews { rowView, row in
             if let face = rowView as? SidebarRowView, let theme {
                 face.apply(palette: SidebarRowView.Palette.from(theme))
@@ -380,24 +394,39 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 return
             }
             let isSelected = selectedRows.contains(row)
-            cell.apply(content: makeCellContent(for: node, isSelected: isSelected))
+            cell.apply(
+                content: makeCellContent(
+                    for: node,
+                    isSelected: isSelected,
+                    selectedParentWorkspaceID: selectedParentWorkspaceID
+                )
+            )
         }
     }
 
     // MARK: - Cell Content
 
-    private func makeCellContent(for node: SidebarNodeItem, isSelected: Bool) -> AnyView {
+    private func makeCellContent(
+        for node: SidebarNodeItem,
+        isSelected: Bool,
+        selectedParentWorkspaceID: UUID? = nil
+    ) -> AnyView {
         guard let store, let theme else {
             return AnyView(EmptyView())
         }
         let activity = activityIndicator(for: node)
-        // activeWorktreePath is unobserved, so the "current" badge arrives as
-        // a plain value recomputed on every visible-row refresh.
+        // activeWorktreePath is unobserved, so the "current" indicator arrives
+        // as plain values recomputed on every visible-row refresh.
         let isCurrentWorktree: Bool
+        let isParentWorkspaceSelected: Bool
         if case .worktree(let ws, let wt) = node.kind {
             isCurrentWorktree = ws.activeWorktreePath == wt.path.path
+            let activeSelectedWorkspaceID = selectedParentWorkspaceID
+                ?? resolveSelectedParentWorkspaceID(on: container?.outlineView)
+            isParentWorkspaceSelected = activeSelectedWorkspaceID == ws.id
         } else {
             isCurrentWorktree = false
+            isParentWorkspaceSelected = false
         }
         // `SidebarNodeRow` takes `theme` as a plain value (not @ObservedObject),
         // so SwiftUI cannot see that its body depends on `theme.activeTheme`.
@@ -414,7 +443,8 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 isSelected: isSelected,
                 activityIndicator: activity,
                 icon: SidebarNodeRow.icon(for: node, store: store),
-                isCurrentWorktree: isCurrentWorktree
+                isCurrentWorktree: isCurrentWorktree,
+                isParentWorkspaceSelected: isParentWorkspaceSelected
             )
             .id(theme.activeTheme.id)
         )
@@ -469,9 +499,11 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     // MARK: - Context Menu
 
     private func contextMenu(forRow row: Int) -> NSMenu? {
-        guard let outlineView = container?.outlineView,
-              row >= 0,
-              let node = outlineView.item(atRow: row) as? SidebarNodeItem else { return nil }
+        guard let outlineView = container?.outlineView else { return nil }
+        guard row >= 0,
+              let node = outlineView.item(atRow: row) as? SidebarNodeItem else {
+            return emptyAreaContextMenu()
+        }
 
         let menu = NSMenu()
 
@@ -592,6 +624,36 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
 
         return items
+    }
+
+    private func emptyAreaContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let openItem = NSMenuItem(
+            title: String(localized: "Open Project…", bundle: L10n.bundle),
+            action: #selector(openProjectFromSidebarMenu(_:)),
+            keyEquivalent: ""
+        )
+        openItem.target = self
+        menu.addItem(openItem)
+
+        menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(
+            title: String(localized: "Settings…", bundle: L10n.bundle),
+            action: #selector(openSettingsFromSidebarMenu(_:)),
+            keyEquivalent: ""
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        return menu
+    }
+
+    @objc private func openProjectFromSidebarMenu(_ sender: NSMenuItem) {
+        store?.addWorkspaceFromOpenPanel()
+    }
+
+    @objc private func openSettingsFromSidebarMenu(_ sender: NSMenuItem) {
+        store?.showSettings = true
     }
 
     // MARK: - Context Menu Actions

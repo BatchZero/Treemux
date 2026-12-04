@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Toolbar button + popover listing every pane that is working or waiting for
+/// Chrome button + popover listing every pane that is working or waiting for
 /// the user, across all workspaces. Clicking a row reveals the pane.
 struct AgentActivityToolbarButton: View {
     @Environment(ThemeManager.self) private var theme
@@ -18,11 +18,20 @@ struct AgentActivityToolbarButton: View {
         Button {
             isPresented = true
         } label: {
-            Image(systemName: unread > 0 ? "bell.badge.fill" : "bell")
-                // Resting toolbar icons use the label color; accent is reserved
-                // for "there is something unread" (spec §5.7).
-                .foregroundStyle(unread > 0 ? theme.accentColor : theme.textPrimary)
+            if unread > 0 {
+                Image(systemName: "bell.badge.fill")
+                    .font(DesignFonts.glyph(13, weight: .regular))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(theme.accentColor, theme.textPrimary)
+                    .frame(width: 24, height: 24)
+            } else {
+                Image(systemName: "bell")
+                    .font(DesignFonts.glyph(13, weight: .regular))
+                    .frame(width: 24, height: 24)
+            }
         }
+        .buttonStyle(.icon(.s, isActive: isPresented))
+        .frame(width: 24, height: 24)
         .help("Agent Activity")
         .accessibilityLabel(Text("Agent Activity"))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
@@ -221,6 +230,7 @@ struct AgentNotificationBannerOverlay: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.windowCommandContext) private var commandContext
     private var coordinator: AgentActivityCoordinator { AgentActivityCoordinator.shared }
 
     var body: some View {
@@ -242,7 +252,7 @@ struct AgentNotificationBannerOverlay: View {
                 )
             }
         }
-        .padding(.top, Spacing.p12)
+        .padding(.top, (commandContext?.resolvedTopBarHeight ?? WindowChromeMetrics.topBarHeight) + Spacing.p8)
         .padding(.trailing, Spacing.p16)
         .animation(
             Motion.adaptive(Motion.smooth, reduceMotion: reduceMotion),

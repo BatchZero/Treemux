@@ -318,12 +318,24 @@ final class WorkspaceSessionController {
 
     // MARK: - Zoom
 
-    /// Toggles zoom on the currently focused pane.
+    /// Toggles zoom on the currently focused pane. Ignored for a single pane
+    /// because a lone pane already fills the entire canvas.
     func toggleZoom() {
         if zoomedPaneID != nil {
             zoomedPaneID = nil
-        } else {
-            zoomedPaneID = focusedPaneID
+        } else if layout.paneIDs.count > 1 {
+            zoomedPaneID = focusedPaneID ?? layout.firstPaneID
+        }
+        onPaneStateChanged?()
+    }
+
+    /// Toggles zoom for a specific pane (used by the per-pane zoom button).
+    func toggleZoom(for paneID: UUID) {
+        if zoomedPaneID == paneID {
+            zoomedPaneID = nil
+        } else if layout.paneIDs.count > 1 {
+            focusedPaneID = paneID
+            zoomedPaneID = paneID
         }
         onPaneStateChanged?()
     }

@@ -8,21 +8,47 @@ import SwiftUI
 struct MainWindowView: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(LanguageManager.self) private var languageManager
+    @Environment(\.windowCommandContext) private var commandContext
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// Live leading x-coordinate of the detail column inside the window,
+    /// keeping the tab track and fixed top-leading chrome smoothly frame-synced.
+    @State private var detailMinX: CGFloat = 240
     /// Presented by the empty state's hero button. The sidebar's bottom bar
     /// owns its own presentation of the same sheet.
     @State private var showOpenProjectSheet = false
+
+    private var leadingInset: CGFloat {
+        commandContext?.resolvedLeadingInset ?? WindowChromeMetrics.trafficLightLeadingInset
+    }
+
+    private var collapsedProgress: CGFloat {
+        WindowChromeLayoutMath.collapsedAccessoryProgress(
+            detailMinX: detailMinX,
+            leadingInset: leadingInset,
+            isSidebarCollapsed: columnVisibility == .detailOnly
+        )
+    }
+
+    private var detailTopBarLeadingInset: CGFloat {
+        WindowChromeLayoutMath.detailTopBarLeadingInset(
+            detailMinX: detailMinX,
+            leadingInset: leadingInset
+        )
+    }
 
     var body: some View {
         @Bindable var store = store
         NavigationSplitView(columnVisibility: $columnVisibility) {
             WorkspaceSidebarView()
+                .ignoresSafeArea(.container, edges: .top)
+                .environment(\.sidebarCollapsedProgress, collapsedProgress)
                 .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
         } detail: {
             VStack(spacing: 0) {
                 if store.selectedWorkspace != nil {
                     WorkspaceDetailView()
                 } else {
+                    DetailEmptyTopChromeBar()
                     TreemuxEmptyState(
                         title: "No Project Selected",
                         systemImage: "folder",
@@ -35,9 +61,22 @@ struct MainWindowView: View {
                     }
                 }
             }
+            .ignoresSafeArea(.container, edges: .top)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(WindowChromeSpace.name)).minX
+            } action: { _, minX in
+                detailMinX = minX
+            }
+            .environment(\.isSidebarCollapsed, columnVisibility == .detailOnly)
+            .environment(\.detailTopBarLeadingInset, detailTopBarLeadingInset)
         }
+        .coordinateSpace(name: WindowChromeSpace.name)
         .navigationSplitViewStyle(.prominentDetail)
         .treemuxWindowToolbar()
+        .overlay(alignment: .topLeading) {
+            WindowTopLeadingChromeOverlay(collapsedProgress: collapsedProgress)
+                .ignoresSafeArea(.container, edges: .top)
+        }
         .overlay {
             TreemuxToastOverlay()
         }

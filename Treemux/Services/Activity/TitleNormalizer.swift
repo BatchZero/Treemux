@@ -172,6 +172,9 @@ enum TitleNormalizer {
         }
 
         // Static titles.
+        if title == "Antigravity" || title.hasPrefix("Antigravity ") || title.contains("Antigravity CLI") {
+            return TitleClassification(tool: .antigravity, state: nil)
+        }
         if title.hasPrefix("π - ") {
             return TitleClassification(tool: .pi, state: nil)
         }

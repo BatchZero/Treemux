@@ -604,6 +604,45 @@ private struct TreemuxGhosttyScrollbarState {
     }
 }
 
+// MARK: - Surface size guard
+
+/// Guards `ghostty_surface_set_size` against degenerate layout frames (e.g. a
+/// freshly constructed `0×0` container during SwiftUI split reparenting).
+/// Passing `1×1` pixels to libghostty causes an immediate 1-column reflow and
+/// corrupts running TUI/shell output in the split source pane.
+enum TreemuxGhosttySurfaceSizePolicy {
+    /// Minimum valid view dimension in points before syncing to libghostty.
+    static let minimumViewDimension: CGFloat = 16
+
+    struct BackingSize: Equatable {
+        let width: UInt32
+        let height: UInt32
+    }
+
+    static func resolvedBackingSize(
+        bounds: CGRect,
+        backingBounds: CGRect,
+        isAttachedToWindow: Bool,
+        allowDetachedInitialSync: Bool = false
+    ) -> BackingSize? {
+        guard isAttachedToWindow || allowDetachedInitialSync else { return nil }
+        guard bounds.width.isFinite, bounds.height.isFinite,
+              backingBounds.width.isFinite, backingBounds.height.isFinite else {
+            return nil
+        }
+        guard bounds.width >= minimumViewDimension,
+              bounds.height >= minimumViewDimension else {
+            return nil
+        }
+        let width = Int(backingBounds.width.rounded(.down))
+        let height = Int(backingBounds.height.rounded(.down))
+        guard width >= Int(minimumViewDimension), height >= Int(minimumViewDimension) else {
+            return nil
+        }
+        return BackingSize(width: UInt32(width), height: UInt32(height))
+    }
+}
+
 // MARK: - Surface view
 
 @MainActor
@@ -656,6 +695,12 @@ private final class TreemuxGhosttySurfaceView: NSView {
     /// refreshed by `.treemuxTerminalSettingsDidChange` notifications inside
     /// `registerAdaptiveFontObservers()`. Never read disk on the hot path.
     private var cachedFontSizeOffset: Int = AppSettingsPersistence().load().terminal.fontSizeOffset
+    /// Last backing pixel size pushed to libghostty so reparenting does not
+    /// spam redundant `TIOCSWINSZ` events when dimensions did not change.
+    private var lastSyncedBackingSize: TreemuxGhosttySurfaceSizePolicy.BackingSize?
+    /// Set when the view detaches during a split reparent so the next valid
+    /// attached layout triggers a clean `ghostty_surface_refresh`.
+    private var needsRefreshAfterReparent = false
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -704,6 +749,8 @@ private final class TreemuxGhosttySurfaceView: NSView {
     func destroySurface() {
         guard let surface else { return }
         self.surface = nil
+        lastSyncedBackingSize = nil
+        needsRefreshAfterReparent = false
         if let surfaceUserdataToken {
             TreemuxGhosttyControllerRegistry.shared.unregister(surfaceUserdataToken)
             self.surfaceUserdataToken = nil
@@ -774,7 +821,20 @@ private final class TreemuxGhosttySurfaceView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        syncSurfaceMetrics()
+        if window == nil {
+            // Detached (tab hidden or split reparent in flight): mark for a
+            // clean Metal refresh once attached to its new container.
+            needsRefreshAfterReparent = true
+        } else {
+            syncSurfaceMetrics()
+            // Re-sync after the current Auto Layout pass settles so a pane
+            // reparented into a freshly created split container always lands
+            // on its final pixel dimensions and repaints cleanly.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.syncSurfaceMetrics(forceRefresh: true)
+            }
+        }
         registerAdaptiveFontObservers()
         applyAdaptiveFontSize()
 
@@ -816,6 +876,11 @@ private final class TreemuxGhosttySurfaceView: NSView {
         applyAdaptiveFontSize()
     }
 
+    override func layout() {
+        super.layout()
+        syncSurfaceMetrics()
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         syncSurfaceMetrics()
@@ -838,25 +903,39 @@ private final class TreemuxGhosttySurfaceView: NSView {
         updateCursorVisibility()
     }
 
-    func syncSurfaceMetrics() {
+    func syncSurfaceMetrics(allowDetachedInitialSync: Bool = false, forceRefresh: Bool = false) {
         guard let surface else { return }
+
+        let backingBounds = convertToBacking(bounds)
+        guard let backingSize = TreemuxGhosttySurfaceSizePolicy.resolvedBackingSize(
+            bounds: bounds,
+            backingBounds: backingBounds,
+            isAttachedToWindow: window != nil,
+            allowDetachedInitialSync: allowDetachedInitialSync
+        ) else {
+            return
+        }
 
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         ghostty_surface_set_content_scale(surface, scale, scale)
-
-        let backingBounds = convertToBacking(bounds)
-        ghostty_surface_set_size(
-            surface,
-            UInt32(max(backingBounds.width, 1)),
-            UInt32(max(backingBounds.height, 1))
-        )
 
         if let screen = window?.screen {
             ghostty_surface_set_display_id(surface, screen.displayID)
         }
 
+        let sizeChanged = lastSyncedBackingSize != backingSize
+        if sizeChanged {
+            lastSyncedBackingSize = backingSize
+            ghostty_surface_set_size(surface, backingSize.width, backingSize.height)
+        }
+
         let size = ghostty_surface_size(surface)
         controller?.handleSurfaceResize(cols: Int(size.columns), rows: Int(size.rows))
+
+        if forceRefresh || needsRefreshAfterReparent {
+            needsRefreshAfterReparent = false
+            ghostty_surface_refresh(surface)
+        }
     }
 
     /// Pushes the per-display font size to ghostty for this surface. Idempotent
@@ -1369,7 +1448,7 @@ private final class TreemuxGhosttySurfaceView: NSView {
             layer?.backgroundColor = surfaceBackgroundColor.cgColor
         }
         ghostty_surface_set_focus(surface, workspaceFocused)
-        syncSurfaceMetrics()
+        syncSurfaceMetrics(allowDetachedInitialSync: true)
         updateSurfaceOcclusion()
     }
 

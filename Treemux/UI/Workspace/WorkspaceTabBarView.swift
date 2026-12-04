@@ -29,6 +29,8 @@ struct WorkspaceTabBarView: View {
     @Environment(WorkspaceStore.self) private var store: WorkspaceStore?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.paneDragCoordinator) private var paneDragCoordinator
+    @Environment(\.detailTopBarLeadingInset) private var detailTopBarLeadingInset
+    @Environment(\.windowCommandContext) private var commandContext
     let workspace: WorkspaceModel
     @State private var renamingTabID: UUID?
     @State private var renameText: String = ""
@@ -43,10 +45,10 @@ struct WorkspaceTabBarView: View {
     /// around the threshold (the inline button is part of the measured width).
     @State private var overflowing = false
 
-    /// Width of the pinned "+" slot (28pt tile + the strip gap), subtracted
+    /// Width of the pinned "+" slot (24pt tile + the strip gap), subtracted
     /// from the measured strip width when the button sits inside the strip so
     /// the overflow decision is the same in both positions (no toggling).
-    private static let newTabSlotWidth: CGFloat = 28 + Spacing.p4
+    private static let newTabSlotWidth: CGFloat = 24 + Spacing.p4
 
     /// True once the tabs alone need more width than the viewport: the strip
     /// scrolls and the "+" button is pinned at the trailing edge. Computed
@@ -65,11 +67,6 @@ struct WorkspaceTabBarView: View {
         TabGrouping.partition(workspace.tabs) { $0.kind }
     }
 
-    /// The tab that carries the lone pane's header information, if any.
-    private var singlePaneTab: WorkspaceTabStateRecord? {
-        workspace.tabs.count == 1 ? workspace.tabs.first : nil
-    }
-
     /// A hairline between the file and shell groups, once both exist. The
     /// tabs carry their own kind icons, so no group icon is drawn: an eyebrow
     /// next to the first tab only doubled its icon.
@@ -78,12 +75,6 @@ struct WorkspaceTabBarView: View {
     }
 
     private var maxScrollX: CGFloat { max(0, contentWidth - viewportWidth) }
-
-    /// Track shape: r8 continuous; segments nest 2pt inside it.
-    private var trackShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
-    /// Track fill: 8% in light; 5% in dark, so the (lighter) active segment
-    /// separates from the track — at 8% the dark track would equal `raised`.
-    private var trackColor: Color { theme.isDarkAppearance ? theme.hoverColor : theme.selectedColor }
 
     var body: some View {
         // Subscribe to session lifecycle and agent activity revisions so tab
@@ -95,25 +86,19 @@ struct WorkspaceTabBarView: View {
             tabStrip
 
             if overflowing {
-                // Pinned "+" once the strip scrolls (the scroll view clips
-                // hard; a fade would stack on the translucent track and show
-                // as a darker band).
+                // Pinned "+" once the strip overflows horizontally.
                 newTabButton.padding(.leading, Spacing.p4)
             }
         }
-        // Segments sit 2pt inside the track (segmented-control inset); the
-        // track is 28pt tall, inset 2pt vertically in the 32pt bar and 8pt
-        // horizontally so its ends line up with the pane card below (user
-        // request). No bottom hairline: the card is the boundary.
-        .padding(Spacing.p2)
-        .background {
-            trackShape
-                .fill(trackColor)
-                .overlay(trackShape.strokeBorder(theme.hairlineColor.opacity(0.75), lineWidth: 0.75))
-        }
-        .padding(.horizontal, Spacing.p8)
-        .padding(.vertical, Spacing.p2)
-        .frame(height: 34)
+        // Trackless integrated titlebar tabs (Scheme A): 8pt top inset matches
+        // the window's bottom/side 8pt outer margins, and the 24pt tabs share
+        // the exact y = 20pt centerline of the traffic lights and sidebar icons.
+        .padding(.leading, detailTopBarLeadingInset)
+        .padding(.trailing, Spacing.p8)
+        .padding(.top, WindowChromeMetrics.topOuterInset - Spacing.p2)
+        .animation(reduceMotion ? nil : Motion.smooth, value: detailTopBarLeadingInset)
+        .frame(height: WindowChromeMetrics.detailTopBarHeight, alignment: .top)
+        .background { WindowDragRegion() }
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named(PaneDragSpace.name))
         } action: { _, frame in
@@ -130,17 +115,19 @@ struct WorkspaceTabBarView: View {
         paneDragCoordinator?.destination == .newTab
     }
 
-    /// New tab button ("+"): the icon style supplies the 28pt tile, hover and
-    /// pressed overlays; only the glyph size is set here.
+    /// New tab button ("+"): 24pt tile matching the 24pt tab height and the
+    /// 24pt sidebar chrome buttons.
     private var newTabButton: some View {
         let dropShape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
         return Button {
             workspace.createTab()
         } label: {
             Image(systemName: "plus")
-                .font(DesignFonts.glyph(12))
+                .font(DesignFonts.glyph(12.5, weight: .regular))
+                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.iconLarge)
+        .buttonStyle(.iconSmall)
+        .frame(width: 24, height: 24)
         .overlay {
             ZStack {
                 dropShape.fill(theme.dropTargetColor)
@@ -170,7 +157,7 @@ struct WorkspaceTabBarView: View {
     private var tabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             AdaptiveTabBarLayout(
-                availableWidth: viewportWidth - Spacing.p8 * 2,
+                availableWidth: viewportWidth,
                 spacing: Spacing.p2
             ) {
                 if !groups.files.isEmpty {
@@ -189,11 +176,8 @@ struct WorkspaceTabBarView: View {
                         .padding(.leading, Spacing.p4)
                         .layoutValue(key: TabBarItemKey.self, value: false)
                 }
-                if let tab = singlePaneTab, let path = singlePaneInfo(for: tab).path {
-                    cwdLabel(path)
-                }
             }
-            .padding(.horizontal, Spacing.p8)
+            .padding(.vertical, Spacing.p2)
             .background(
                 GeometryReader { g in
                     Color.clear.preference(key: TabBarContentWidthKey.self, value: g.size.width)
@@ -247,8 +231,8 @@ struct WorkspaceTabBarView: View {
             && hoveredTabID != lhs.id
             && hoveredTabID != rhs.id
         return Rectangle()
-            .fill(theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor)
-            .frame(width: 1, height: 14)
+            .fill(theme.hairlineColor)
+            .frame(width: 1, height: 12)
             .opacity(visible ? 1 : 0)
             .animation(Motion.hoverAnimation(visible), value: visible)
             .layoutValue(key: TabBarItemKey.self, value: false)
@@ -264,35 +248,11 @@ struct WorkspaceTabBarView: View {
             .layoutValue(key: TabBarItemKey.self, value: false)
     }
 
-    /// Lone-pane cwd, filling the rest of the track and hugging its trailing
-    /// end. A fill item: it only takes leftover strip width, so a long path
-    /// can neither shrink nor scroll the tabs. Same abbreviation as the pane
-    /// header (`TerminalPaneView.abbreviatedPath`).
-    private func cwdLabel(_ path: String) -> some View {
-        Text(path)
-            .font(DesignFonts.dataMeta)
-            .foregroundStyle(theme.textSecondary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .help(path)
-            .padding(.horizontal, Spacing.p12)
-            .layoutValue(key: TabBarFillItemKey.self, value: true)
-    }
-
-    /// Header information the tab carries for a lone terminal pane. Same
-    /// source as the pane header: the focused pane's live `ShellSession`.
-    private func singlePaneInfo(for tab: WorkspaceTabStateRecord) -> (path: String?, tmuxSession: String?) {
-        guard tab.kind == .terminal,
-              let controller = workspace.existingController(forTabID: tab.id, worktreePath: workspace.activeWorktreePath),
-              let paneID = controller.focusedPaneID ?? controller.layout.firstPaneID,
-              let session = controller.session(for: paneID) else {
-            return (nil, nil)
-        }
-        return (
-            session.reportedWorkingDirectory.map(TerminalPaneView.abbreviatedPath),
-            session.detectedTmuxSession
-        )
+    private func tabPresentation(for tab: WorkspaceTabStateRecord) -> WorkspaceTabPresentation {
+        let controller = tab.kind == .terminal
+            ? workspace.existingController(forTabID: tab.id, worktreePath: workspace.activeWorktreePath)
+            : nil
+        return WorkspaceTabPresentation.resolve(tab: tab, controller: controller)
     }
 
     @ViewBuilder
@@ -311,20 +271,21 @@ struct WorkspaceTabBarView: View {
                 )
                 .frame(minWidth: TabBarLayout.minTabWidth, maxWidth: TabBarLayout.maxTabWidth)
             } else {
+                let presentation = tabPresentation(for: tab)
                 let otherTerminalTabs = workspace.tabs
                     .filter { $0.kind == .terminal && $0.id != tab.id }
-                    .map { PaneTransferTabTarget(id: $0.id, title: $0.title) }
+                    .map { PaneTransferTabTarget(id: $0.id, title: tabPresentation(for: $0).title) }
                 let tabPaneCount = paneCount(for: tab)
                 TabButton(
-                    tab: tab,
+                    title: presentation.title,
+                    leadingIcon: presentation.icon,
                     isSelected: tab.id == workspace.activeTabID,
                     isHovered: hoveredTabID == tab.id,
                     isPaneDropTarget: paneDragCoordinator?.destination == .existingTab(tabID: tab.id),
                     paneCount: tabPaneCount,
                     isDirty: dirtyState(for: tab),
                     dotKind: dotKind(for: tab),
-                    toolIcons: Array(workspace.agentTools(forTabID: tab.id).prefix(2)),
-                    tmuxSession: singlePaneTab?.id == tab.id ? singlePaneInfo(for: tab).tmuxSession : nil,
+                    tmuxSession: nil,
                     isOnlyTab: workspace.tabs.count == 1,
                     otherTerminalTabs: tab.kind == .terminal && tabPaneCount == 1 ? otherTerminalTabs : [],
                     sliderNamespace: activeTabSliderNamespace,
@@ -337,7 +298,7 @@ struct WorkspaceTabBarView: View {
                     onCloseOthers: { workspace.requestCloseOtherTabs(keeping: tab.id) },
                     onCloseAll: { workspace.requestCloseAllTabs() },
                     onRename: {
-                        renameText = tab.title
+                        renameText = presentation.title
                         renamingTabID = tab.id
                     },
                     onSplitBestFit: tab.kind == .terminal ? {
@@ -385,7 +346,11 @@ struct WorkspaceTabBarView: View {
     }
 
     private func paneCount(for tab: WorkspaceTabStateRecord) -> Int {
-        tab.layout?.paneIDs.count ?? 1
+        if tab.kind == .terminal,
+           let controller = workspace.existingController(forTabID: tab.id, worktreePath: workspace.activeWorktreePath) {
+            return controller.layout.paneIDs.count
+        }
+        return tab.layout?.paneIDs.count ?? 1
     }
 
     private func dirtyState(for tab: WorkspaceTabStateRecord) -> Bool {
@@ -424,15 +389,14 @@ struct WorkspaceTabBarView: View {
 
 private struct TabButton: View {
     @Environment(ThemeManager.self) private var theme
-    let tab: WorkspaceTabStateRecord
+    let title: String
+    let leadingIcon: WorkspaceTabLeadingIcon
     let isSelected: Bool
     let isHovered: Bool
     var isPaneDropTarget: Bool = false
     let paneCount: Int
     let isDirty: Bool
     let dotKind: TabActivityDot.Kind?
-    /// AI tools identified in this tab (at most two are shown).
-    let toolIcons: [AgentTool]
     /// tmux session badge, carried by the tab only for a lone pane.
     let tmuxSession: String?
     /// True when this is the workspace's only tab (no close affordance).
@@ -461,24 +425,34 @@ private struct TabButton: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: Spacing.p4) {
-                // Tab kind icon (folder for file browser, terminal for shell tabs).
-                Image(systemName: tab.kind == .fileBrowser ? "folder" : "terminal")
-                    .font(DesignFonts.glyph(11))
-                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textMuted)
-                // Status dot: working (accent), attention (warning / success /
-                // danger) or unhealthy pane (warning). Static — no pulse (spec §6.4).
-                if let dotKind {
-                    TabActivityDot(kind: dotKind)
-                        .padding(.trailing, Spacing.p2)
-                }
-                // Leading tool glyphs (Claude Code, Codex, pi …) with subtle hover fan-out.
-                if !toolIcons.isEmpty {
-                    HStack(spacing: isHovered && toolIcons.count > 1 ? Spacing.p4 : Spacing.p2) {
-                        ForEach(toolIcons, id: \.self) { tool in
-                            AgentToolIcon(tool: tool, size: 11, emphasized: isSelected)
+                // Unified leading icon strip: displays all distinct program & AI
+                // tool icons across split panes (up to 4) without duplicating a
+                // generic terminal icon alongside them.
+                switch leadingIcon {
+                case .icons(let icons):
+                    HStack(spacing: isHovered && icons.count > 1 ? Spacing.p4 : Spacing.p2) {
+                        ForEach(Array(icons.enumerated()), id: \.offset) { _, icon in
+                            switch icon {
+                            case .agent(let tool):
+                                AgentToolIcon(tool: tool, size: 11, emphasized: isSelected)
+                            case .symbol(let symbolName):
+                                Image(systemName: symbolName)
+                                    .font(DesignFonts.glyph(11))
+                                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
+                            }
                         }
                     }
                     .animation(Motion.snappy, value: isHovered)
+                case .symbol(let symbolName):
+                    Image(systemName: symbolName)
+                        .font(DesignFonts.glyph(11))
+                        .foregroundStyle(isSelected ? theme.textPrimary : theme.textMuted)
+                }
+                // Status dot: working (accent), attention (warning / success /
+                // danger) or unhealthy pane (warning).
+                if let dotKind {
+                    TabActivityDot(kind: dotKind)
+                        .padding(.trailing, Spacing.p2)
                 }
                 // Dirty marker for unsaved file-browser edits.
                 if isDirty {
@@ -486,13 +460,13 @@ private struct TabButton: View {
                         .fill(theme.accentColor)
                         .frame(width: 6, height: 6)
                 }
-                Text(tab.title)
+                Text(title)
                     .font(isSelected ? DesignFonts.dataRowSelected : (isHovered ? DesignFonts.dataRowMedium : DesignFonts.dataRow))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundStyle(isSelected || isHovered ? theme.textPrimary : theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(tab.title)
+                    .help(title)
 
                 // badge-label, neutral variant: `control` fill with `textSecondary`
                 // content so the accent stays with the underline right below it.
@@ -539,7 +513,7 @@ private struct TabButton: View {
                 }
             }
             .padding(.horizontal, Spacing.p8)
-            .frame(height: 28)
+            .frame(height: WindowChromeMetrics.chromeControlHeight)
             .background {
                 ZStack {
                     shape
@@ -549,7 +523,7 @@ private struct TabButton: View {
                     if isSelected {
                         shape
                             .fill(theme.raisedColor)
-                            .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 0.65 : 0) }
+                            .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 0.45 : 0) }
                             .overlay {
                                 TopSpecularHighlight(
                                     cornerRadius: Radius.sm,
@@ -558,8 +532,8 @@ private struct TabButton: View {
                             }
                             .overlay {
                                 shape.strokeBorder(
-                                    theme.isDarkAppearance ? theme.borderStrongColor.opacity(0.75) : theme.borderStrongColor,
-                                    lineWidth: 1
+                                    theme.isDarkAppearance ? theme.borderStrongColor.opacity(0.65) : theme.hairlineColor,
+                                    lineWidth: 0.75
                                 )
                             }
                             .shadow(
@@ -736,7 +710,7 @@ private struct TabRenameField: View {
             .font(DesignFonts.dataRow)
             .foregroundStyle(theme.textPrimary)
             .padding(.horizontal, Spacing.p8)
-            .frame(height: 28)
+            .frame(height: WindowChromeMetrics.chromeControlHeight)
             .background(
                 theme.raisedColor,
                 in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)

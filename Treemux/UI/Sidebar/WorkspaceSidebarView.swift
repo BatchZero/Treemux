@@ -11,6 +11,7 @@ struct WorkspaceSidebarView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(LanguageManager.self) private var languageManager
     @Environment(WindowManager.self) private var windowManager
+    @Environment(\.windowCommandContext) private var commandContext
 
     // Rename dialog state
     @State private var renamingWorkspaceID: UUID?
@@ -22,10 +23,13 @@ struct WorkspaceSidebarView: View {
     // Open project sheet state
     @State private var showOpenProjectSheet = false
     @State private var isOpenProjectHovered = false
+    @State private var isCommandPaletteHovered = false
 
     var body: some View {
         @Bindable var store = store
         VStack(spacing: 0) {
+            SidebarTopChromeBar()
+
             WorkspaceOutlineSidebar(
                 store: store,
                 theme: theme,
@@ -48,39 +52,91 @@ struct WorkspaceSidebarView: View {
             // Refined bottom bar separated by a crisp 1px hairline.
             VStack(spacing: 0) {
                 theme.hairlineColor.frame(height: 1)
-                Button {
-                    showOpenProjectSheet = true
-                } label: {
-                    HStack(spacing: Spacing.p8) {
-                        Image(systemName: "plus")
-                            .font(DesignFonts.glyph(12, weight: .semibold))
-                            .foregroundStyle(isOpenProjectHovered ? theme.accentColor : theme.textSecondary)
-                        Text("Open Project…")
-                            .font(DesignFonts.callout.weight(.medium))
-                            .foregroundStyle(isOpenProjectHovered ? theme.textPrimary : theme.textSecondary)
-                        Spacer()
-                        if let shortcut = TreemuxKeyboardShortcuts.effectiveShortcut(for: .openProject, in: store.settings) {
-                            TreemuxKeyCap(label: shortcut.displayString)
+                HStack(spacing: Spacing.p8) {
+                    Button {
+                        showOpenProjectSheet = true
+                    } label: {
+                        HStack(spacing: Spacing.p8) {
+                            Image(systemName: "plus")
+                                .font(DesignFonts.glyph(12, weight: .semibold))
+                                .foregroundStyle(isOpenProjectHovered ? theme.accentColor : theme.textSecondary)
+                            Text("Open Project…")
+                                .font(DesignFonts.callout.weight(.medium))
+                                .foregroundStyle(isOpenProjectHovered ? theme.textPrimary : theme.textSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: Spacing.p4)
+                            if let shortcut = TreemuxKeyboardShortcuts.effectiveShortcut(for: .openProject, in: store.settings) {
+                                TreemuxKeyCap(label: shortcut.displayString)
+                            }
                         }
+                        .padding(.horizontal, Spacing.p8)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .background {
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                .fill(isOpenProjectHovered ? theme.raisedColor : theme.controlColor)
+                                .overlay {
+                                    if isOpenProjectHovered {
+                                        TopSpecularHighlight(
+                                            cornerRadius: Radius.md,
+                                            highlightColor: theme.innerHighlightColor
+                                        )
+                                    }
+                                }
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                        .strokeBorder(
+                                            isOpenProjectHovered ? theme.borderStrongColor : theme.hairlineColor,
+                                            lineWidth: 1
+                                        )
+                                )
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                     }
-                    .padding(.horizontal, Spacing.p8)
-                    .frame(height: 30)
-                    .background {
-                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                            .fill(isOpenProjectHovered ? theme.raisedColor : theme.controlColor)
-                            .overlay(
+                    .buttonStyle(.plain)
+                    .onHover { isOpenProjectHovered = $0 }
+                    .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
+
+                    Button {
+                        commandContext?.perform(.commandPalette)
+                    } label: {
+                        Image(systemName: "command")
+                            .font(DesignFonts.glyph(12, weight: .medium))
+                            .foregroundStyle(isCommandPaletteHovered ? theme.accentColor : theme.textSecondary)
+                            .frame(width: 30, height: 30)
+                            .background {
                                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                    .strokeBorder(
-                                        isOpenProjectHovered ? theme.borderStrongColor : theme.hairlineColor,
-                                        lineWidth: 1
+                                    .fill(isCommandPaletteHovered ? theme.raisedColor : theme.controlColor)
+                                    .overlay {
+                                        if isCommandPaletteHovered {
+                                            TopSpecularHighlight(
+                                                cornerRadius: Radius.md,
+                                                highlightColor: theme.innerHighlightColor
+                                            )
+                                        }
+                                    }
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                            .strokeBorder(
+                                                isCommandPaletteHovered ? theme.borderStrongColor : theme.hairlineColor,
+                                                lineWidth: 1
+                                            )
                                     )
-                            )
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                     }
-                    .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .buttonStyle(.plain)
+                    .onHover { isCommandPaletteHovered = $0 }
+                    .animation(Motion.hoverAnimation(isCommandPaletteHovered), value: isCommandPaletteHovered)
+                    .accessibilityLabel(Text("Command Palette"))
+                    .help(
+                        TreemuxKeyboardShortcuts.helpText(
+                            title: String(localized: "Command Palette", bundle: L10n.bundle),
+                            action: .commandPalette,
+                            in: store.settings
+                        )
+                    )
                 }
-                .buttonStyle(.plain)
-                .onHover { isOpenProjectHovered = $0 }
-                .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
                 .padding(.horizontal, Spacing.p8)
                 .padding(.vertical, Spacing.p8)
             }
