@@ -13,10 +13,14 @@ import SwiftUI
 /// Actions go through `WindowCommandContext` so they act on the window that
 /// owns the toolbar (the main window follows the store selection, detached
 /// windows keep their own). They reuse the menu paths (`perform(_:)`), so the
-/// toolbar buttons are guaranteed to do exactly what ⌘D / ⌘⇧D / ⌘T do.
+/// toolbar buttons are guaranteed to do exactly what ⌘D / ⇧⌘D / ⌘T do.
 struct TreemuxWindowToolbar: ViewModifier {
     @Environment(WorkspaceStore.self) private var store
     @Environment(\.windowCommandContext) private var commandContext
+
+    private func tooltip(_ title: String, for action: ShortcutAction) -> String {
+        TreemuxKeyboardShortcuts.helpText(title: title, action: action, in: store.settings)
+    }
 
     /// The workspace this window acts on; `nil` when the window has nothing
     /// to split or create tabs in.
@@ -45,7 +49,7 @@ struct TreemuxWindowToolbar: ViewModifier {
                 Image(systemName: "sidebar.leading")
             }
             .accessibilityLabel("Toggle Sidebar")
-            .help("Toggle Sidebar")
+            .help(tooltip(String(localized: "Toggle Sidebar", bundle: L10n.bundle), for: .toggleSidebar))
         }
 
         // Group 2 — primary actions. Native toolbar buttons: let the Tahoe
@@ -58,20 +62,20 @@ struct TreemuxWindowToolbar: ViewModifier {
         ToolbarItemGroup(placement: .primaryAction) {
             Group {
                 Button {
-                    commandContext?.perform(.splitHorizontal)
-                } label: {
-                    Image(systemName: "rectangle.split.1x2")
-                }
-                .help("Split Down (⌘D)")
-                .accessibilityLabel("Split Down")
-
-                Button {
                     commandContext?.perform(.splitVertical)
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
                 }
-                .help("Split Right (⌘⇧D)")
+                .help(tooltip(String(localized: "Split Right", bundle: L10n.bundle), for: .splitVertical))
                 .accessibilityLabel("Split Right")
+
+                Button {
+                    commandContext?.perform(.splitHorizontal)
+                } label: {
+                    Image(systemName: "rectangle.split.1x2")
+                }
+                .help(tooltip(String(localized: "Split Down", bundle: L10n.bundle), for: .splitHorizontal))
+                .accessibilityLabel("Split Down")
 
                 if workspaceExists {
                     Button {
@@ -79,7 +83,7 @@ struct TreemuxWindowToolbar: ViewModifier {
                     } label: {
                         Image(systemName: "plus.rectangle")
                     }
-                    .help("New Terminal (⌘T)")
+                    .help(tooltip(String(localized: "New Terminal", bundle: L10n.bundle), for: .newTab))
                     .accessibilityLabel("New Terminal")
                 }
             }
@@ -103,7 +107,7 @@ struct TreemuxWindowToolbar: ViewModifier {
             } label: {
                 Image(systemName: "gearshape")
             }
-            .help("Settings (⌘,)")
+            .help(tooltip(String(localized: "Settings", bundle: L10n.bundle), for: .openSettings))
             .accessibilityLabel("Settings")
         }
     }

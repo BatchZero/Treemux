@@ -13,7 +13,7 @@ struct PaletteCommand: Identifiable {
     let title: String
     let subtitle: String?
     let icon: String
-    let shortcut: String?
+    let shortcut: StoredShortcut?
     let action: () -> Void
 }
 
@@ -183,114 +183,160 @@ struct CommandPaletteView: View {
 
     // MARK: - Commands
 
+    private func shortcut(for action: ShortcutAction) -> StoredShortcut? {
+        TreemuxKeyboardShortcuts.effectiveShortcut(for: action, in: store.settings)
+    }
+
     private var allCommands: [PaletteCommand] {
         [
             PaletteCommand(
+                title: "Open Project…",
+                subtitle: nil, icon: "folder",
+                shortcut: shortcut(for: .openProject),
+                action: { store.addWorkspaceFromOpenPanel() }
+            ),
+            PaletteCommand(
                 title: "New Tab",
                 subtitle: nil, icon: "plus.rectangle",
-                shortcut: "⌘T",
+                shortcut: shortcut(for: .newTab),
                 action: { commandContext.perform(.newTab) }
             ),
             PaletteCommand(
                 title: "New File Browser Tab",
                 subtitle: "Open the active worktree as a file browser",
                 icon: "folder.badge.plus",
-                shortcut: "⌘⇧T",
+                shortcut: shortcut(for: .newFileBrowserTab),
                 action: { commandContext.perform(.newFileBrowserTab) }
             ),
             PaletteCommand(
                 title: "Close Tab",
                 subtitle: nil, icon: "xmark.rectangle",
-                shortcut: "⌘⇧W",
+                shortcut: shortcut(for: .closeTab),
                 action: { commandContext.perform(.closeTab) }
             ),
             PaletteCommand(
                 title: "Next Tab",
                 subtitle: nil, icon: "arrow.right.square",
-                shortcut: "⌘⇧]",
+                shortcut: shortcut(for: .nextTab),
                 action: { commandContext.perform(.nextTab) }
             ),
             PaletteCommand(
                 title: "Previous Tab",
                 subtitle: nil, icon: "arrow.left.square",
-                shortcut: "⌘⇧[",
+                shortcut: shortcut(for: .previousTab),
                 action: { commandContext.perform(.previousTab) }
+            ),
+            PaletteCommand(
+                title: "Split Right",
+                subtitle: nil, icon: "rectangle.split.2x1",
+                shortcut: shortcut(for: .splitVertical),
+                action: { commandContext.perform(.splitVertical) }
+            ),
+            PaletteCommand(
+                title: "Split Down",
+                subtitle: nil, icon: "rectangle.split.1x2",
+                shortcut: shortcut(for: .splitHorizontal),
+                action: { commandContext.perform(.splitHorizontal) }
             ),
             PaletteCommand(
                 title: "Split Best Fit",
                 subtitle: "Automatically split along the longer edge",
                 icon: "rectangle.split.2x2",
-                shortcut: "⌥⌘D",
+                shortcut: shortcut(for: .splitBestFit),
                 action: { commandContext.perform(.splitBestFit) }
-            ),
-            PaletteCommand(
-                title: "Split Down",
-                subtitle: nil, icon: "rectangle.split.1x2",
-                shortcut: "⌘D",
-                action: { commandContext.perform(.splitHorizontal) }
-            ),
-            PaletteCommand(
-                title: "Split Right",
-                subtitle: nil, icon: "rectangle.split.2x1",
-                shortcut: "⌘⇧D",
-                action: { commandContext.perform(.splitVertical) }
             ),
             PaletteCommand(
                 title: "Split Left",
                 subtitle: nil, icon: "rectangle.lefthalf.inset.filled",
-                shortcut: nil,
+                shortcut: shortcut(for: .splitLeft),
                 action: { commandContext.perform(.splitLeft) }
             ),
             PaletteCommand(
                 title: "Split Up",
                 subtitle: nil, icon: "rectangle.tophalf.inset.filled",
-                shortcut: nil,
+                shortcut: shortcut(for: .splitUp),
                 action: { commandContext.perform(.splitUp) }
             ),
             PaletteCommand(
                 title: "Balance Splits",
                 subtitle: "Evenly distribute all panes in the current tab",
                 icon: "equal.square",
-                shortcut: nil,
+                shortcut: shortcut(for: .balanceSplits),
                 action: { commandContext.perform(.balanceSplits) }
+            ),
+            PaletteCommand(
+                title: "Next Pane",
+                subtitle: nil, icon: "arrow.right.to.line",
+                shortcut: shortcut(for: .focusNextPane),
+                action: { commandContext.perform(.focusNextPane) }
+            ),
+            PaletteCommand(
+                title: "Previous Pane",
+                subtitle: nil, icon: "arrow.left.to.line",
+                shortcut: shortcut(for: .focusPreviousPane),
+                action: { commandContext.perform(.focusPreviousPane) }
+            ),
+            PaletteCommand(
+                title: "Zoom Pane",
+                subtitle: nil, icon: "arrow.up.left.and.arrow.down.right",
+                shortcut: shortcut(for: .zoomPane),
+                action: { commandContext.perform(.zoomPane) }
             ),
             PaletteCommand(
                 title: "Move Pane to New Tab",
                 subtitle: "Detach the focused pane into its own tab",
                 icon: "arrow.up.right.square",
-                shortcut: nil,
+                shortcut: shortcut(for: .movePaneToNewTab),
                 action: { commandContext.perform(.movePaneToNewTab) }
             ),
             PaletteCommand(
                 title: "Close Other Panes",
                 subtitle: "Keep only the focused pane in this tab",
                 icon: "rectangle.inset.filled",
-                shortcut: nil,
+                shortcut: shortcut(for: .closeOtherPanes),
                 action: { commandContext.perform(.closeOtherPanes) }
             ),
             PaletteCommand(
                 title: "Close Pane",
                 subtitle: nil, icon: "xmark.square",
-                shortcut: "⌘W",
+                shortcut: shortcut(for: .closePane),
                 action: { commandContext.perform(.closePane) }
             ),
             PaletteCommand(
                 title: "Reopen Closed Pane",
                 subtitle: "Undo the last close within a minute",
                 icon: "arrow.uturn.backward.square",
-                shortcut: "⌥⌘T",
+                shortcut: shortcut(for: .reopenClosedPane),
                 action: { commandContext.perform(.reopenClosedPane) }
             ),
             PaletteCommand(
                 title: "Toggle Sidebar",
                 subtitle: nil, icon: "sidebar.leading",
-                shortcut: "⌘B",
+                shortcut: shortcut(for: .toggleSidebar),
                 action: {
                     NSApp.keyWindow?.firstResponder?.tryToPerform(
                         #selector(NSSplitViewController.toggleSidebar(_:)),
                         with: nil
                     )
                 }
+            ),
+            PaletteCommand(
+                title: "Increase Terminal Font Size",
+                subtitle: nil, icon: "textformat.size.larger",
+                shortcut: shortcut(for: .terminalFontSizeIncrease),
+                action: { commandContext.perform(.terminalFontSizeIncrease) }
+            ),
+            PaletteCommand(
+                title: "Decrease Terminal Font Size",
+                subtitle: nil, icon: "textformat.size.smaller",
+                shortcut: shortcut(for: .terminalFontSizeDecrease),
+                action: { commandContext.perform(.terminalFontSizeDecrease) }
+            ),
+            PaletteCommand(
+                title: "Reset Terminal Font Size",
+                subtitle: nil, icon: "textformat.size",
+                shortcut: shortcut(for: .terminalFontSizeReset),
+                action: { commandContext.perform(.terminalFontSizeReset) }
             ),
             PaletteCommand(
                 title: "Switch Appearance",
@@ -309,7 +355,7 @@ struct CommandPaletteView: View {
                 title: "Settings…",
                 subtitle: nil,
                 icon: "gear",
-                shortcut: "⌘,",
+                shortcut: shortcut(for: .openSettings),
                 action: {
                     store.showSettings = true
                 }
@@ -321,8 +367,11 @@ struct CommandPaletteView: View {
         guard !query.isEmpty else { return allCommands }
         let lower = query.lowercased()
         return allCommands.filter { cmd in
-            cmd.title.lowercased().contains(lower) ||
-            (cmd.subtitle?.lowercased().contains(lower) ?? false)
+            cmd.title.lowercased().contains(lower)
+                || L10n.localized(cmd.title).lowercased().contains(lower)
+                || (cmd.subtitle?.lowercased().contains(lower) ?? false)
+                || (cmd.subtitle.map { L10n.localized($0).lowercased().contains(lower) } ?? false)
+                || (cmd.shortcut?.displayString.lowercased().contains(lower) ?? false)
         }
     }
 
@@ -389,14 +438,24 @@ private struct CommandRow: View {
 /// a 0.5pt `hairline` stroke, 10pt mono `textSecondary` glyph. Shared by the
 /// command palette rows and the empty-state keyboard hint.
 struct ShortcutKeyCaps: View {
-    let shortcut: String
+    let tokens: [String]
     let theme: ThemeManager
+
+    init(shortcut: StoredShortcut, theme: ThemeManager) {
+        self.tokens = shortcut.keyCapTokens
+        self.theme = theme
+    }
+
+    init(tokens: [String], theme: ThemeManager) {
+        self.tokens = tokens
+        self.theme = theme
+    }
 
     var body: some View {
         HStack(spacing: Spacing.p2) {
-            ForEach(Array(shortcut.enumerated()), id: \.offset) { _, key in
-                Text(String(key))
-                    .font(DesignFonts.dataMicro)
+            ForEach(Array(tokens.enumerated()), id: \.offset) { _, key in
+                Text(key)
+                    .font(DesignFonts.shortcutKeyMicro)
                     .foregroundStyle(theme.textSecondary)
                     .padding(.horizontal, Spacing.p4)
                     .frame(minWidth: 16, minHeight: 16)

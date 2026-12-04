@@ -358,8 +358,8 @@ struct TreemuxKeyCap: View {
 
     var body: some View {
         Text(label)
-            .font(DesignFonts.dataMeta)
-            .monospacedDigit()
+            .font(DesignFonts.shortcutKey)
+            .tracking(0.4)
             .foregroundStyle(theme.textSecondary)
             .padding(.horizontal, Spacing.p4)
             .frame(minWidth: 18, minHeight: 18)

@@ -95,7 +95,7 @@ final class TreemuxGhosttyRuntime: NSObject {
     private func writeTemporaryGhosttyConfig(for terminal: TerminalSettings) -> URL? {
         let lines = GhosttyTerminalConfig.lines(
             for: activeTheme.terminal, cursorStyle: terminal.cursorStyle,
-            appearance: activeTheme.appearance)
+            appearance: activeTheme.appearance) + GhosttyTerminalConfig.keybindLines()
         let content = lines.joined(separator: "\n") + "\n"
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("treemux-ghostty-\(UUID().uuidString).conf")

@@ -214,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.keyEquivalentModifierMask = binding.modifiers
         } else {
             item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = []
         }
     }
 
@@ -299,6 +300,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fontIncreaseItem.target = self
         applyShortcut(.terminalFontSizeIncrease, to: fontIncreaseItem)
         viewMenu.addItem(fontIncreaseItem)
+        // Also accept ⌘+ (⇧⌘=) as an alternate zoom-in key when ⌘= is active
+        // and no other action claims ⇧⌘=.
+        if let settings = store?.settings,
+           TreemuxKeyboardShortcuts.effectiveShortcut(for: .terminalFontSizeIncrease, in: settings)
+               == StoredShortcut(key: "=", command: true, shift: false, option: false, control: false) {
+            let shiftedEquals = StoredShortcut(key: "=", command: true, shift: true, option: false, control: false)
+            if TreemuxKeyboardShortcuts.action(boundTo: shiftedEquals, in: settings) == nil {
+                let fontIncreasePlusItem = NSMenuItem(
+                    title: String(localized: "Increase Terminal Font Size", bundle: L10n.bundle),
+                    action: #selector(terminalFontSizeIncrease),
+                    keyEquivalent: "="
+                )
+                fontIncreasePlusItem.keyEquivalentModifierMask = [.command, .shift]
+                fontIncreasePlusItem.isAlternate = true
+                fontIncreasePlusItem.target = self
+                viewMenu.addItem(fontIncreasePlusItem)
+            }
+        }
         let fontDecreaseItem = NSMenuItem(title: String(localized: "Decrease Terminal Font Size", bundle: L10n.bundle), action: #selector(terminalFontSizeDecrease), keyEquivalent: "")
         fontDecreaseItem.target = self
         applyShortcut(.terminalFontSizeDecrease, to: fontDecreaseItem)
@@ -313,18 +332,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Pane menu
         let paneMenu = NSMenu(title: String(localized: "Pane", bundle: L10n.bundle))
-        let splitBestFitItem = NSMenuItem(title: String(localized: "Split Best Fit", bundle: L10n.bundle), action: #selector(splitBestFit), keyEquivalent: "")
-        splitBestFitItem.target = self
-        applyShortcut(.splitBestFit, to: splitBestFitItem)
-        paneMenu.addItem(splitBestFitItem)
-        let splitHItem = NSMenuItem(title: String(localized: "Split Down", bundle: L10n.bundle), action: #selector(splitHorizontal), keyEquivalent: "")
-        splitHItem.target = self
-        applyShortcut(.splitHorizontal, to: splitHItem)
-        paneMenu.addItem(splitHItem)
         let splitVItem = NSMenuItem(title: String(localized: "Split Right", bundle: L10n.bundle), action: #selector(splitVertical), keyEquivalent: "")
         splitVItem.target = self
         applyShortcut(.splitVertical, to: splitVItem)
         paneMenu.addItem(splitVItem)
+        let splitHItem = NSMenuItem(title: String(localized: "Split Down", bundle: L10n.bundle), action: #selector(splitHorizontal), keyEquivalent: "")
+        splitHItem.target = self
+        applyShortcut(.splitHorizontal, to: splitHItem)
+        paneMenu.addItem(splitHItem)
+        let splitBestFitItem = NSMenuItem(title: String(localized: "Split Best Fit", bundle: L10n.bundle), action: #selector(splitBestFit), keyEquivalent: "")
+        splitBestFitItem.target = self
+        applyShortcut(.splitBestFit, to: splitBestFitItem)
+        paneMenu.addItem(splitBestFitItem)
         let splitLeftItem = NSMenuItem(title: String(localized: "Split Left", bundle: L10n.bundle), action: #selector(splitLeft), keyEquivalent: "")
         splitLeftItem.target = self
         applyShortcut(.splitLeft, to: splitLeftItem)

@@ -22,6 +22,18 @@ struct StoredShortcut: Codable, Hashable {
         modifierDisplayString + keyDisplayString
     }
 
+    /// Individual keycap labels (e.g. `["⇧", "⌘", "D"]` or `["⌥", "⌘", "TAB"]`)
+    /// so multi-character keys stay inside a single keycap badge.
+    var keyCapTokens: [String] {
+        var tokens: [String] = []
+        if control { tokens.append("⌃") }
+        if option { tokens.append("⌥") }
+        if shift { tokens.append("⇧") }
+        if command { tokens.append("⌘") }
+        tokens.append(keyDisplayString)
+        return tokens
+    }
+
     var modifierDisplayString: String {
         var parts: [String] = []
         if control { parts.append("⌃") }

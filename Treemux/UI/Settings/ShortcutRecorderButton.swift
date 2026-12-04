@@ -12,9 +12,10 @@ import SwiftUI
 /// button so it shares Treemux's exact surface ladder, continuous corners, and
 /// accent focus ring with zero system bezel mismatch.
 struct ShortcutRecorderButton: View {
-    @Binding var shortcut: StoredShortcut?
+    let shortcut: StoredShortcut?
     let emptyTitle: String
     var isDisabled = false
+    let onRecord: (StoredShortcut) -> Void
 
     @Environment(ThemeManager.self) private var theme
     @State private var isRecording = false
@@ -53,16 +54,17 @@ struct ShortcutRecorderButton: View {
     var body: some View {
         ZStack {
             Text(displayTitle)
-                .font(DesignFonts.dataMeta)
-                .monospacedDigit()
+                .font(DesignFonts.shortcutKey)
+                .tracking(shortcut == nil || isRecording ? 0 : 0.4)
                 .foregroundStyle(textColor)
                 .lineLimit(1)
                 .padding(.horizontal, Spacing.p8)
 
             ShortcutRecorderRepresentable(
-                shortcut: $shortcut,
+                shortcut: shortcut,
                 emptyTitle: emptyTitle,
                 isDisabled: isDisabled,
+                onRecord: onRecord,
                 onRecordingChange: { isRecording = $0 }
             )
         }
@@ -85,9 +87,10 @@ struct ShortcutRecorderButton: View {
 // MARK: - SwiftUI Wrapper
 
 private struct ShortcutRecorderRepresentable: NSViewRepresentable {
-    @Binding var shortcut: StoredShortcut?
+    let shortcut: StoredShortcut?
     let emptyTitle: String
     let isDisabled: Bool
+    let onRecord: (StoredShortcut) -> Void
     let onRecordingChange: (Bool) -> Void
 
     func makeNSView(context: Context) -> ShortcutRecorderNSButton {
@@ -95,9 +98,7 @@ private struct ShortcutRecorderRepresentable: NSViewRepresentable {
         button.shortcut = shortcut
         button.emptyTitle = emptyTitle
         button.isDisabled = isDisabled
-        button.onShortcutRecorded = { newShortcut in
-            shortcut = newShortcut
-        }
+        button.onShortcutRecorded = onRecord
         button.onRecordingChange = onRecordingChange
         return button
     }
@@ -106,6 +107,7 @@ private struct ShortcutRecorderRepresentable: NSViewRepresentable {
         nsView.shortcut = shortcut
         nsView.emptyTitle = emptyTitle
         nsView.isDisabled = isDisabled
+        nsView.onShortcutRecorded = onRecord
         nsView.onRecordingChange = onRecordingChange
     }
 }
@@ -163,7 +165,6 @@ final class ShortcutRecorderNSButton: NSButton {
             }
 
             if let newShortcut = StoredShortcut.from(event: event) {
-                self.shortcut = newShortcut
                 self.onShortcutRecorded?(newShortcut)
                 self.stopRecording()
                 return nil
