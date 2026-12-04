@@ -63,7 +63,11 @@ final class SessionRegistry {
     private var deadSince: [UUID: Date] = [:]
     private var ghosts: [UUID: Ghost] = [:]
 
+    /// Guards only `persistGeneration` and `dirtySince` — never held while
+    /// snapshotting `DaemonSession` objects or touching disk.
     private let persistLock = NSLock()
+    /// Serializes `sessions.json` writes without blocking `markDirty()`.
+    private let writeLock = NSLock()
     private var persistGeneration = 0
     private var dirtySince: Date?
 
@@ -221,12 +225,27 @@ final class SessionRegistry {
     }
 
     /// Writes the registry synchronously.
+    ///
+    /// Lock order: `writeLock` -> `lock` (briefly in `entries()`) ->
+    /// `DaemonSession.lock` (briefly in `record`) -> `persistLock` (briefly).
+    /// `persistLock` is never held while locking any session, eliminating the
+    /// AB-BA cycle with `DaemonSession.lock -> markDirty()`.
     func persistNow() {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+
         persistLock.lock()
-        defer { persistLock.unlock() }
+        let capturedGeneration = persistGeneration
+        persistLock.unlock()
+
         let records = entries().map { $0.session.record }
         writeRecords(records)
-        dirtySince = nil
+
+        persistLock.lock()
+        if persistGeneration == capturedGeneration {
+            dirtySince = nil
+        }
+        persistLock.unlock()
     }
 
     private func writeRecords(_ records: [SessionRecord]) {

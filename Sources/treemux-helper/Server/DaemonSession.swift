@@ -788,7 +788,8 @@ final class DaemonSession {
         exitedAt = now
         // Emit the partial sequence the live tokenizer still holds so attached
         // clients have seen every byte of the stream.
-        tokenizer.flush { [self] token in _ = processLive(token, at: now) }
+        var pendingBroadcasts: [DaemonEventMessage] = []
+        tokenizer.flush { [self] token in _ = processLive(token, at: now, broadcasts: &pendingBroadcasts) }
         flushOutputBufferLocked()
         programStatusTracker.processExited(at: now)
         let event = DaemonEventMessage(type: .exited, timestamp: now, sessionID: id, exitCode: code)
@@ -796,6 +797,8 @@ final class DaemonSession {
         lock.unlock()
 
         DaemonLog.info("session \(id): pid \(pid) exited with code \(code)")
+        // Deliver any trailing status/notification events before the exit frame.
+        for trailing in pendingBroadcasts { hook?.broadcastEvent(trailing, nil) }
         // Attach clients get the event after all pending output, then EOF so
         // `treemux-helper attach` exits with the code.
         hook?.broadcastEvent(event, id)
@@ -842,6 +845,7 @@ final class DaemonSession {
     private func ingest(_ data: Data) {
         let now = Date()
         var metaChanged = false
+        var pendingBroadcasts: [DaemonEventMessage] = []
         var fgEvent: DaemonEventMessage?
         lock.lock()
         if alive {
@@ -849,14 +853,17 @@ final class DaemonSession {
             lastActivityAt = now
             liveFedBytes += UInt64(data.count)
             for token in tokenizer.tokenize(data) {
-                if processLive(token, at: now) { metaChanged = true }
+                if processLive(token, at: now, broadcasts: &pendingBroadcasts) { metaChanged = true }
             }
             flushOutputBufferLocked()
             fgEvent = observeForegroundLocked()
         }
         let hook = hooks
         lock.unlock()
+        // All external hooks must be invoked strictly outside `lock` to prevent
+        // AB-BA deadlocks with `SessionRegistry` locks.
         if metaChanged { hook?.onMetaChanged(self) }
+        for event in pendingBroadcasts { hook?.broadcastEvent(event, nil) }
         if let fgEvent { hook?.broadcastEvent(fgEvent, nil) }
     }
 
@@ -876,8 +883,12 @@ final class DaemonSession {
         )
     }
 
-    /// Live decisions for one token. Returns `true` when title / cwd changed.
-    private func processLive(_ token: ControlSequenceToken, at now: Date) -> Bool {
+    /// Live decisions for one token. Returns `true` when title / cwd / resume changed.
+    private func processLive(
+        _ token: ControlSequenceToken,
+        at now: Date,
+        broadcasts: inout [DaemonEventMessage]
+    ) -> Bool {
         liveEmittedBytes += UInt64(token.raw.count)
         var metaChanged = false
 
@@ -908,10 +919,12 @@ final class DaemonSession {
                 // Relay: the remote tracks status and sends the events.
                 guard !backend.isRelay else { continue }
                 programStatusTracker.apply(report, at: now)
-                emitProgramStatusEvent(report: report, at: now)
+                appendProgramStatusEvent(report: report, at: now, to: &broadcasts)
             case .programResume(let report):
                 guard !backend.isRelay else { continue }
-                handleResumeReport(report, at: now)
+                if handleResumeReport(report, at: now, broadcasts: &broadcasts) {
+                    metaChanged = true
+                }
             }
         }
 
@@ -919,7 +932,7 @@ final class DaemonSession {
         //     nobody is attached (libghostty reports them while attached).
         for decision in observerFilter.process(token) {
             if case .offlineEvent(let type, let title, let body) = decision {
-                queueOfflineEvent(type: type, title: title, body: body, exitCode: nil, at: now)
+                queueOfflineEvent(type: type, title: title, body: body, exitCode: nil, at: now, broadcasts: &broadcasts)
             }
         }
 
@@ -928,7 +941,9 @@ final class DaemonSession {
 
         // (4) OSC 133 markers, titles, cwd and progress, straight from the token.
         if token.kind == .osc, let body = ReplayFilter.oscBody(token) {
-            metaChanged = handleOSC(body, at: now)
+            if handleOSC(body, at: now, broadcasts: &broadcasts) {
+                metaChanged = true
+            }
         }
         return metaChanged
     }
@@ -940,7 +955,11 @@ final class DaemonSession {
         for client in attached { client.send(frame) }
     }
 
-    private func handleOSC(_ body: Data, at now: Date) -> Bool {
+    private func handleOSC(
+        _ body: Data,
+        at now: Date,
+        broadcasts: inout [DaemonEventMessage]
+    ) -> Bool {
         guard let number = ReplayFilter.oscNumber(body) else { return false }
         switch number {
         case 0, 1, 2:
@@ -961,7 +980,7 @@ final class DaemonSession {
             if let payload = ReplayFilter.oscPayload(after: 9, in: body),
                let progress = ReplayFilter.osc9Progress(in: payload) {
                 programStatusTracker.apply(progress, at: now)
-                emitProgramStatusEvent(report: nil, at: now)
+                appendProgramStatusEvent(report: nil, at: now, to: &broadcasts)
             }
             return false
 
@@ -972,12 +991,12 @@ final class DaemonSession {
                 let before = programStatusTracker.snapshot()
                 programStatusTracker.promptStarted(at: now)
                 if programStatusTracker.snapshot() != before {
-                    emitProgramStatusEvent(report: nil, at: now)
+                    appendProgramStatusEvent(report: nil, at: now, to: &broadcasts)
                 }
-                queueOfflineEvent(type: .promptStarted, title: nil, body: nil, exitCode: nil, at: now)
+                queueOfflineEvent(type: .promptStarted, title: nil, body: nil, exitCode: nil, at: now, broadcasts: &broadcasts)
             case "D":
                 let exitCode = marker.params.first.flatMap { Int32($0) }
-                queueOfflineEvent(type: .commandFinished, title: nil, body: nil, exitCode: exitCode, at: now)
+                queueOfflineEvent(type: .commandFinished, title: nil, body: nil, exitCode: exitCode, at: now, broadcasts: &broadcasts)
             default:
                 break
             }
@@ -989,12 +1008,17 @@ final class DaemonSession {
     }
 
     /// Records an event nobody may have seen: queued for the next attach
-    /// ("while you were away") when no terminal is attached, and always
-    /// broadcast to control (GUI / CLI) clients so `treemux-helper events` and
-    /// scripts observe command markers, notifications and bells live. The GUI
-    /// ignores live notify / bell / commandFinished (libghostty reports the
-    /// same bytes online) and only acts on the replayed ones.
-    private func queueOfflineEvent(type: DaemonEventType, title: String?, body: String?, exitCode: Int32?, at now: Date) {
+    /// ("while you were away") when no terminal is attached, and appended to
+    /// `broadcasts` so control (GUI / CLI) clients observe command markers,
+    /// notifications and bells live once `lock` is released.
+    private func queueOfflineEvent(
+        type: DaemonEventType,
+        title: String?,
+        body: String?,
+        exitCode: Int32?,
+        at now: Date,
+        broadcasts: inout [DaemonEventMessage]
+    ) {
         let event = DaemonEventMessage(type: type, timestamp: now, sessionID: id, title: title, body: body, exitCode: exitCode)
         if attached.isEmpty {
             pendingEvents.append(event)
@@ -1002,11 +1026,14 @@ final class DaemonSession {
                 pendingEvents.removeFirst(pendingEvents.count - Self.pendingEventsCap)
             }
         }
-        hooks?.broadcastEvent(event, nil)
+        broadcasts.append(event)
     }
 
-    private func emitProgramStatusEvent(report: ProgramStatusReport?, at now: Date) {
-        guard let hook = hooks else { return }
+    private func appendProgramStatusEvent(
+        report: ProgramStatusReport?,
+        at now: Date,
+        to broadcasts: inout [DaemonEventMessage]
+    ) {
         let event: DaemonEventMessage
         if let report, !report.isClear, let state = report.state {
             event = DaemonEventMessage(
@@ -1026,17 +1053,21 @@ final class DaemonSession {
                 programStatus: snapshot
             )
         }
-        hook.broadcastEvent(event, nil)
+        broadcasts.append(event)
     }
 
-    private func handleResumeReport(_ report: ProgramResumeReport, at now: Date) {
+    private func handleResumeReport(
+        _ report: ProgramResumeReport,
+        at now: Date,
+        broadcasts: inout [DaemonEventMessage]
+    ) -> Bool {
         guard ProgramResumeParser.verifyMAC(report, token: resumeToken) else {
             DaemonLog.info("session \(id): rejected resume report with a bad MAC (pid \(report.pid))")
-            return
+            return false
         }
         guard ProgramResumeParser.isValid(time: report.time, now: now, lastTimeForPID: lastResumeTimeByPID[report.pid]) else {
             DaemonLog.info("session \(id): rejected stale resume report (pid \(report.pid))")
-            return
+            return false
         }
         lastResumeTimeByPID[report.pid] = report.time
         latestResumeReport = report.isClear ? nil : report
@@ -1055,8 +1086,6 @@ final class DaemonSession {
                 DaemonLog.info("session \(id): resume report rejected by trust rules: \(reason)")
             }
         }
-        guard let hook = hooks else { return }
-        hook.onMetaChanged(self)
         let programPath = report.argv.first ?? ""
         let program = programPath.split(separator: "/").last.map(String.init) ?? programPath
         let arguments = report.argv.dropFirst().joined(separator: " ")
@@ -1066,7 +1095,8 @@ final class DaemonSession {
             message: arguments.isEmpty ? nil : arguments,
             foregroundPID: report.pid
         )
-        hook.broadcastEvent(event, nil)
+        broadcasts.append(event)
+        return true
     }
 
     /// `file://host/path` or `kitty-shell-cwd://host/path`, percent-decoded.
