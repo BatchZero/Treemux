@@ -41,6 +41,32 @@ enum TerminalReconnectPresentation {
     }
 }
 
+/// Lightweight target tab descriptor for the pane context menu's
+/// "Move Pane to Tab" submenu.
+struct PaneTransferTabTarget: Identifiable, Equatable {
+    let id: UUID
+    let title: String
+}
+
+/// Actions offered in a pane header's context menu, decoupled from
+/// `WorkspaceModel` so `TerminalPaneView` works cleanly in both main and
+/// detached windows.
+struct PaneContextMenuActions {
+    var isMultiPane: Bool = false
+    var isZoomed: Bool = false
+    var otherTerminalTabs: [PaneTransferTabTarget] = []
+    var onSplitRight: (() -> Void)? = nil
+    var onSplitDown: (() -> Void)? = nil
+    var onSplitLeft: (() -> Void)? = nil
+    var onSplitUp: (() -> Void)? = nil
+    var onSplitBestFit: (() -> Void)? = nil
+    var onBalanceSplits: (() -> Void)? = nil
+    var onToggleZoom: (() -> Void)? = nil
+    var onMoveToNewTab: (() -> Void)? = nil
+    var onMoveToTab: ((UUID) -> Void)? = nil
+    var onCloseOtherPanes: (() -> Void)? = nil
+}
+
 /// Displays a single terminal pane with a compact header showing status,
 /// title, and working directory, followed by the Ghostty terminal surface.
 ///
@@ -53,13 +79,20 @@ struct TerminalPaneView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: ShellSession
     var onClose: () -> Void
-    var onDrag: (() -> NSItemProvider)? = nil
+    /// Canvas-coordinated drag callbacks invoked while dragging the pane header.
+    var onDragChanged: ((CGPoint) -> Void)? = nil
+    var onDragEnded: (() -> Void)? = nil
+    /// True while this pane is the active source of an in-flight drag gesture.
+    var isBeingDragged: Bool = false
+    /// Context menu actions attached to the pane header.
+    var contextActions: PaneContextMenuActions? = nil
     /// The focus ring only distinguishes panes from each other, so it is drawn
     /// in split layouts only (a lone pane is always "focused").
     var showsFocusRing: Bool = false
     /// Whether this pane is part of a split and therefore needs its own header.
     var showsHeader: Bool = true
     @State private var showsReconnectConfirmation = false
+    @State private var isHeaderHovered = false
 
     private var drawsFocusRing: Bool { showsFocusRing && session.isFocusedInWorkspace }
     private var isDimmedInactive: Bool {
@@ -120,6 +153,8 @@ struct TerminalPaneView: View {
                 .opacity(isDimmedInactive ? 0.88 : 1.0)
                 .animation(Motion.hover, value: isDimmedInactive)
         }
+        .opacity(isBeingDragged ? 0.42 : 1.0)
+        .animation(Motion.hover, value: isBeingDragged)
         .clipShape(cardShape)
         .overlay(
             TopSpecularHighlight(
@@ -129,13 +164,25 @@ struct TerminalPaneView: View {
         )
         .overlay(
             // Refined focus indicator: calm tinted accent border when focused
-            // in a split layout, crisp hairline at rest.
-            cardShape
-                .strokeBorder(
-                    drawsFocusRing ? theme.focusRingColor.opacity(0.75) : theme.hairlineColor,
-                    lineWidth: drawsFocusRing ? 1.25 : 1
-                )
-                .animation(Motion.hover, value: drawsFocusRing)
+            // in a split layout, crisp hairline at rest, and subtle dashed
+            // placeholder outline while this pane is being dragged.
+            Group {
+                if isBeingDragged {
+                    cardShape
+                        .strokeBorder(
+                            theme.borderStrongColor,
+                            style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                        )
+                } else {
+                    cardShape
+                        .strokeBorder(
+                            drawsFocusRing ? theme.focusRingColor.opacity(0.75) : theme.hairlineColor,
+                            lineWidth: drawsFocusRing ? 1.25 : 1
+                        )
+                }
+            }
+            .animation(Motion.hover, value: drawsFocusRing)
+            .animation(Motion.hover, value: isBeingDragged)
         )
         .confirmationDialog(
             "Reconnect this pane?",
@@ -165,6 +212,70 @@ struct TerminalPaneView: View {
         .frame(height: 28)
         .background(theme.paneBackground)
         .hairline(.bottom)
+        .contextMenu {
+            paneContextMenu
+        }
+    }
+
+    @ViewBuilder
+    private var paneContextMenu: some View {
+        if let actions = contextActions {
+            if let onSplitBestFit = actions.onSplitBestFit {
+                Button("Split Best Fit", action: onSplitBestFit)
+            }
+            if let onSplitRight = actions.onSplitRight {
+                Button("Split Right", action: onSplitRight)
+            }
+            if let onSplitDown = actions.onSplitDown {
+                Button("Split Down", action: onSplitDown)
+            }
+            if let onSplitLeft = actions.onSplitLeft {
+                Button("Split Left", action: onSplitLeft)
+            }
+            if let onSplitUp = actions.onSplitUp {
+                Button("Split Up", action: onSplitUp)
+            }
+
+            Divider()
+
+            if actions.isMultiPane, let onBalanceSplits = actions.onBalanceSplits {
+                Button("Balance Splits", action: onBalanceSplits)
+            }
+            if let onToggleZoom = actions.onToggleZoom {
+                Button(actions.isZoomed ? "Restore Pane Size" : "Zoom Pane", action: onToggleZoom)
+            }
+
+            if (actions.isMultiPane && actions.onMoveToNewTab != nil)
+                || (!actions.otherTerminalTabs.isEmpty && actions.onMoveToTab != nil) {
+                Divider()
+                if actions.isMultiPane, let onMoveToNewTab = actions.onMoveToNewTab {
+                    Button("Move Pane to New Tab", action: onMoveToNewTab)
+                }
+                if !actions.otherTerminalTabs.isEmpty, let onMoveToTab = actions.onMoveToTab {
+                    Menu("Move Pane to Tab") {
+                        ForEach(actions.otherTerminalTabs) { target in
+                            Button(target.title) {
+                                onMoveToTab(target.id)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+        }
+
+        Button("Reconnect Pane") {
+            showsReconnectConfirmation = true
+        }
+        .disabled(session.isReconnecting)
+
+        if let actions = contextActions, actions.isMultiPane,
+           let onCloseOtherPanes = actions.onCloseOtherPanes {
+            Button("Close Other Panes", action: onCloseOtherPanes)
+        }
+
+        Button("Close Pane", action: onClose)
     }
 
     /// Lone-pane stand-in for the header while the session is unhealthy: the
@@ -214,9 +325,18 @@ struct TerminalPaneView: View {
 
     @ViewBuilder
     private var paneDragHandle: some View {
-        if let onDrag {
+        if let onDragChanged, let onDragEnded {
             paneHeaderContent
-                .onDrag(onDrag)
+                .onHover { isHeaderHovered = $0 }
+                .gesture(
+                    DragGesture(minimumDistance: 5, coordinateSpace: .named(PaneDragSpace.name))
+                        .onChanged { value in
+                            onDragChanged(value.location)
+                        }
+                        .onEnded { _ in
+                            onDragEnded()
+                        }
+                )
         } else {
             paneHeaderContent
         }
@@ -224,6 +344,13 @@ struct TerminalPaneView: View {
 
     private var paneHeaderContent: some View {
         HStack(spacing: Spacing.p4) {
+            if onDragChanged != nil {
+                Image(systemName: "line.3.horizontal")
+                    .font(DesignFonts.glyph(9, weight: .medium))
+                    .foregroundStyle(isHeaderHovered || isBeingDragged ? theme.textSecondary : theme.textMuted.opacity(0.6))
+                    .animation(Motion.hoverAnimation(isHeaderHovered), value: isHeaderHovered)
+            }
+
             PaneStatusDot(color: statusColor)
 
             // Agent / command status: 12pt tool icon + state ring, message as tooltip.

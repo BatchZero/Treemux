@@ -27,9 +27,16 @@ struct WorkspaceTabContainerView: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
     @Bindable var workspace: WorkspaceModel
+    @State private var paneDragCoordinator = PaneDragCoordinator()
 
     private var stageShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+    }
+
+    private func otherTerminalTabs(excluding tabID: UUID) -> [PaneTransferTabTarget] {
+        workspace.tabs
+            .filter { $0.kind == .terminal && $0.id != tabID }
+            .map { PaneTransferTabTarget(id: $0.id, title: $0.title) }
     }
 
     var body: some View {
@@ -49,7 +56,15 @@ struct WorkspaceTabContainerView: View {
                         if let controller = workspace.existingSessionController {
                             WorkspaceSessionDetailView(
                                 controller: controller,
-                                onCloseTab: { workspace.requestCloseTab(tabID) }
+                                onCloseTab: { workspace.requestCloseTab(tabID) },
+                                sourceTabID: tabID,
+                                otherTerminalTabs: otherTerminalTabs(excluding: tabID),
+                                onMovePaneToNewTab: { paneID in
+                                    _ = workspace.movePaneToNewTab(paneID: paneID, fromTabID: tabID)
+                                },
+                                onMovePaneToTab: { paneID, targetTabID in
+                                    _ = workspace.movePane(paneID, fromTabID: tabID, toTabID: targetTabID)
+                                }
                             )
                         } else {
                             // A tab that was never displayed in this launch has no
@@ -85,6 +100,16 @@ struct WorkspaceTabContainerView: View {
                 }
             }
         }
+        .overlay {
+            PaneDragOverlayView(coordinator: paneDragCoordinator)
+        }
+        .coordinateSpace(name: PaneDragSpace.name)
+        .environment(\.paneDragCoordinator, paneDragCoordinator)
+        .onChange(of: workspace.activeTabID) { _, _ in
+            if paneDragCoordinator.isDragging {
+                paneDragCoordinator.cancelDrag()
+            }
+        }
         .sheet(item: $workspace.pendingBatchClose) { req in
             BatchUnsavedChangesSheet(
                 dirtyRelativePaths: req.relativePaths,
@@ -109,6 +134,10 @@ struct WorkspaceSessionDetailView: View {
     /// tab bar, where the lone pane's header is the only place for its title,
     /// cwd and close control.
     var showsSinglePaneHeader: Bool = false
+    var sourceTabID: UUID? = nil
+    var otherTerminalTabs: [PaneTransferTabTarget] = []
+    var onMovePaneToNewTab: ((UUID) -> Void)? = nil
+    var onMovePaneToTab: ((UUID, UUID) -> Void)? = nil
 
     var body: some View {
         SplitNodeView(
@@ -120,7 +149,11 @@ struct WorkspaceSessionDetailView: View {
                     onCloseTab()
                 }
             },
-            showsSinglePaneHeader: showsSinglePaneHeader
+            showsSinglePaneHeader: showsSinglePaneHeader,
+            sourceTabID: sourceTabID,
+            otherTerminalTabs: otherTerminalTabs,
+            onMovePaneToNewTab: onMovePaneToNewTab,
+            onMovePaneToTab: onMovePaneToTab
         )
         // Pane canvas (design spec §4.1 / §5.6): the pane cards float on the
         // window background with a 4pt top and 8pt side / bottom inset. The

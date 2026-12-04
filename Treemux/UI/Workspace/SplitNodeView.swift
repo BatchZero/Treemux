@@ -4,20 +4,12 @@
 //
 
 import SwiftUI
-import UniformTypeIdentifiers
 
-private struct PaneDropTarget: Equatable {
-    let paneID: UUID
-    let zone: PaneDropZone
-}
-
-private enum PaneDragPasteboard {
-    static let type = UTType(exportedAs: "com.batchzero.treemux.pane")
-}
-
-/// Renders a `SessionLayoutNode` tree and owns the shared pane-drag state.
+/// Renders a `SessionLayoutNode` tree and participates in the canvas-wide
+/// pane drag-and-drop session managed by `PaneDragCoordinator`.
 struct SplitNodeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paneDragCoordinator) private var inheritedDragCoordinator
     let sessionController: WorkspaceSessionController
     let node: SessionLayoutNode
     var onClosePane: (UUID) -> Void
@@ -25,13 +17,25 @@ struct SplitNodeView: View {
     /// other place to show the pane header information, so a lone pane keeps
     /// its header there. In the main window the tab carries it (spec §4.1).
     var showsSinglePaneHeader: Bool = false
+    /// Owning terminal tab ID, enabling cross-tab drag-and-drop and context-menu moves.
+    var sourceTabID: UUID? = nil
+    /// Other terminal tabs in the same worktree available as move targets.
+    var otherTerminalTabs: [PaneTransferTabTarget] = []
+    var onMovePaneToNewTab: ((UUID) -> Void)? = nil
+    var onMovePaneToTab: ((UUID, UUID) -> Void)? = nil
 
-    @State private var draggedPaneID: UUID?
-    @State private var dropTarget: PaneDropTarget?
+    /// Fallback coordinator used when `SplitNodeView` is hosted standalone
+    /// without a wrapping `WorkspaceTabContainerView` (e.g. detached worktree windows).
+    @State private var fallbackDragCoordinator = PaneDragCoordinator()
+
     /// Panes this view has already rendered. A pane new to the set fades in;
     /// one that merely moved to another place in the tree appears in place
     /// (see `SplitNodeBranchView.paneTransition(_:)`).
     @State private var knownPaneIDs: Set<UUID> = []
+
+    private var dragCoordinator: PaneDragCoordinator {
+        inheritedDragCoordinator ?? fallbackDragCoordinator
+    }
 
     private var isSplit: Bool {
         if case .split = node { return true }
@@ -39,10 +43,26 @@ struct SplitNodeView: View {
     }
 
     var body: some View {
+        if inheritedDragCoordinator != nil {
+            canvasBody
+        } else {
+            canvasBody
+                .overlay {
+                    PaneDragOverlayView(coordinator: fallbackDragCoordinator)
+                }
+                .coordinateSpace(name: PaneDragSpace.name)
+        }
+    }
+
+    private var canvasBody: some View {
         Group {
             if let zoomedID = sessionController.zoomedPaneID {
                 if let session = sessionController.session(for: zoomedID) {
-                    TerminalPaneView(session: session, onClose: { onClosePane(zoomedID) })
+                    TerminalPaneView(
+                        session: session,
+                        onClose: { onClosePane(zoomedID) },
+                        contextActions: makeContextActions(for: zoomedID, isZoomed: true)
+                    )
                 } else {
                     PendingPaneView(sessionController: sessionController, paneID: zoomedID)
                 }
@@ -50,9 +70,14 @@ struct SplitNodeView: View {
                 SplitNodeBranchView(
                     sessionController: sessionController,
                     node: node,
+                    rootLayout: node,
+                    dragCoordinator: dragCoordinator,
+                    sourceTabID: sourceTabID,
                     onClosePane: onClosePane,
-                    draggedPaneID: $draggedPaneID,
-                    dropTarget: $dropTarget,
+                    contextActionsProvider: { paneID in
+                        makeContextActions(for: paneID, isZoomed: false)
+                    },
+                    onCommitDrag: handleDragCommit,
                     // Panes only need a focus ring when there is more than
                     // one of them; the header follows the tab-bar rule above.
                     showsFocusRing: isSplit,
@@ -61,25 +86,90 @@ struct SplitNodeView: View {
                 )
             }
         }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(PaneDragSpace.name))
+        } action: { _, frame in
+            dragCoordinator.canvasFrame = frame
+            sessionController.lastMeasuredCanvasSize = frame.size
+        }
         // Pane insert / remove fade panes in and out with no frame
         // interpolation (spec §6.2 #17). Keyed on pane identity rather than
         // the whole node so divider drags (which mutate the fraction every
         // frame) are never animated, and disabled during pane drags.
-        .animation(reduceMotion || draggedPaneID != nil ? nil : Motion.emphasized, value: node.paneIDs)
+        .animation(reduceMotion || dragCoordinator.isDragging ? nil : Motion.emphasized, value: node.paneIDs)
         .onChange(of: node.paneIDs, initial: true) { _, paneIDs in
             knownPaneIDs.formUnion(paneIDs)
         }
     }
+
+    private func makeContextActions(for paneID: UUID, isZoomed: Bool) -> PaneContextMenuActions {
+        PaneContextMenuActions(
+            isMultiPane: isSplit,
+            isZoomed: isZoomed,
+            otherTerminalTabs: otherTerminalTabs,
+            onSplitRight: {
+                sessionController.splitPane(paneID, axis: .horizontal, placement: .after)
+            },
+            onSplitDown: {
+                sessionController.splitPane(paneID, axis: .vertical, placement: .after)
+            },
+            onSplitLeft: {
+                sessionController.splitPane(paneID, axis: .horizontal, placement: .before)
+            },
+            onSplitUp: {
+                sessionController.splitPane(paneID, axis: .vertical, placement: .before)
+            },
+            onSplitBestFit: {
+                sessionController.splitPaneBestFit(paneID)
+            },
+            onBalanceSplits: {
+                sessionController.equalizeSplits()
+            },
+            onToggleZoom: {
+                sessionController.focusedPaneID = paneID
+                sessionController.toggleZoom()
+            },
+            onMoveToNewTab: onMovePaneToNewTab.map { handler in
+                { handler(paneID) }
+            },
+            onMoveToTab: onMovePaneToTab.map { handler in
+                { targetTabID in handler(paneID, targetTabID) }
+            },
+            onCloseOtherPanes: {
+                sessionController.closeOtherPanes(keeping: paneID)
+            }
+        )
+    }
+
+    private func handleDragCommit(_ session: PaneDragSession, _ destination: PaneDragDestination) {
+        switch destination {
+        case .canvasPane(let targetPaneID, let zone, _):
+            _ = sessionController.rearrangePane(
+                session.paneID,
+                relativeTo: targetPaneID,
+                dropZone: zone
+            )
+        case .canvasRootEdge(let edge, _):
+            _ = sessionController.rearrangePane(session.paneID, toRootEdge: edge)
+        case .existingTab(let targetTabID):
+            onMovePaneToTab?(session.paneID, targetTabID)
+        case .newTab:
+            onMovePaneToNewTab?(session.paneID)
+        }
+    }
 }
 
-/// Recursive branch renderer. Drag state is supplied by the root so every
-/// pane participates in one canvas-wide drag session.
+/// Recursive branch renderer. Drag state is supplied by the coordinator so
+/// every pane participates in one unified canvas-and-tab-bar drag session.
 private struct SplitNodeBranchView: View {
     let sessionController: WorkspaceSessionController
     let node: SessionLayoutNode
+    let rootLayout: SessionLayoutNode
+    let dragCoordinator: PaneDragCoordinator
+    let sourceTabID: UUID?
     var onClosePane: (UUID) -> Void
-    @Binding var draggedPaneID: UUID?
-    @Binding var dropTarget: PaneDropTarget?
+    var contextActionsProvider: (UUID) -> PaneContextMenuActions
+    var onCommitDrag: (PaneDragSession, PaneDragDestination) -> Void
     var showsFocusRing: Bool = false
     var showsHeader: Bool = true
     var knownPaneIDs: Set<UUID> = []
@@ -88,12 +178,15 @@ private struct SplitNodeBranchView: View {
     var body: some View {
         switch node {
         case .pane(let leaf):
-            PaneDropHostView(
+            PaneHostView(
                 paneID: leaf.paneID,
                 sessionController: sessionController,
+                rootLayout: rootLayout,
+                dragCoordinator: dragCoordinator,
+                sourceTabID: sourceTabID,
                 onClosePane: onClosePane,
-                draggedPaneID: $draggedPaneID,
-                dropTarget: $dropTarget,
+                contextActions: contextActionsProvider(leaf.paneID),
+                onCommitDrag: onCommitDrag,
                 showsFocusRing: showsFocusRing,
                 showsHeader: showsHeader
             )
@@ -121,14 +214,18 @@ private struct SplitNodeBranchView: View {
 
     @ViewBuilder
     private func splitBody(_ split: PaneSplitNode, in size: CGSize) -> some View {
-        // Single source of truth: the layout reserves exactly what the divider draws.
+        // Single source of truth: the layout reserves exactly what the divider draws
+        // and uses the same child-length calculation as `PaneLayoutGeometry`.
         let dividerThickness = SplitDivider.thickness
         let clampedFraction = split.clampedFraction
 
         if split.axis == .horizontal {
             let availableWidth = max(size.width - dividerThickness, 1)
-            let firstWidth = max(120, availableWidth * clampedFraction)
-            let secondWidth = max(120, availableWidth - firstWidth)
+            let (firstWidth, secondWidth) = PaneLayoutGeometry.splitChildLengths(
+                availableLength: availableWidth,
+                fraction: clampedFraction,
+                minimumChildLength: PaneLayoutGeometry.minimumHorizontalPaneLength
+            )
 
             HStack(spacing: 0) {
                 branch(for: split.first)
@@ -137,10 +234,14 @@ private struct SplitNodeBranchView: View {
                 SplitDivider(
                     axis: .horizontal,
                     fraction: clampedFraction,
-                    availableLength: availableWidth
-                ) { fraction in
-                    sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
-                }
+                    availableLength: availableWidth,
+                    onUpdate: { fraction in
+                        sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
+                    },
+                    onDoubleClick: {
+                        sessionController.resetSplitFraction(splitID: split.id)
+                    }
+                )
                 // Above the panes so the divider's 16pt hit area wins over
                 // the terminal surfaces in the 4pt overlap on either side.
                 .zIndex(1)
@@ -150,8 +251,11 @@ private struct SplitNodeBranchView: View {
             }
         } else {
             let availableHeight = max(size.height - dividerThickness, 1)
-            let firstHeight = max(90, availableHeight * clampedFraction)
-            let secondHeight = max(90, availableHeight - firstHeight)
+            let (firstHeight, secondHeight) = PaneLayoutGeometry.splitChildLengths(
+                availableLength: availableHeight,
+                fraction: clampedFraction,
+                minimumChildLength: PaneLayoutGeometry.minimumVerticalPaneLength
+            )
 
             VStack(spacing: 0) {
                 branch(for: split.first)
@@ -160,10 +264,14 @@ private struct SplitNodeBranchView: View {
                 SplitDivider(
                     axis: .vertical,
                     fraction: clampedFraction,
-                    availableLength: availableHeight
-                ) { fraction in
-                    sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
-                }
+                    availableLength: availableHeight,
+                    onUpdate: { fraction in
+                        sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
+                    },
+                    onDoubleClick: {
+                        sessionController.resetSplitFraction(splitID: split.id)
+                    }
+                )
                 .zIndex(1)
 
                 branch(for: split.second)
@@ -176,9 +284,12 @@ private struct SplitNodeBranchView: View {
         SplitNodeBranchView(
             sessionController: sessionController,
             node: child,
+            rootLayout: rootLayout,
+            dragCoordinator: dragCoordinator,
+            sourceTabID: sourceTabID,
             onClosePane: onClosePane,
-            draggedPaneID: $draggedPaneID,
-            dropTarget: $dropTarget,
+            contextActionsProvider: contextActionsProvider,
+            onCommitDrag: onCommitDrag,
             showsFocusRing: showsFocusRing,
             showsHeader: showsHeader,
             knownPaneIDs: knownPaneIDs
@@ -186,57 +297,63 @@ private struct SplitNodeBranchView: View {
     }
 }
 
-private struct PaneDropHostView: View {
+private struct PaneHostView: View {
     let paneID: UUID
     let sessionController: WorkspaceSessionController
+    let rootLayout: SessionLayoutNode
+    let dragCoordinator: PaneDragCoordinator
+    let sourceTabID: UUID?
     var onClosePane: (UUID) -> Void
-    @Binding var draggedPaneID: UUID?
-    @Binding var dropTarget: PaneDropTarget?
+    let contextActions: PaneContextMenuActions
+    var onCommitDrag: (PaneDragSession, PaneDragDestination) -> Void
     var showsFocusRing: Bool = false
     var showsHeader: Bool = true
 
-    var body: some View {
-        GeometryReader { geometry in
-            // Non-mutating lookup on purpose: creating a session here would
-            // mutate observed state mid-update (see PendingPaneView).
-            if let session = sessionController.session(for: paneID) {
-                paneContent(session: session, in: geometry)
-            } else {
-                PendingPaneView(sessionController: sessionController, paneID: paneID)
-            }
-        }
+    /// Tracks whether the current DragGesture has already initiated a session,
+    /// so pressing Escape mid-drag keeps the drag cancelled until mouse-up.
+    @State private var dragGestureStarted = false
+
+    private var canDragPane: Bool {
+        rootLayout.paneIDs.count > 1 || !contextActions.otherTerminalTabs.isEmpty
     }
 
-    private func paneContent(session: ShellSession, in geometry: GeometryProxy) -> some View {
-        TerminalPaneView(
-            session: session,
-            onClose: { onClosePane(paneID) },
-            onDrag: {
-                draggedPaneID = paneID
-                return NSItemProvider(
-                    item: paneID.uuidString as NSString,
-                    typeIdentifier: PaneDragPasteboard.type.identifier
-                )
-            },
-            showsFocusRing: showsFocusRing,
-            showsHeader: showsHeader
-        )
-        .onDrop(of: [PaneDragPasteboard.type], delegate: PaneDropDelegate(
-            targetPaneID: paneID,
-            targetSize: geometry.size,
-            sessionController: sessionController,
-            draggedPaneID: $draggedPaneID,
-            dropTarget: $dropTarget
-        ))
-        .overlay {
-            if let dropTarget, dropTarget.paneID == paneID {
-                PaneDropPreview(zone: dropTarget.zone)
-                    .transition(.opacity)
-            }
+    var body: some View {
+        // Non-mutating lookup on purpose: creating a session here would
+        // mutate observed state mid-update (see PendingPaneView).
+        if let session = sessionController.session(for: paneID) {
+            TerminalPaneView(
+                session: session,
+                onClose: { onClosePane(paneID) },
+                onDragChanged: canDragPane ? { location in
+                    if !dragGestureStarted {
+                        dragGestureStarted = true
+                        dragCoordinator.beginDrag(
+                            paneID: paneID,
+                            sourceTabID: sourceTabID,
+                            title: session.displayTitle,
+                            cwd: session.reportedWorkingDirectory,
+                            tool: session.activity.tool,
+                            at: location
+                        )
+                    }
+                    dragCoordinator.updateDrag(
+                        location: location,
+                        layout: rootLayout,
+                        canDetachToNewTab: rootLayout.paneIDs.count > 1 && sourceTabID != nil
+                    )
+                } : nil,
+                onDragEnded: canDragPane ? {
+                    dragGestureStarted = false
+                    dragCoordinator.endDrag(commit: onCommitDrag)
+                } : nil,
+                isBeingDragged: dragCoordinator.isDraggingPane(paneID),
+                contextActions: contextActions,
+                showsFocusRing: showsFocusRing,
+                showsHeader: showsHeader
+            )
+        } else {
+            PendingPaneView(sessionController: sessionController, paneID: paneID)
         }
-        // Drop-zone preview fades in / out in 120ms; the fade is kept under
-        // Reduce Motion (opacity, not displacement).
-        .animation(Motion.hover, value: dropTarget)
     }
 }
 
@@ -254,130 +371,5 @@ private struct PendingPaneView: View {
     var body: some View {
         Color.clear
             .task { sessionController.ensureSession(for: paneID) }
-    }
-}
-
-private struct PaneDropDelegate: DropDelegate {
-    let targetPaneID: UUID
-    let targetSize: CGSize
-    let sessionController: WorkspaceSessionController
-    @Binding var draggedPaneID: UUID?
-    @Binding var dropTarget: PaneDropTarget?
-
-    func validateDrop(info _: DropInfo) -> Bool {
-        guard let draggedPaneID else { return false }
-        return draggedPaneID != targetPaneID
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard let draggedPaneID, draggedPaneID != targetPaneID else {
-            if dropTarget?.paneID == targetPaneID {
-                dropTarget = nil
-            }
-            return nil
-        }
-        let zone = PaneDropZone.resolve(location: info.location, in: targetSize)
-        let updatedTarget = PaneDropTarget(paneID: targetPaneID, zone: zone)
-        if dropTarget != updatedTarget {
-            dropTarget = updatedTarget
-        }
-        return DropProposal(operation: .move)
-    }
-
-    func dropExited(info _: DropInfo) {
-        if dropTarget?.paneID == targetPaneID {
-            dropTarget = nil
-        }
-    }
-
-    func performDrop(info _: DropInfo) -> Bool {
-        defer {
-            draggedPaneID = nil
-            dropTarget = nil
-        }
-        guard let draggedPaneID,
-              draggedPaneID != targetPaneID,
-              let dropTarget,
-              dropTarget.paneID == targetPaneID else {
-            return false
-        }
-        return sessionController.rearrangePane(
-            draggedPaneID,
-            relativeTo: targetPaneID,
-            dropZone: dropTarget.zone
-        )
-    }
-}
-
-private struct PaneDropPreview: View {
-    @Environment(ThemeManager.self) private var theme
-    let zone: PaneDropZone
-
-    var body: some View {
-        GeometryReader { geometry in
-            switch zone {
-            case .center:
-                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(theme.dropTargetColor)
-                    .overlay {
-                        // Concentric with the pane card: r12 outer − 4pt inset = r8.
-                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                            .strokeBorder(theme.accentColor, lineWidth: 1.5)
-                    }
-                    .padding(Spacing.p4)
-            case .left:
-                HStack(spacing: 0) {
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .fill(theme.dropTargetColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
-                        )
-                        .frame(width: geometry.size.width * 0.3)
-                        .padding(Spacing.p4)
-                    Spacer(minLength: 0)
-                }
-            case .right:
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .fill(theme.dropTargetColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
-                        )
-                        .frame(width: geometry.size.width * 0.3)
-                        .padding(Spacing.p4)
-                }
-            case .top:
-                VStack(spacing: 0) {
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .fill(theme.dropTargetColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
-                        )
-                        .frame(height: geometry.size.height * 0.3)
-                        .padding(Spacing.p4)
-                    Spacer(minLength: 0)
-                }
-            case .bottom:
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .fill(theme.dropTargetColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
-                        )
-                        .frame(height: geometry.size.height * 0.3)
-                        .padding(Spacing.p4)
-                }
-            }
-        }
-        // The overlay sits outside the pane card's r12 clip shape, so the
-        // edge zones are clipped here to stay inside the card's corners.
-        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
-        .allowsHitTesting(false)
     }
 }

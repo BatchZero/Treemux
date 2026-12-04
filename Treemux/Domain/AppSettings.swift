@@ -112,6 +112,9 @@ struct AppSettings: Codable, Equatable {
     var sidebarSurfaceStyle: SidebarSurfaceStyle = .tinted
     /// Softly dims unfocused split panes so the active pane stands out without loud borders.
     var dimInactivePanes: Bool = true
+    /// Automatically rebalances same-axis splits when panes open, close, or move,
+    /// while preserving dividers that the user manually dragged.
+    var autobalanceSplits: Bool = true
     var terminal: TerminalSettings = TerminalSettings()
     var startup: StartupSettings = StartupSettings()
     var ssh: SSHSettings = SSHSettings()
@@ -145,7 +148,7 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case version, language, appearance, themePreset, sidebarSurfaceStyle, dimInactivePanes,
-             terminal, startup, ssh, shortcutOverrides, defaultLocalTerminalIcon, updates,
+             autobalanceSplits, terminal, startup, ssh, shortcutOverrides, defaultLocalTerminalIcon, updates,
              showDefaultTerminal, enableCodeCompletion, fileTree, notifications, sessions,
              appIconVisibility
     }
@@ -160,6 +163,7 @@ struct AppSettings: Codable, Equatable {
         themePreset = try container.decodeIfPresent(ThemePreset.self, forKey: .themePreset) ?? .studio
         sidebarSurfaceStyle = try container.decodeIfPresent(SidebarSurfaceStyle.self, forKey: .sidebarSurfaceStyle) ?? .tinted
         dimInactivePanes = try container.decodeIfPresent(Bool.self, forKey: .dimInactivePanes) ?? true
+        autobalanceSplits = try container.decodeIfPresent(Bool.self, forKey: .autobalanceSplits) ?? true
         terminal = try container.decodeIfPresent(TerminalSettings.self, forKey: .terminal) ?? TerminalSettings()
         startup = try container.decodeIfPresent(StartupSettings.self, forKey: .startup) ?? StartupSettings()
         ssh = try container.decodeIfPresent(SSHSettings.self, forKey: .ssh) ?? SSHSettings()

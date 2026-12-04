@@ -907,6 +907,9 @@ final class WorkspaceModel: Identifiable {
     /// quit cannot lose the binding needed to re-attach on the next launch.
     @ObservationIgnored var persistRequest: (() -> Void)?
 
+    /// Supplies the user's "Autobalance splits" preference to session controllers.
+    @ObservationIgnored var autobalanceSplitsProvider: (() -> Bool)?
+
     /// Cancels the current prompt and abandons the rest of a multi-tab close.
     func cancelRequestedTabClose() {
         pendingBatchClose = nil
@@ -1073,6 +1076,119 @@ final class WorkspaceModel: Identifiable {
         let index = number - 1
         guard index >= 0, index < tabs.count else { return }
         selectTab(tabs[index].id)
+    }
+
+    // MARK: - Cross-Tab Pane Transfers
+
+    /// Splits a live pane out of a multi-pane terminal tab into its own new
+    /// terminal tab without interrupting the running shell process.
+    @discardableResult
+    func movePaneToNewTab(paneID: UUID, fromTabID sourceTabID: UUID) -> UUID? {
+        guard let sourceIndex = tabs.firstIndex(where: { $0.id == sourceTabID }),
+              tabs[sourceIndex].kind == .terminal else {
+            return nil
+        }
+
+        let worktreePath = activeWorktreePath
+        let sourceController = controller(forTabID: sourceTabID, worktreePath: worktreePath)
+        guard sourceController.layout.paneIDs.count > 1,
+              let extracted = sourceController.extractPane(paneID),
+              !extracted.wasLastPane else {
+            return nil
+        }
+
+        let newTabID = UUID()
+        let trimmedTitle = extracted.session.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmedTitle.isEmpty ? "Tab \(tabs.count + 1)" : trimmedTitle
+
+        let newController = WorkspaceSessionController(
+            workingDirectory: worktreePath,
+            sshTarget: sshTarget,
+            adoptingSession: extracted.session,
+            paneID: paneID
+        )
+        wireController(newController, tabID: newTabID, worktreePath: worktreePath)
+
+        let newTab = WorkspaceTabStateRecord(
+            id: newTabID,
+            title: title,
+            isManuallyNamed: false,
+            kind: .terminal,
+            layout: newController.layout,
+            panes: newController.sessionSnapshots(),
+            focusedPaneID: paneID,
+            zoomedPaneID: nil
+        )
+
+        if tabControllers[worktreePath] == nil {
+            tabControllers[worktreePath] = [:]
+        }
+        tabControllers[worktreePath]?[newTabID] = newController
+
+        let insertIndex = min(sourceIndex + 1, tabs.count)
+        tabs.insert(newTab, at: insertIndex)
+        saveTabState(tabID: sourceTabID, worktreePath: worktreePath)
+        saveTabState(tabID: newTabID, worktreePath: worktreePath)
+        activeTabID = newTabID
+        sessionActivityRevision += 1
+        persistRequest?()
+        return newTabID
+    }
+
+    /// Moves a live pane from one terminal tab into another terminal tab in the
+    /// same worktree without interrupting its shell process. If the pane was the
+    /// only pane in the source tab, the now-empty source tab is removed cleanly.
+    @discardableResult
+    func movePane(
+        _ paneID: UUID,
+        fromTabID sourceTabID: UUID,
+        toTabID targetTabID: UUID,
+        axis: SplitAxis? = nil,
+        placement: PaneSplitPlacement = .after
+    ) -> Bool {
+        guard sourceTabID != targetTabID,
+              let sourceTab = tabs.first(where: { $0.id == sourceTabID }),
+              let targetTab = tabs.first(where: { $0.id == targetTabID }),
+              sourceTab.kind == .terminal,
+              targetTab.kind == .terminal else {
+            return false
+        }
+
+        let worktreePath = activeWorktreePath
+        saveActiveTabState()
+
+        let sourceController = controller(forTabID: sourceTabID, worktreePath: worktreePath)
+        let targetController = controller(forTabID: targetTabID, worktreePath: worktreePath)
+
+        guard let extracted = sourceController.extractPane(paneID) else {
+            return false
+        }
+
+        guard targetController.adoptPane(
+            extracted.session,
+            paneID: paneID,
+            axis: axis,
+            placement: placement
+        ) else {
+            // Defensive rollback if adoption ever fails.
+            if !extracted.wasLastPane {
+                _ = sourceController.adoptPane(extracted.session, paneID: paneID)
+            }
+            return false
+        }
+
+        if extracted.wasLastPane {
+            tabControllers[worktreePath]?.removeValue(forKey: sourceTabID)
+            tabs.removeAll { $0.id == sourceTabID }
+        } else {
+            saveTabState(tabID: sourceTabID, worktreePath: worktreePath)
+        }
+
+        saveTabState(tabID: targetTabID, worktreePath: worktreePath)
+        activeTabID = targetTabID
+        sessionActivityRevision += 1
+        persistRequest?()
+        return true
     }
 
     // MARK: - Title Auto-Generation
@@ -1260,6 +1376,21 @@ final class WorkspaceModel: Identifiable {
             zoomedPaneID: tabState?.zoomedPaneID
         )
 
+        wireController(ctrl, tabID: tabID, worktreePath: worktreePath)
+
+        if tabControllers[worktreePath] == nil {
+            tabControllers[worktreePath] = [:]
+        }
+        tabControllers[worktreePath]?[tabID] = ctrl
+        sessionActivityRevision += 1
+        return ctrl
+    }
+
+    private func wireController(
+        _ ctrl: WorkspaceSessionController,
+        tabID: UUID,
+        worktreePath: String
+    ) {
         ctrl.onPaneStateChanged = { [weak self] in
             self?.saveTabState(tabID: tabID, worktreePath: worktreePath)
         }
@@ -1275,15 +1406,16 @@ final class WorkspaceModel: Identifiable {
         ctrl.onDaemonSessionChanged = { [weak self] in self?.persistRequest?() }
         ctrl.holdClosingPane = { [weak self] paneID, daemonSessionID in
             guard let self else { return false }
-            return self.holdForReopen(tabID: tabID, worktreePath: worktreePath, closedPaneID: paneID, held: [daemonSessionID]).contains(daemonSessionID)
+            return self.holdForReopen(
+                tabID: tabID,
+                worktreePath: worktreePath,
+                closedPaneID: paneID,
+                held: [daemonSessionID]
+            ).contains(daemonSessionID)
         }
-
-        if tabControllers[worktreePath] == nil {
-            tabControllers[worktreePath] = [:]
+        ctrl.autobalanceSplitsProvider = { [weak self] in
+            self?.autobalanceSplitsProvider?() ?? true
         }
-        tabControllers[worktreePath]?[tabID] = ctrl
-        sessionActivityRevision += 1
-        return ctrl
     }
 
     // MARK: - Undo Close
@@ -1346,7 +1478,9 @@ final class WorkspaceModel: Identifiable {
         if let before = record.tab.layout {
             var expected = before
             expected.removePane(paneID)
-            if ctrl.layout == expected {
+            var expectedBalanced = expected
+            expectedBalanced.autobalance(respectingManual: true)
+            if ctrl.layout == expected || ctrl.layout == expectedBalanced {
                 // Nothing else moved since the close: the pane returns to its exact place.
                 layout = before
             }

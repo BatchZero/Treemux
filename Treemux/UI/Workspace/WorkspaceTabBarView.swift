@@ -27,6 +27,7 @@ import SwiftUI
 struct WorkspaceTabBarView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paneDragCoordinator) private var paneDragCoordinator
     let workspace: WorkspaceModel
     @State private var renamingTabID: UUID?
     @State private var renameText: String = ""
@@ -107,18 +108,47 @@ struct WorkspaceTabBarView: View {
         .padding(.horizontal, Spacing.p8)
         .padding(.vertical, Spacing.p2)
         .frame(height: 34)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(PaneDragSpace.name))
+        } action: { _, frame in
+            paneDragCoordinator?.tabBarFrame = frame
+        }
+        .onChange(of: workspace.tabs.map(\.id)) { _, ids in
+            paneDragCoordinator?.pruneTabFrames(keeping: Set(ids))
+        }
+    }
+
+    /// True while a dragged pane is targeting the "+" button / open tab bar
+    /// area to detach into a brand-new terminal tab.
+    private var isNewTabDropTarget: Bool {
+        paneDragCoordinator?.destination == .newTab
     }
 
     /// New tab button ("+"): the icon style supplies the 28pt tile, hover and
     /// pressed overlays; only the glyph size is set here.
     private var newTabButton: some View {
-        Button {
+        let dropShape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+        return Button {
             workspace.createTab()
         } label: {
             Image(systemName: "plus")
                 .font(DesignFonts.glyph(12))
         }
         .buttonStyle(.iconLarge)
+        .overlay {
+            ZStack {
+                dropShape.fill(theme.dropTargetColor)
+                dropShape.strokeBorder(theme.accentColor, lineWidth: 1.5)
+            }
+            .opacity(isNewTabDropTarget ? 1 : 0)
+            .animation(Motion.hoverAnimation(isNewTabDropTarget), value: isNewTabDropTarget)
+            .allowsHitTesting(false)
+        }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(PaneDragSpace.name))
+        } action: { _, frame in
+            paneDragCoordinator?.newTabDropFrame = frame
+        }
         .help("New Tab (⌘T)")
         .accessibilityLabel(Text("New Tab"))
     }
@@ -269,16 +299,22 @@ struct WorkspaceTabBarView: View {
                 )
                 .frame(minWidth: TabBarLayout.minTabWidth, maxWidth: TabBarLayout.maxTabWidth)
             } else {
+                let otherTerminalTabs = workspace.tabs
+                    .filter { $0.kind == .terminal && $0.id != tab.id }
+                    .map { PaneTransferTabTarget(id: $0.id, title: $0.title) }
+                let tabPaneCount = paneCount(for: tab)
                 TabButton(
                     tab: tab,
                     isSelected: tab.id == workspace.activeTabID,
                     isHovered: hoveredTabID == tab.id,
-                    paneCount: paneCount(for: tab),
+                    isPaneDropTarget: paneDragCoordinator?.destination == .existingTab(tabID: tab.id),
+                    paneCount: tabPaneCount,
                     isDirty: dirtyState(for: tab),
                     dotKind: dotKind(for: tab),
                     toolIcons: Array(workspace.agentTools(forTabID: tab.id).prefix(2)),
                     tmuxSession: singlePaneTab?.id == tab.id ? singlePaneInfo(for: tab).tmuxSession : nil,
                     isOnlyTab: workspace.tabs.count == 1,
+                    otherTerminalTabs: tab.kind == .terminal && tabPaneCount == 1 ? otherTerminalTabs : [],
                     sliderNamespace: activeTabSliderNamespace,
                     onSelect: {
                         withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
@@ -291,8 +327,30 @@ struct WorkspaceTabBarView: View {
                     onRename: {
                         renameText = tab.title
                         renamingTabID = tab.id
-                    }
+                    },
+                    onSplitBestFit: tab.kind == .terminal ? {
+                        workspace.selectTab(tab.id)
+                        if let ctrl = workspace.sessionController,
+                           let paneID = ctrl.focusedPaneID ?? ctrl.layout.firstPaneID {
+                            ctrl.splitPaneBestFit(paneID)
+                        }
+                    } : nil,
+                    onBalanceSplits: tab.kind == .terminal && tabPaneCount > 1 ? {
+                        let ctrl = workspace.controller(forTabID: tab.id, worktreePath: workspace.activeWorktreePath)
+                        ctrl.equalizeSplits()
+                    } : nil,
+                    onMoveSinglePaneToTab: tab.kind == .terminal && tabPaneCount == 1 ? { targetTabID in
+                        let ctrl = workspace.controller(forTabID: tab.id, worktreePath: workspace.activeWorktreePath)
+                        if let paneID = ctrl.focusedPaneID ?? ctrl.layout.firstPaneID {
+                            _ = workspace.movePane(paneID, fromTabID: tab.id, toTabID: targetTabID)
+                        }
+                    } : nil
                 )
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(PaneDragSpace.name))
+                } action: { _, frame in
+                    paneDragCoordinator?.registerTabFrame(frame, for: tab.id, isTerminal: tab.kind == .terminal)
+                }
                 .onHover { isHovered in
                     hoveredTabID = isHovered ? tab.id : nil
                 }
@@ -357,6 +415,7 @@ private struct TabButton: View {
     let tab: WorkspaceTabStateRecord
     let isSelected: Bool
     let isHovered: Bool
+    var isPaneDropTarget: Bool = false
     let paneCount: Int
     let isDirty: Bool
     let dotKind: TabActivityDot.Kind?
@@ -366,12 +425,16 @@ private struct TabButton: View {
     let tmuxSession: String?
     /// True when this is the workspace's only tab (no close affordance).
     var isOnlyTab: Bool = false
+    var otherTerminalTabs: [PaneTransferTabTarget] = []
     let sliderNamespace: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
     let onCloseAll: () -> Void
     let onRename: () -> Void
+    var onSplitBestFit: (() -> Void)? = nil
+    var onBalanceSplits: (() -> Void)? = nil
+    var onMoveSinglePaneToTab: ((UUID) -> Void)? = nil
     @FocusState private var isFocused: Bool
 
     /// Segment shape: r6 continuous — the track's r8 minus the 2pt inset, so
@@ -497,6 +560,16 @@ private struct TabButton: View {
                 }
             }
             .overlay {
+                // Pane-merge drop highlight when dragging a pane onto this tab.
+                ZStack {
+                    shape.fill(theme.dropTargetColor)
+                    shape.strokeBorder(theme.accentColor, lineWidth: 1.5)
+                }
+                .opacity(isPaneDropTarget ? 1 : 0)
+                .animation(Motion.hoverAnimation(isPaneDropTarget), value: isPaneDropTarget)
+                .allowsHitTesting(false)
+            }
+            .overlay {
                 // Keyboard focus ring (1.5pt focusRing) drawn on the same
                 // shape; always rendered, opacity only.
                 shape
@@ -516,6 +589,24 @@ private struct TabButton: View {
         .frame(minWidth: TabBarLayout.minTabWidth, maxWidth: TabBarLayout.maxTabWidth)
         .contextMenu {
             Button("Rename…") { onRename() }
+            if onSplitBestFit != nil || onBalanceSplits != nil || (!otherTerminalTabs.isEmpty && onMoveSinglePaneToTab != nil) {
+                Divider()
+                if let onSplitBestFit {
+                    Button("Split Best Fit", action: onSplitBestFit)
+                }
+                if let onBalanceSplits {
+                    Button("Balance Splits", action: onBalanceSplits)
+                }
+                if !otherTerminalTabs.isEmpty, let onMoveSinglePaneToTab {
+                    Menu("Move Pane to Tab") {
+                        ForEach(otherTerminalTabs) { target in
+                            Button(target.title) {
+                                onMoveSinglePaneToTab(target.id)
+                            }
+                        }
+                    }
+                }
+            }
             Divider()
             Button("Close Tab") { onClose() }
             Button("Close Other Tabs") { onCloseOthers() }
