@@ -107,13 +107,24 @@ final class UserNotificationService: NSObject, UNUserNotificationCenterDelegate 
 
     // MARK: - UNUserNotificationCenterDelegate
 
+    /// Computes presentation options for a foreground notification. Includes
+    /// `.sound` whenever the payload requested audio so notifications from
+    /// hidden tabs or workspaces remain audible while Treemux is frontmost.
+    nonisolated static func presentationOptions(for content: UNNotificationContent) -> UNNotificationPresentationOptions {
+        var options: UNNotificationPresentationOptions = [.banner, .list]
+        if content.sound != nil {
+            options.insert(.sound)
+        }
+        return options
+    }
+
     /// Always present banners; the coordinator already decided that the pane
     /// is not being looked at, so "app is frontmost" is not a reason to hide.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list]
+        Self.presentationOptions(for: notification.request.content)
     }
 
     nonisolated func userNotificationCenter(
