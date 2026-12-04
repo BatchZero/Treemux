@@ -162,15 +162,6 @@ final class SidebarRowView: NSTableRowView {
         selectionLayer.frame = face
         topHighlightLayer.frame = CGRect(x: 0.5, y: 0.5, width: max(0, face.width - 1), height: min(1.5, face.height))
         CATransaction.commit()
-        // The content cell (and its clipped SwiftUI host) is exactly as tall
-        // as the face, so nothing SwiftUI paints can land above or below it.
-        // AppKit re-assigns cell frames before layout; this runs after.
-        for subview in subviews where subview is SidebarCellView {
-            var frame = subview.frame
-            frame.origin.y = bounds.minY + Spacing.p2
-            frame.size.height = bounds.height - Spacing.p2 * 2
-            if subview.frame != frame { subview.frame = frame }
-        }
     }
 
     // MARK: Hover
