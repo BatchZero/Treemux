@@ -173,4 +173,228 @@ final class AgentNotificationAndPollingTests: XCTestCase {
             ActivityPollPlan(pollForegroundProcess: true, pollScreenText: false)
         )
     }
+
+    // MARK: - Daemon cold-start retry
+
+    @MainActor
+    func testRetryConnectSucceedsAfterTransientFailures() async throws {
+        var attempts = 0
+        try await SessionDaemonController.retryConnect(maxAttempts: 5, retryIntervalNanoseconds: 1_000_000) {
+            attempts += 1
+            if attempts < 3 {
+                throw DaemonControlError.closed
+            }
+        }
+        XCTAssertEqual(attempts, 3)
+    }
+
+    @MainActor
+    func testRetryConnectFailsImmediatelyOnProtocolMismatch() async {
+        var attempts = 0
+        do {
+            try await SessionDaemonController.retryConnect(maxAttempts: 5, retryIntervalNanoseconds: 1_000_000) {
+                attempts += 1
+                throw DaemonControlError.protocolMismatch(server: 99, client: 1)
+            }
+            XCTFail("Expected protocolMismatch error")
+        } catch DaemonControlError.protocolMismatch(let server, let client) {
+            XCTAssertEqual(server, 99)
+            XCTAssertEqual(client, 1)
+            XCTAssertEqual(attempts, 1)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    @MainActor
+    func testRetryConnectThrowsLastErrorWhenBudgetExhausted() async {
+        var attempts = 0
+        do {
+            try await SessionDaemonController.retryConnect(maxAttempts: 3, retryIntervalNanoseconds: 1_000_000) {
+                attempts += 1
+                throw DaemonControlError.timeout
+            }
+            XCTFail("Expected timeout error")
+        } catch DaemonControlError.timeout {
+            XCTAssertEqual(attempts, 3)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    // MARK: - Restored controller session count (no leaked initial pane)
+
+    @MainActor
+    func testRestoredControllerDoesNotLeakExtraInitialPane() {
+        let paneA = UUID()
+        let paneB = UUID()
+        let layout: SessionLayoutNode = .split(
+            PaneSplitNode(
+                id: UUID(),
+                axis: .horizontal,
+                fraction: 0.5,
+                first: .pane(PaneLeaf(paneID: paneA)),
+                second: .pane(PaneLeaf(paneID: paneB))
+            )
+        )
+        let backend: SessionBackendConfiguration = .defaultBackend(for: nil)
+        let snapshots = [
+            PaneSnapshot(id: paneA, backend: backend, workingDirectory: "/tmp"),
+            PaneSnapshot(id: paneB, backend: backend, workingDirectory: "/tmp")
+        ]
+        let controller = WorkspaceSessionController(
+            workingDirectory: "/tmp",
+            savedLayout: layout,
+            paneSnapshots: snapshots,
+            focusedPaneID: paneA,
+            zoomedPaneID: nil
+        )
+        XCTAssertEqual(Set(controller.sessions.keys), Set([paneA, paneB]))
+        XCTAssertEqual(controller.sessions.count, 2)
+        controller.terminateAll()
+    }
+
+    // MARK: - Notification settings defaults & legacy decoding
+
+    func testNotificationSettingsDefaultsEnableSoundAndAnyEnabled() {
+        var settings = NotificationSettings()
+        XCTAssertTrue(settings.playSound)
+        XCTAssertEqual(settings.soundName, "Pop")
+        XCTAssertTrue(settings.playSoundWhenVisible)
+        XCTAssertTrue(settings.anyEnabled)
+
+        settings.notifyOnDone = false
+        settings.notifyOnBlocked = false
+        settings.notifyOnError = false
+        settings.notifyLongCommands = false
+        XCTAssertFalse(settings.anyEnabled)
+    }
+
+    func testNotificationSettingsDecodesLegacyJSONWithoutPlaySoundWhenVisible() throws {
+        let legacyJSON = Data("""
+        {
+          "notifyOnDone": true,
+          "notifyOnBlocked": true,
+          "notifyOnError": false,
+          "notifyLongCommands": true,
+          "longCommandThreshold": 15,
+          "onlyWhenNotVisible": true,
+          "playSound": false,
+          "dockBadge": true,
+          "perPaneRateLimit": 30
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(NotificationSettings.self, from: legacyJSON)
+        XCTAssertFalse(decoded.notifyOnError)
+        XCTAssertFalse(decoded.playSound)
+        XCTAssertEqual(decoded.soundName, "Pop")
+        XCTAssertTrue(decoded.playSoundWhenVisible)
+        XCTAssertEqual(decoded.longCommandThreshold, 15)
+        XCTAssertEqual(decoded.perPaneRateLimit, 30)
+    }
+
+    // MARK: - Delivery channel decisions & sound mapping
+
+    @MainActor
+    func testDeliveryDecisionChannels() {
+        let defaults = NotificationSettings()
+
+        // Watching active pane with defaults: banners suppressed, sound still plays.
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: defaults, isPaneVisible: true, isAppActive: true, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: true
+            )
+        )
+
+        // Watching active pane with `playSoundWhenVisible == false`: everything silent.
+        var silentWhenVisible = defaults
+        silentWhenVisible.playSoundWhenVisible = false
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: silentWhenVisible, isPaneVisible: true, isAppActive: true, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: false
+            )
+        )
+
+        // Hidden tab while Treemux is frontmost: in-app banner + sound ONLY (no duplicate system banner).
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .blocked, settings: defaults, isPaneVisible: false, isAppActive: true, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: true,
+                shouldPlaySound: true
+            )
+        )
+
+        // Treemux in background: system banner + sound ONLY (no in-app banner).
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: defaults, isPaneVisible: true, isAppActive: false, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: true,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: true
+            )
+        )
+
+        // Rate-limited: all channels suppressed.
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: defaults, isPaneVisible: false, isAppActive: false, isRateLimited: true
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: false
+            )
+        )
+    }
+
+    @MainActor
+    func testResolvedSoundNameDefaultsToPopAndHonorsValidPresets() {
+        XCTAssertEqual(UserNotificationService.resolvedSoundName(nil), NSSound.Name("Pop"))
+        XCTAssertEqual(UserNotificationService.resolvedSoundName("UnknownSound"), NSSound.Name("Pop"))
+        XCTAssertEqual(UserNotificationService.resolvedSoundName("Tink"), NSSound.Name("Tink"))
+        XCTAssertEqual(UserNotificationService.resolvedSoundName("Hero"), NSSound.Name("Hero"))
+    }
+
+    @MainActor
+    func testInAppBannerStackDeduplicatesSamePaneAndCapsAtThree() {
+        let coordinator = AgentActivityCoordinator.shared
+        for existing in coordinator.activeBanners {
+            coordinator.dismissBanner(existing.id)
+        }
+
+        let pane1 = UUID()
+        let pane2 = UUID()
+        let pane3 = UUID()
+        let pane4 = UUID()
+
+        coordinator.presentBanner(.init(paneID: pane1, kind: .done, tool: .pi, title: "First", body: nil, workspaceName: "ws"))
+        coordinator.presentBanner(.init(paneID: pane1, kind: .blocked, tool: .pi, title: "Updated", body: nil, workspaceName: "ws"))
+        XCTAssertEqual(coordinator.activeBanners.count, 1)
+        XCTAssertEqual(coordinator.activeBanners.first?.title, "Updated")
+
+        coordinator.presentBanner(.init(paneID: pane2, kind: .done, tool: .codex, title: "Two", body: nil, workspaceName: "ws"))
+        coordinator.presentBanner(.init(paneID: pane3, kind: .done, tool: .claudeCode, title: "Three", body: nil, workspaceName: "ws"))
+        coordinator.presentBanner(.init(paneID: pane4, kind: .error, tool: .gemini, title: "Four", body: nil, workspaceName: "ws"))
+        XCTAssertEqual(coordinator.activeBanners.count, 3)
+        XCTAssertEqual(coordinator.activeBanners.map(\.title), ["Four", "Three", "Two"])
+
+        for existing in coordinator.activeBanners {
+            coordinator.dismissBanner(existing.id)
+        }
+    }
 }

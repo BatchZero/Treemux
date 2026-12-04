@@ -27,6 +27,14 @@ final class TreemuxApp {
         AgentActivityCoordinator.shared.onEnsureMainWindowVisible = { [weak self] in
             self?.showMainWindow()
         }
+        // Request system notification authorization on launch when notifications
+        // are enabled so first-run agent completions can alert immediately without
+        // requiring a detour into Settings.
+        if !DaemonLauncher.isRunningUnderTests, store.settings.notifications.anyEnabled {
+            Task {
+                await UserNotificationService.shared.requestAuthorizationIfNeeded()
+            }
+        }
         // Materialize the selected workspace's active-tab controller before the
         // main window's first body: views only read existing controllers
         // (creating one in `body` mutates observed state mid-update and crashes

@@ -198,6 +198,29 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
+/// Curated macOS system alert sounds exposed in Notification Settings.
+enum NotificationSoundPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case pop = "Pop"
+    case tink = "Tink"
+    case hero = "Hero"
+    case purr = "Purr"
+    case submarine = "Submarine"
+    case bottle = "Bottle"
+    case glass = "Glass"
+    case ping = "Ping"
+    case morse = "Morse"
+    case blow = "Blow"
+    case frog = "Frog"
+    case funk = "Funk"
+    case sosumi = "Sosumi"
+    case basso = "Basso"
+
+    static let defaultSound: NotificationSoundPreset = .pop
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+}
+
 /// Settings controlling how terminal activity (AI agent state, long commands,
 /// bells) is surfaced as system notifications, Dock badge and sounds.
 struct NotificationSettings: Codable, Equatable {
@@ -214,11 +237,62 @@ struct NotificationSettings: Codable, Equatable {
     /// Only notify when the pane is not visible or the app is not frontmost.
     var onlyWhenNotVisible: Bool = true
     /// Play a sound with each notification.
-    var playSound: Bool = false
+    var playSound: Bool = true
+    /// Selected macOS system sound name (see `NotificationSoundPreset`).
+    var soundName: String = NotificationSoundPreset.defaultSound.rawValue
+    /// Continue playing the alert sound even while the pane is visible and active.
+    var playSoundWhenVisible: Bool = true
     /// Show the number of unviewed attention items on the Dock icon.
     var dockBadge: Bool = true
     /// Rate limit per pane: at most one notification per this many seconds.
     var perPaneRateLimit: Double = 60
+
+    init(
+        notifyOnDone: Bool = true,
+        notifyOnBlocked: Bool = true,
+        notifyOnError: Bool = true,
+        notifyLongCommands: Bool = true,
+        longCommandThreshold: Double = 10,
+        onlyWhenNotVisible: Bool = true,
+        playSound: Bool = true,
+        soundName: String = NotificationSoundPreset.defaultSound.rawValue,
+        playSoundWhenVisible: Bool = true,
+        dockBadge: Bool = true,
+        perPaneRateLimit: Double = 60
+    ) {
+        self.notifyOnDone = notifyOnDone
+        self.notifyOnBlocked = notifyOnBlocked
+        self.notifyOnError = notifyOnError
+        self.notifyLongCommands = notifyLongCommands
+        self.longCommandThreshold = longCommandThreshold
+        self.onlyWhenNotVisible = onlyWhenNotVisible
+        self.playSound = playSound
+        self.soundName = soundName
+        self.playSoundWhenVisible = playSoundWhenVisible
+        self.dockBadge = dockBadge
+        self.perPaneRateLimit = perPaneRateLimit
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        notifyOnDone = try container.decodeIfPresent(Bool.self, forKey: .notifyOnDone) ?? true
+        notifyOnBlocked = try container.decodeIfPresent(Bool.self, forKey: .notifyOnBlocked) ?? true
+        notifyOnError = try container.decodeIfPresent(Bool.self, forKey: .notifyOnError) ?? true
+        notifyLongCommands = try container.decodeIfPresent(Bool.self, forKey: .notifyLongCommands) ?? true
+        longCommandThreshold = try container.decodeIfPresent(Double.self, forKey: .longCommandThreshold) ?? 10
+        onlyWhenNotVisible = try container.decodeIfPresent(Bool.self, forKey: .onlyWhenNotVisible) ?? true
+        playSound = try container.decodeIfPresent(Bool.self, forKey: .playSound) ?? true
+        let decodedSound = try container.decodeIfPresent(String.self, forKey: .soundName) ?? NotificationSoundPreset.defaultSound.rawValue
+        soundName = NotificationSoundPreset(rawValue: decodedSound)?.rawValue ?? NotificationSoundPreset.defaultSound.rawValue
+        playSoundWhenVisible = try container.decodeIfPresent(Bool.self, forKey: .playSoundWhenVisible) ?? true
+        dockBadge = try container.decodeIfPresent(Bool.self, forKey: .dockBadge) ?? true
+        perPaneRateLimit = try container.decodeIfPresent(Double.self, forKey: .perPaneRateLimit) ?? 60
+    }
+
+    /// True when at least one notification trigger is enabled.
+    var anyEnabled: Bool {
+        notifyOnDone || notifyOnBlocked || notifyOnError || notifyLongCommands
+    }
 
     /// Clamps user-editable values into sane ranges.
     func clamped() -> NotificationSettings {

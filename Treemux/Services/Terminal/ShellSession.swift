@@ -243,15 +243,43 @@ final class ShellSession: Identifiable {
 
     // MARK: - Activity
 
+    /// Live screen-visibility check backed by the Ghostty view hierarchy
+    /// (falling back to the cached activity state for headless test stubs).
+    var isCurrentlyVisibleOnScreen: Bool {
+        (surfaceController as? TreemuxGhosttyController)?.isViewVisibleOnScreen ?? activity.isPaneVisible
+    }
+
+    /// Live app-active check aligned with `isCurrentlyVisibleOnScreen`.
+    var isCurrentlyAppActive: Bool {
+        surfaceController is TreemuxGhosttyController ? NSApp.isActive : activity.isAppActive
+    }
+
     /// Feeds one signal into the activity engine and forwards any attention
     /// requests (notifications) to the coordinator. Only bumps the coordinator's
     /// revision when UI-visible activity metadata actually changed.
     func applyActivity(_ event: SessionActivityEvent) {
-        if case .userInput = event { hasReceivedUserInput = true }
+        if case .userInput = event {
+            hasReceivedUserInput = true
+            AgentActivityCoordinator.shared.resetRateLimit(for: id)
+        }
         let previousStatus = activity.status
         let previousTool = activity.tool
         let previousUnread = activity.hasUnreadAttention
         let previousBell = activity.bellPending
+
+        // Refresh visibility/focus before applying the event so notifications
+        // never read a stale 1-second poll snapshot when the user just switched
+        // tabs or apps.
+        if case .contextChanged = event {
+            // Caller is already supplying context directly.
+        } else if let ghostty = surfaceController as? TreemuxGhosttyController {
+            let visible = ghostty.isViewVisibleOnScreen
+            let active = NSApp.isActive
+            if visible != activity.isPaneVisible || active != activity.isAppActive {
+                _ = activity.apply(.contextChanged(isPaneVisible: visible, isAppActive: active))
+            }
+        }
+
         let requests = activity.apply(event)
         AgentActivityCoordinator.shared.submit(requests, from: self)
         if activity.status != previousStatus
@@ -266,6 +294,7 @@ final class ShellSession: Identifiable {
     /// user is now looking at counts as seen.
     func markAttentionViewed() {
         activity.markViewed(at: Date())
+        AgentActivityCoordinator.shared.resetRateLimit(for: id)
         AgentActivityCoordinator.shared.sessionActivityDidChange()
     }
 
@@ -730,6 +759,14 @@ final class ShellSession: Identifiable {
     func adoptDaemonSession(_ sessionID: UUID) {
         daemonSessionID = sessionID
         SessionDaemonController.shared.attachPane(self, to: sessionID)
+        // Hydrate any live OSC 7501 status already recorded by the daemon
+        // (e.g. when re-attaching to a session that ran while the GUI was
+        // closed) without re-firing historical OS notifications.
+        if activity.status == nil,
+           let root = SessionDaemonController.shared.sessions[sessionID]?.programStatus?.records.first(where: { $0.id.isEmpty }) {
+            _ = activity.apply(.programStatus(ProgramStatusReport(root: root)))
+            AgentActivityCoordinator.shared.sessionActivityDidChange()
+        }
     }
 
     /// Set by `restart()`: the existing surface must be destroyed and recreated.

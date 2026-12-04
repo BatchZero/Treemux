@@ -5,6 +5,7 @@
 
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// Sidebar-based settings window built entirely on Treemux surface tokens,
 /// continuous card sections, and live appearance previews.
@@ -619,17 +620,64 @@ private struct SessionSettingsView: View {
 // MARK: - Notification Settings
 
 private struct NotificationSettingsView: View {
+    @Environment(ThemeManager.self) private var theme
     @Binding var settings: AppSettings
+    private var notificationService: UserNotificationService { UserNotificationService.shared }
 
     private var anyEnabled: Bool {
-        settings.notifications.notifyOnDone
-            || settings.notifications.notifyOnBlocked
-            || settings.notifications.notifyOnError
-            || settings.notifications.notifyLongCommands
+        settings.notifications.anyEnabled
+    }
+
+    private var permissionLabel: LocalizedStringKey {
+        switch notificationService.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return "Allowed"
+        case .denied:
+            return "Disabled in macOS"
+        case .notDetermined:
+            return "Not requested"
+        @unknown default:
+            return "Unknown"
+        }
+    }
+
+    private var permissionColor: Color {
+        switch notificationService.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return theme.successColor
+        case .denied:
+            return theme.warningColor
+        default:
+            return theme.textSecondary
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.p16) {
+            if notificationService.authorizationStatus == .denied {
+                TreemuxInlineBanner(
+                    severity: .warning,
+                    message: "macOS notifications are turned off for Treemux. In-app banners and sounds still work.",
+                    rounded: true
+                ) {
+                    Button("Open System Settings") {
+                        notificationService.openSystemNotificationSettings()
+                    }
+                    .buttonStyle(.treemux(.ghost, size: .compact))
+                }
+            } else if notificationService.authorizationStatus == .notDetermined {
+                TreemuxInlineBanner(
+                    severity: .info,
+                    message: "Allow macOS notifications to receive banners while Treemux is in the background.",
+                    rounded: true
+                ) {
+                    Button("Allow Notifications") {
+                        Task { await notificationService.requestAuthorizationIfNeeded() }
+                    }
+                    .buttonStyle(.treemux(.ghost, size: .compact))
+                }
+            }
+
             TreemuxSettingsSection(
                 title: "AI Agent Activity",
                 footer: "State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration."
@@ -695,22 +743,69 @@ private struct NotificationSettingsView: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                 }
-                TreemuxSettingsRow(title: "Show unread count on the Dock icon", showsDivider: false) {
+                TreemuxSettingsRow(title: "Alert sound") {
+                    HStack(spacing: Spacing.p8) {
+                        Picker("Alert sound", selection: $settings.notifications.soundName) {
+                            ForEach(NotificationSoundPreset.allCases) { preset in
+                                Text(preset.displayName).tag(preset.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 140)
+                        .disabled(!settings.notifications.playSound)
+                        .onChange(of: settings.notifications.soundName) { _, newValue in
+                            if settings.notifications.playSound {
+                                notificationService.playSound(named: newValue)
+                            }
+                        }
+
+                        Button {
+                            notificationService.playSound(named: settings.notifications.soundName)
+                        } label: {
+                            Image(systemName: "speaker.wave.2")
+                                .font(DesignFonts.glyph(12))
+                        }
+                        .buttonStyle(.iconSmall)
+                        .disabled(!settings.notifications.playSound)
+                        .help(String(localized: "Preview sound", bundle: L10n.bundle))
+                        .accessibilityLabel(Text("Preview sound"))
+                    }
+                }
+                TreemuxSettingsRow(title: "Play sound even when visible") {
+                    Toggle("", isOn: $settings.notifications.playSoundWhenVisible)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(!settings.notifications.playSound)
+                }
+                TreemuxSettingsRow(title: "Show unread count on the Dock icon") {
                     Toggle("", isOn: $settings.notifications.dockBadge)
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
                 }
+                TreemuxSettingsRow(title: "macOS Notification Permission") {
+                    Text(permissionLabel)
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(permissionColor)
+                }
+                TreemuxSettingsRow(title: "Test Notification", showsDivider: false) {
+                    Button("Send Test") {
+                        AgentActivityCoordinator.shared.sendTestNotification(using: settings.notifications)
+                    }
+                    .buttonStyle(.treemux(.secondary, size: .regular))
+                }
             }
         }
         .task {
+            notificationService.refreshAuthorizationStatus()
             if anyEnabled {
-                await UserNotificationService.shared.requestAuthorizationIfNeeded()
+                await notificationService.requestAuthorizationIfNeeded()
             }
         }
         .onChange(of: settings.notifications) { _, _ in
             if anyEnabled {
-                Task { await UserNotificationService.shared.requestAuthorizationIfNeeded() }
+                Task { await notificationService.requestAuthorizationIfNeeded() }
             }
         }
     }

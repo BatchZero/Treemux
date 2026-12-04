@@ -71,7 +71,7 @@ final class WorkspaceSessionController {
 
     /// Creates a controller restoring a previously saved layout and pane snapshots.
     /// If savedLayout is nil or paneSnapshots is empty, falls back to single-pane default.
-    convenience init(
+    init(
         workingDirectory: String,
         sshTarget: SSHTarget? = nil,
         savedLayout: SessionLayoutNode?,
@@ -79,11 +79,18 @@ final class WorkspaceSessionController {
         focusedPaneID: UUID?,
         zoomedPaneID: UUID?
     ) {
-        self.init(workingDirectory: workingDirectory, sshTarget: sshTarget)
+        self.workingDirectory = workingDirectory
+        self.sshTarget = sshTarget
 
-        guard let savedLayout = savedLayout, !paneSnapshots.isEmpty else { return }
+        guard let savedLayout, !paneSnapshots.isEmpty else {
+            let initialPaneID = UUID()
+            self.layout = .pane(PaneLeaf(paneID: initialPaneID))
+            self.focusedPaneID = initialPaneID
+            sessions[initialPaneID] = makeSession(for: initialPaneID)
+            return
+        }
 
-        // Restore the saved layout tree
+        // Restore the saved layout tree without spawning a throwaway initial pane.
         self.layout = savedLayout
 
         // Create sessions from saved snapshots

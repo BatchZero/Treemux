@@ -212,3 +212,164 @@ private struct AgentActivityRow: View {
         return parts.joined(separator: " · ")
     }
 }
+
+// MARK: - In-app floating notification banners
+
+/// Floating notification cards anchored at the top-trailing edge of an active
+/// Treemux window. Click a card to jump directly to its source pane.
+struct AgentNotificationBannerOverlay: View {
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
+    private var coordinator: AgentActivityCoordinator { AgentActivityCoordinator.shared }
+
+    var body: some View {
+        let banners = controlActiveState == .inactive ? [] : coordinator.activeBanners
+        VStack(alignment: .trailing, spacing: Spacing.p8) {
+            ForEach(banners) { item in
+                AgentNotificationBannerCard(
+                    item: item,
+                    onActivate: { coordinator.activateBanner(item) },
+                    onDismiss: { coordinator.dismissBanner(item.id) }
+                )
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)),
+                            removal: .opacity
+                        )
+                )
+            }
+        }
+        .padding(.top, Spacing.p12)
+        .padding(.trailing, Spacing.p16)
+        .animation(
+            Motion.adaptive(Motion.smooth, reduceMotion: reduceMotion),
+            value: banners.map(\.id)
+        )
+    }
+}
+
+private struct AgentNotificationBannerCard: View {
+    @Environment(ThemeManager.self) private var theme
+    let item: AgentActivityCoordinator.AgentBannerItem
+    let onActivate: () -> Void
+    let onDismiss: () -> Void
+    @State private var isHovered = false
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+    }
+
+    private var accentColor: Color {
+        switch item.kind {
+        case .blocked: return theme.warningColor
+        case .error: return theme.dangerColor
+        case .done, .longCommand: return theme.successColor
+        }
+    }
+
+    private var accentSymbol: String {
+        switch item.kind {
+        case .blocked: return "exclamationmark.circle.fill"
+        case .error: return "xmark.circle.fill"
+        case .done, .longCommand: return "checkmark.circle.fill"
+        }
+    }
+
+    private var detailText: String? {
+        if let body = item.body, !body.isEmpty {
+            return body
+        }
+        return item.workspaceName.isEmpty ? nil : item.workspaceName
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Spacing.p12) {
+            Button(action: onActivate) {
+                HStack(alignment: .top, spacing: Spacing.p8) {
+                    ZStack(alignment: .bottomTrailing) {
+                        if let tool = item.tool {
+                            AgentToolIcon(tool: tool, size: 15, emphasized: true)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    theme.controlColor,
+                                    in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                )
+                        } else {
+                            Image(systemName: accentSymbol)
+                                .font(DesignFonts.glyph(15))
+                                .foregroundStyle(accentColor)
+                                .frame(width: 24, height: 24)
+                        }
+                        if item.tool != nil {
+                            Circle()
+                                .fill(accentColor)
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().strokeBorder(theme.elevatedColor, lineWidth: 1.5))
+                                .offset(x: 2, y: 2)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: Spacing.p2) {
+                        HStack(spacing: Spacing.p4) {
+                            Text(item.title)
+                                .font(DesignFonts.chromeStrong)
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(1)
+                            if !item.workspaceName.isEmpty, item.body != nil {
+                                let workspaceTag = "· \(item.workspaceName)"
+                                Text(workspaceTag)
+                                    .font(DesignFonts.caption)
+                                    .foregroundStyle(theme.textMuted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        if let detail = detailText {
+                            Text(detail)
+                                .font(DesignFonts.caption)
+                                .foregroundStyle(theme.textSecondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(DesignFonts.glyph(10, weight: .semibold))
+                    .foregroundStyle(theme.textMuted)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Dismiss notification"))
+        }
+        .padding(.horizontal, Spacing.p12)
+        .padding(.vertical, Spacing.p12)
+        .frame(width: 320)
+        .background(theme.elevatedColor, in: shape)
+        .overlay(
+            TopSpecularHighlight(
+                cornerRadius: Radius.lg,
+                highlightColor: theme.innerHighlightColor
+            )
+        )
+        .overlay(
+            shape.strokeBorder(
+                isHovered ? theme.accentColor.opacity(0.6) : theme.borderStrongColor,
+                lineWidth: 1
+            )
+        )
+        .shadow(
+            color: Shadow.popover.resolvedColor(isDark: theme.isDarkAppearance),
+            radius: Shadow.popover.radius,
+            y: Shadow.popover.y
+        )
+        .onHover { isHovered = $0 }
+    }
+}
