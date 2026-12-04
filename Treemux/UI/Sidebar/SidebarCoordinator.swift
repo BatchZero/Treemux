@@ -905,17 +905,17 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         return row
     }
 
-    /// Row heights (§4.1, revised 2026-12 for Rex-like density). Each value is
-    /// mirrored by the SwiftUI row's `minHeight` in `SidebarNodeRow.swift`:
-    /// section 28 (8pt top included), workspace 28 (single line, 20pt tile),
-    /// worktree 24. The fallback is the workspace height, which also matches
-    /// `outlineView.rowHeight`.
+    /// Row heights. Each value is mirrored by the SwiftUI row's `minHeight` in
+    /// `SidebarNodeRow.swift`: section 28, workspace 36 (32pt selection face,
+    /// 22pt tile with comfortable vertical breathing room), worktree 30 (26pt
+    /// selection face, 16pt circular tile). The fallback matches workspace height
+    /// and `outlineView.rowHeight`.
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let node = item as? SidebarNodeItem else { return 28 }
+        guard let node = item as? SidebarNodeItem else { return 36 }
         switch node.kind {
         case .section: return 28
-        case .workspace: return 28
-        case .worktree: return 24
+        case .workspace: return 36
+        case .worktree: return 30
         }
     }
 

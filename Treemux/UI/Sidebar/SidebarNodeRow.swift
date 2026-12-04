@@ -99,7 +99,7 @@ private struct SidebarRowActionButton: View {
             Image(systemName: "folder.badge.plus")
                 .font(DesignFonts.glyph(11.5, weight: .medium))
                 .foregroundStyle(isButtonHovered ? theme.textPrimary : theme.textSecondary)
-                .frame(width: 22, height: 20)
+                .frame(width: 24, height: 22)
                 .background {
                     ZStack {
                         if let background {
@@ -148,7 +148,7 @@ struct WorkspaceRowContent: View {
         HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
-                size: 20,
+                size: 22,
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
@@ -194,9 +194,9 @@ struct WorkspaceRowContent: View {
         .padding(.leading, Spacing.p8)
         .padding(.trailing, Spacing.p8)
         // Fill the row (its height comes from the coordinator's heightOfRow,
-        // 28) so the highlight layers are sized from the row bounds and the
+        // 36) so the highlight layers are sized from the row bounds and the
         // content is centered inside it.
-        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 36, maxHeight: .infinity)
                 .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .onHover { hovering in
@@ -229,7 +229,7 @@ struct WorktreeRowContent: View {
             // their parent workspace.
             Rectangle()
                 .fill(theme.hairlineColor)
-                .frame(width: 1, height: 14)
+                .frame(width: 1, height: 16)
 
             // No fixed-width slot: the icon view is exactly the circle's frame
             // (16 + 2pt for the activity dot), so the gap to the label is the
@@ -261,9 +261,9 @@ struct WorktreeRowContent: View {
         // Same 8pt side insets as the workspace row (§4.1 "行内 inset").
         .padding(.leading, Spacing.p8)
         .padding(.trailing, Spacing.p8)
-        // 24 mirrors the coordinator's heightOfRow for worktrees; the content
+        // 30 mirrors the coordinator's heightOfRow for worktrees; the content
         // is centered inside it.
-        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 30, maxHeight: .infinity)
                 // The action overlays the trailing edge instead of taking stack room,
         // so at rest the badge sits 8pt from the face edge. On hover the
         // button fades in above it on a 20pt face-colored circle.

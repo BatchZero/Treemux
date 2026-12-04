@@ -244,4 +244,18 @@ final class SidebarLiveRefreshTests: XCTestCase {
         XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, SidebarIconActivityIndicator.none)
         XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, SidebarIconActivityIndicator.none)
     }
+
+    /// Workspace and worktree rows maintain comfortable vertical breathing room
+    /// (36pt workspace / 30pt worktree / 28pt section) so selection faces frame
+    /// icons and activity badges cleanly without crowding.
+    func testSidebarRowHeightsMatchComfortableSpec() throws {
+        let harness = try makeHarness(worktreeCount: 2, height: 400)
+        XCTAssertEqual(harness.outline.rowHeight, 36)
+        XCTAssertEqual(harness.outline.rect(ofRow: 0).height, 36)
+        XCTAssertEqual(harness.outline.rect(ofRow: 1).height, 30)
+
+        let coordinator = try XCTUnwrap(harness.outline.delegate as? SidebarCoordinator)
+        let section = SidebarNodeItem(kind: .section(.local))
+        XCTAssertEqual(coordinator.outlineView(harness.outline, heightOfRowByItem: section), 28)
+    }
 }
