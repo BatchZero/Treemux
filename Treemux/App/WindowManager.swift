@@ -256,6 +256,8 @@ final class WindowManager {
     /// Broader scopes win deterministically over narrower overlapping scopes.
     private func reconcileOwnershipAfterWorkspaceStructureChange() {
         guard isStructureReconciliationActive else { return }
+        // Fast path: with no detached nodes or child windows, ownership cannot overlap.
+        guard !store.detachedNodes.isEmpty || !childContexts.isEmpty else { return }
         let currentSignature = Self.makeOwnershipMembershipSignature(in: store)
         guard currentSignature != ownershipMembershipSignature else { return }
         reconcileDetachedOwnership()

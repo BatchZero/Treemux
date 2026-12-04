@@ -148,13 +148,30 @@ indirect enum SessionLayoutNode: Codable, Equatable, Hashable {
     case pane(PaneLeaf)
     case split(PaneSplitNode)
 
+    /// Number of leaf panes in this layout tree without allocating an array.
+    var paneCount: Int {
+        switch self {
+        case .pane:
+            return 1
+        case .split(let node):
+            return node.first.paneCount + node.second.paneCount
+        }
+    }
+
     /// Returns all pane IDs in left-to-right / top-to-bottom order.
     var paneIDs: [UUID] {
+        var result: [UUID] = []
+        collectPaneIDs(into: &result)
+        return result
+    }
+
+    private func collectPaneIDs(into result: inout [UUID]) {
         switch self {
         case .pane(let leaf):
-            return [leaf.paneID]
+            result.append(leaf.paneID)
         case .split(let node):
-            return node.first.paneIDs + node.second.paneIDs
+            node.first.collectPaneIDs(into: &result)
+            node.second.collectPaneIDs(into: &result)
         }
     }
 

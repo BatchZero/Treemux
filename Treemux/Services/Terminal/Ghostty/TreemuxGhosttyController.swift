@@ -691,10 +691,14 @@ private final class TreemuxGhosttySurfaceView: NSView {
     /// non-visible to libghostty. Torn down and re-registered on every window
     /// change in `viewDidMoveToWindow()`, mirroring `adaptiveFontObservers`.
     private var occlusionObserver: NSObjectProtocol?
-    /// Initial value loaded from disk during view construction; afterwards
-    /// refreshed by `.treemuxTerminalSettingsDidChange` notifications inside
-    /// `registerAdaptiveFontObservers()`. Never read disk on the hot path.
-    private var cachedFontSizeOffset: Int = AppSettingsPersistence().load().terminal.fontSizeOffset
+    /// Initial value read from the shared runtime's in-memory settings; afterwards
+    /// refreshed by `.treemuxTerminalSettingsDidChange`. Never reads disk on the hot path.
+    private var cachedFontSizeOffset: Int = TreemuxGhosttyRuntime.shared.terminalSettings.fontSizeOffset
+    /// Last applied font size to avoid redundant `set_font_size` binding actions on tab switches.
+    private var lastAppliedFontSize: Int?
+    /// Last synced backing scale & display ID so resize/layout frames skip unchanged FFI calls.
+    private var lastSyncedScale: CGFloat?
+    private var lastSyncedDisplayID: UInt32?
     /// Last backing pixel size pushed to libghostty so reparenting does not
     /// spam redundant `TIOCSWINSZ` events when dimensions did not change.
     private var lastSyncedBackingSize: TreemuxGhosttySurfaceSizePolicy.BackingSize?
@@ -750,6 +754,9 @@ private final class TreemuxGhosttySurfaceView: NSView {
         guard let surface else { return }
         self.surface = nil
         lastSyncedBackingSize = nil
+        lastSyncedScale = nil
+        lastSyncedDisplayID = nil
+        lastAppliedFontSize = nil
         needsRefreshAfterReparent = false
         if let surfaceUserdataToken {
             TreemuxGhosttyControllerRegistry.shared.unregister(surfaceUserdataToken)
@@ -836,7 +843,9 @@ private final class TreemuxGhosttySurfaceView: NSView {
             }
         }
         registerAdaptiveFontObservers()
-        applyAdaptiveFontSize()
+        if window != nil {
+            applyAdaptiveFontSize()
+        }
 
         // Re-register the occlusion observer against the (possibly new) window.
         // A view detached from any window (hidden tab/worktree — see
@@ -917,10 +926,20 @@ private final class TreemuxGhosttySurfaceView: NSView {
         }
 
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        ghostty_surface_set_content_scale(surface, scale, scale)
+        let scaleChanged = lastSyncedScale != scale
+        if scaleChanged {
+            lastSyncedScale = scale
+            ghostty_surface_set_content_scale(surface, scale, scale)
+        }
 
+        var displayChanged = false
         if let screen = window?.screen {
-            ghostty_surface_set_display_id(surface, screen.displayID)
+            let displayID = screen.displayID
+            if lastSyncedDisplayID != displayID {
+                lastSyncedDisplayID = displayID
+                displayChanged = true
+                ghostty_surface_set_display_id(surface, displayID)
+            }
         }
 
         let sizeChanged = lastSyncedBackingSize != backingSize
@@ -929,8 +948,10 @@ private final class TreemuxGhosttySurfaceView: NSView {
             ghostty_surface_set_size(surface, backingSize.width, backingSize.height)
         }
 
-        let size = ghostty_surface_size(surface)
-        controller?.handleSurfaceResize(cols: Int(size.columns), rows: Int(size.rows))
+        if sizeChanged || scaleChanged || displayChanged || forceRefresh || allowDetachedInitialSync {
+            let size = ghostty_surface_size(surface)
+            controller?.handleSurfaceResize(cols: Int(size.columns), rows: Int(size.rows))
+        }
 
         if forceRefresh || needsRefreshAfterReparent {
             needsRefreshAfterReparent = false
@@ -939,12 +960,16 @@ private final class TreemuxGhosttySurfaceView: NSView {
     }
 
     /// Pushes the per-display font size to ghostty for this surface. Idempotent
-    /// and cheap — safe to call from every screen / backing / settings change.
+    /// and cheap — skips redundant FFI pushes when the resolved size is unchanged.
     func applyAdaptiveFontSize() {
         guard surface != nil else { return }
         let screen = window?.screen ?? NSScreen.main
         let pt = AdaptiveFontSizeCalculator.fontSize(for: screen, offset: cachedFontSizeOffset)
+        guard lastAppliedFontSize != pt else { return }
         let pushed = performBindingAction("set_font_size:\(pt)")
+        if pushed {
+            lastAppliedFontSize = pt
+        }
         #if DEBUG
         if !pushed {
             print("treemux.adaptive-font: set_font_size:\(pt) push failed (surface may not be ready)")
@@ -1464,18 +1489,18 @@ private final class TreemuxGhosttySurfaceView: NSView {
         )
         configuration.userdata = userdata
         configuration.scale_factor = Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
-        let terminalSettings = AppSettingsPersistence().load().terminal
+        let terminalSettings = TreemuxGhosttyRuntime.shared.terminalSettings
         // TODO(Task 5): `window?.screen` is often nil during view setup, so
         // the first surface frame may be sized for `NSScreen.main` instead of
         // the actual display the workspace opens on. Task 5 corrects this on
         // the first `viewDidMoveToWindow` / `didChangeScreenNotification`.
         let initialScreen = window?.screen ?? NSScreen.main
-        configuration.font_size = Float(
-            AdaptiveFontSizeCalculator.fontSize(
-                for: initialScreen,
-                offset: terminalSettings.fontSizeOffset
-            )
+        let initialFontSize = AdaptiveFontSizeCalculator.fontSize(
+            for: initialScreen,
+            offset: terminalSettings.fontSizeOffset
         )
+        lastAppliedFontSize = initialFontSize
+        configuration.font_size = Float(initialFontSize)
         configuration.context = GHOSTTY_SURFACE_CONTEXT_SPLIT
         configuration.wait_after_command = false
 
@@ -1828,10 +1853,12 @@ extension TreemuxGhosttySurfaceView: @preconcurrency NSTextInputClient {
             return NSRect(origin: frame.origin, size: .zero)
         }
 
+        let surfaceSize = ghostty_surface_size(surface)
+        let cellHeight = Double(surfaceSize.cell_height_px)
         var x: Double = 0
         var y: Double = 0
-        var width: Double = Double(ghostty_surface_size(surface).cell_width_px)
-        var height: Double = Double(ghostty_surface_size(surface).cell_height_px)
+        var width: Double = Double(surfaceSize.cell_width_px)
+        var height: Double = cellHeight
         ghostty_surface_ime_point(surface, &x, &y, &width, &height)
 
         if range.length == 0 {
@@ -1842,7 +1869,7 @@ extension TreemuxGhosttySurfaceView: @preconcurrency NSTextInputClient {
             x: x,
             y: frame.size.height - y,
             width: width,
-            height: max(height, Double(ghostty_surface_size(surface).cell_height_px))
+            height: max(height, cellHeight)
         )
         let windowRect = convert(viewRect, to: nil)
         guard let window else { return windowRect }

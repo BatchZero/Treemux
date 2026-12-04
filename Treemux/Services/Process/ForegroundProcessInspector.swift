@@ -29,39 +29,54 @@ enum ForegroundProcessInspector {
         "COPILOT_CLI",
     ]
 
+    private static let environmentMarkerKeySet = Set(environmentMarkerKeys)
+
     static func snapshot(pid: pid_t) -> ForegroundProcessSnapshot? {
         guard pid > 0, kill(pid, 0) == 0 else { return nil }
 
-        let arguments = ProcessTree.processArguments(pid: pid)
+        let arguments = ProcessTree.processArguments(
+            pid: pid,
+            environmentKeys: environmentMarkerKeySet
+        )
         let executablePath = arguments?.execPath.nilIfEmpty
             ?? ProcessTree.executablePath(pid: pid)
             ?? ""
-        let name = executablePath.nilIfEmpty.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let name = Self.basename(of: executablePath)
             ?? processName(pid: pid)
             ?? "pid \(pid)"
-
-        var markers: [String: String] = [:]
-        if let environment = arguments?.environment {
-            for key in environmentMarkerKeys {
-                if let value = environment[key] { markers[key] = value }
-            }
-        }
 
         return ForegroundProcessSnapshot(
             pid: pid,
             name: name,
             executablePath: executablePath,
             arguments: arguments?.arguments ?? [],
-            environmentMarkers: markers
+            environmentMarkers: arguments?.environment ?? [:]
         )
+    }
+
+    private static func basename(of path: String) -> String? {
+        guard !path.isEmpty else { return nil }
+        var slice = Substring(path)
+        while slice.count > 1, slice.last == "/" {
+            slice = slice.dropLast()
+        }
+        if let slash = slice.lastIndex(of: "/") {
+            let after = slice.index(after: slash)
+            if after < slice.endIndex {
+                return String(slice[after...])
+            }
+        }
+        return String(slice)
     }
 
     /// `proc_name` gives the executable basename (truncated by the kernel to
     /// MAXCOMLEN-1 chars) even when arguments are unreadable.
     private static func processName(pid: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(MAXCOMLEN) + 1)
-        let length = proc_name(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
-        return String(cString: buffer)
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXCOMLEN) + 1) { buf in
+            guard let base = buf.baseAddress else { return nil }
+            let length = proc_name(pid, base, UInt32(buf.count))
+            guard length > 0 else { return nil }
+            return String(cString: base)
+        }
     }
 }

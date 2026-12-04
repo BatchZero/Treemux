@@ -61,42 +61,46 @@ enum ProgramCatalog {
     /// needles > aider script path > generic `AI_AGENT` marker. Returns `nil`
     /// when the process is not a known agent.
     static func identify(processName: String, arguments: [String], environment: [String: String]) -> AgentTool? {
-        let name = normalize(processName)
-
         // 1. Environment markers. cursor-agent is the one marker that is only
         //    trusted together with its `index.js` script: it is really
         //    `node index.js` and `CURSOR_AGENT=1` is inherited by every child.
-        for descriptor in allDescriptors where !descriptor.environmentMarkers.isEmpty {
-            let markerMatches = descriptor.environmentMarkers.contains { key, value in
-                environment[key] == value
+        if !environment.isEmpty {
+            for descriptor in envMarkerDescriptors {
+                let markerMatches = descriptor.environmentMarkers.contains { key, value in
+                    environment[key] == value
+                }
+                guard markerMatches else { continue }
+                if descriptor.tool == .cursorAgent, !arguments.contains(where: isIndexScript) { continue }
+                return descriptor.tool
             }
-            guard markerMatches else { continue }
-            if descriptor.tool == .cursorAgent, !arguments.contains(where: isIndexScript) { continue }
-            return descriptor.tool
         }
 
         // 2. Executable basename (`comm`).
-        if let descriptor = allDescriptors.first(where: { $0.processNames.contains(name) }) {
-            return descriptor.tool
+        let name = normalize(processName)
+        if let tool = processNameLookup[name] {
+            return tool
         }
 
-        // 3. argv needles (npx / node script paths).
-        let loweredArguments = arguments.map { $0.lowercased() }
-        for descriptor in allDescriptors where !descriptor.argvNeedles.isEmpty {
-            let needleMatches = loweredArguments.contains { argument in
-                descriptor.argvNeedles.contains { argument.contains($0) }
+        if !arguments.isEmpty {
+            // 3. argv needles (npx / node script paths).
+            let loweredArguments = arguments.map { $0.lowercased() }
+            for descriptor in argvNeedleDescriptors {
+                let needleMatches = loweredArguments.contains { argument in
+                    descriptor.argvNeedles.contains { argument.contains($0) }
+                }
+                if needleMatches { return descriptor.tool }
             }
-            if needleMatches { return descriptor.tool }
-        }
 
-        // 4. aider is a Python script: `python3 …/aider` or `python3 -m aider`.
-        if arguments.contains(where: { $0 == "aider" || $0.hasSuffix("/aider") }) {
-            return .aider
+            // 4. aider is a Python script: `python3 …/aider` or `python3 -m aider`.
+            if arguments.contains(where: { $0 == "aider" || $0.hasSuffix("/aider") }) {
+                return .aider
+            }
         }
 
         // 5. Generic convention: pi (and other agents) export `AI_AGENT=<name>`
         //    for their children. An unknown name still means "some agent".
-        if let agent = environment[Self.genericAgentEnvironmentKey], !agent.isEmpty {
+        if !environment.isEmpty,
+           let agent = environment[Self.genericAgentEnvironmentKey], !agent.isEmpty {
             return agent == "pi" ? .pi : .genericAgent
         }
 
@@ -257,7 +261,7 @@ enum ProgramCatalog {
 
     /// Looks a tool up by its stable app identifier (OSC 7501 `app=`), case-insensitive.
     static func tool(forAppID id: String) -> AgentTool? {
-        allDescriptors.first { $0.appID.caseInsensitiveCompare(id) == .orderedSame }?.tool
+        appIDLookup[id.lowercased()]
     }
 
     /// `true` for the shells treemux expects to sit at the bottom of a pane.
@@ -277,12 +281,44 @@ enum ProgramCatalog {
     /// All descriptors in `AgentTool.allCases` order.
     static let allDescriptors: [AgentToolDescriptor] = AgentTool.allCases.map(descriptor(for:))
 
+    private static let envMarkerDescriptors: [AgentToolDescriptor] = allDescriptors.filter { !$0.environmentMarkers.isEmpty }
+    private static let argvNeedleDescriptors: [AgentToolDescriptor] = allDescriptors.filter { !$0.argvNeedles.isEmpty }
+
+    private static let processNameLookup: [String: AgentTool] = {
+        var map: [String: AgentTool] = [:]
+        for descriptor in allDescriptors {
+            for processName in descriptor.processNames where map[processName] == nil {
+                map[processName] = descriptor.tool
+            }
+        }
+        return map
+    }()
+
+    private static let appIDLookup: [String: AgentTool] = {
+        var map: [String: AgentTool] = [:]
+        for descriptor in allDescriptors {
+            let key = descriptor.appID.lowercased()
+            if map[key] == nil { map[key] = descriptor.tool }
+        }
+        return map
+    }()
+
     /// Lowercases the executable basename; also tolerates login-shell names ("-zsh").
     private static func normalize(_ processName: String) -> String {
-        var name = processName.lowercased()
-        if name.hasPrefix("-") { name.removeFirst() }
-        let basename = (name as NSString).lastPathComponent
-        return basename
+        var slice = Substring(processName)
+        while slice.count > 1, slice.last == "/" {
+            slice = slice.dropLast()
+        }
+        if let slash = slice.lastIndex(of: "/") {
+            let after = slice.index(after: slash)
+            if after < slice.endIndex {
+                slice = slice[after...]
+            }
+        }
+        if slice.first == "-" {
+            slice = slice.dropFirst()
+        }
+        return slice.lowercased()
     }
 
     /// `index.js` or `…/index.js` — the cursor-agent entry script.

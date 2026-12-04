@@ -51,14 +51,11 @@ struct TextEditorView: View {
                 bufferID: subTabID,
                 wordIndex: controller.wordIndex,
                 isCompletionEnabled: { store.settings.enableCodeCompletion },
-                editorTheme: isMarkdown
-                    ? TreemuxEditorTheme.markdown(uiColors: themeManager.activeTheme.ui,
-                                                   ansi: themeManager.activeTheme.terminal.ansi,
-                                                   isDark: themeManager.isDarkAppearance)
-                    : TreemuxEditorTheme.from(uiColors: themeManager.activeTheme.ui,
-                                              ansi: themeManager.activeTheme.terminal.ansi,
-                                              isDark: themeManager.isDarkAppearance),
-                stripeColor: NSColor(Color(hex: themeManager.activeTheme.ui.warning)).editorThemeColor,
+                editorTheme: TreemuxEditorTheme.cached(
+                    theme: themeManager.activeTheme,
+                    isMarkdown: isMarkdown
+                ),
+                stripeColor: TreemuxEditorTheme.cachedStripeColor(for: themeManager.activeTheme),
                 completionIconColor: themeManager.textSecondary,
                 isMarkdown: isMarkdown,
                 scrollSync: scrollSync,
@@ -320,6 +317,38 @@ private struct CodeEditorRepresentable: View {
 /// directly and re-renders correctly when the user switches themes (the
 /// editor's `Equatable` config diff fires because the NSColor values differ).
 private enum TreemuxEditorTheme {
+    private struct CacheKey: Hashable {
+        let themeID: String
+        let isMarkdown: Bool
+    }
+
+    @MainActor private static var themeCache: [CacheKey: EditorTheme] = [:]
+    @MainActor private static var stripeColorCache: [String: NSColor] = [:]
+
+    @MainActor
+    static func cached(theme: Theme, isMarkdown: Bool) -> EditorTheme {
+        let key = CacheKey(themeID: theme.id, isMarkdown: isMarkdown)
+        if let hit = themeCache[key] {
+            return hit
+        }
+        let isDark = theme.appearance == .dark
+        let built = isMarkdown
+            ? markdown(uiColors: theme.ui, ansi: theme.terminal.ansi, isDark: isDark)
+            : from(uiColors: theme.ui, ansi: theme.terminal.ansi, isDark: isDark)
+        themeCache[key] = built
+        return built
+    }
+
+    @MainActor
+    static func cachedStripeColor(for theme: Theme) -> NSColor {
+        if let hit = stripeColorCache[theme.id] {
+            return hit
+        }
+        let color = NSColor(Color(hex: theme.ui.warning)).editorThemeColor
+        stripeColorCache[theme.id] = color
+        return color
+    }
+
     /// Builds the editor theme from the active in-app theme.
     ///
     /// Syntax accents come from `CodeHighlightTheme.resolvedHex(ansi:ui:)` —
@@ -510,6 +539,8 @@ private final class DiffStripeView: NSView {
     private var hunks: [DiffHunk] = []
     /// Concrete theme color (see `DiffStripeCoordinator.stripeColor`).
     private var stripeColor: NSColor
+    private var boundsObserver: NSObjectProtocol?
+    private var frameObserver: NSObjectProtocol?
 
     /// Width of the stripe in points. Sized to be obvious without crowding
     /// the line numbers; matches the visual weight used in similar editors.
@@ -527,14 +558,14 @@ private final class DiffStripeView: NSView {
 
         // Stay in sync with the document scroll/layout the same way the
         // gutter does — see TextViewController+Lifecycle.swift.
-        NotificationCenter.default.addObserver(
+        boundsObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: scrollView.contentView,
             queue: .main
         ) { [weak self] _ in
             self?.needsDisplay = true
         }
-        NotificationCenter.default.addObserver(
+        frameObserver = NotificationCenter.default.addObserver(
             forName: NSView.frameDidChangeNotification,
             object: textView,
             queue: .main
@@ -549,7 +580,12 @@ private final class DiffStripeView: NSView {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
+        if let frameObserver {
+            NotificationCenter.default.removeObserver(frameObserver)
+        }
     }
 
     override var isFlipped: Bool { true }
@@ -600,13 +636,24 @@ private final class DiffStripeView: NSView {
         // the contentInsets.top offset baked into our own frame placement.
         // i.e. our local y == textLine.yPos directly.
 
+        // Resolve the visible 1-based line window with 2 layout lookups so
+        // huge diffs never query `textLineForIndex` for thousands of offscreen rows.
+        let minVisibleLine: Int = (layoutManager.textLineForPosition(max(0, dirtyRect.minY))?.index ?? 0) + 1
+        let maxVisibleLine: Int = layoutManager.textLineForPosition(max(0, dirtyRect.maxY)).map { $0.index + 2 } ?? Int.max
+
         context.saveGState()
         context.setFillColor(stripeColor.cgColor)
 
         for hunk in hunks {
+            if hunk.newLineRange.upperBound < minVisibleLine || hunk.newLineRange.lowerBound > maxVisibleLine {
+                continue
+            }
+            let clampedLower = max(hunk.newLineRange.lowerBound, minVisibleLine)
+            let clampedUpper = min(hunk.newLineRange.upperBound, maxVisibleLine)
+            guard clampedLower <= clampedUpper else { continue }
             // DiffHunk.newLineRange is 1-based (matching the `+a,b` field of
             // a unified diff hunk header). textLineForIndex is 0-based.
-            for lineNumber in hunk.newLineRange {
+            for lineNumber in clampedLower...clampedUpper {
                 let zeroBasedIndex = lineNumber - 1
                 guard zeroBasedIndex >= 0,
                       let position = layoutManager.textLineForIndex(zeroBasedIndex) else {
@@ -618,8 +665,6 @@ private final class DiffStripeView: NSView {
                     width: Self.stripeWidth,
                     height: position.height
                 )
-                // Skip rows that are entirely outside the dirty region —
-                // big diffs would otherwise hammer the layout manager.
                 guard rect.intersects(dirtyRect) else { continue }
                 context.fill(rect)
             }

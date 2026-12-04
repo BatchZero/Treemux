@@ -63,18 +63,44 @@ struct WorkspaceTabBarView: View {
         if next != overflowing { overflowing = next }
     }
 
-    private var groups: (files: [WorkspaceTabStateRecord], shell: [WorkspaceTabStateRecord]) {
-        TabGrouping.partition(workspace.tabs) { $0.kind }
-    }
-
-    /// A hairline between the file and shell groups, once both exist. The
-    /// tabs carry their own kind icons, so no group icon is drawn: an eyebrow
-    /// next to the first tab only doubled its icon.
-    private var showsGroupHairline: Bool {
-        !groups.files.isEmpty && !groups.shell.isEmpty
-    }
-
     private var maxScrollX: CGFloat { max(0, contentWidth - viewportWidth) }
+
+    /// Snapshot computed once per `body` evaluation in O(T * P), replacing the
+    /// previous O(T^2 * P) nested tab-presentation recomputation and 6× partition calls.
+    private struct TabBarRenderSnapshot {
+        let files: [WorkspaceTabStateRecord]
+        let shell: [WorkspaceTabStateRecord]
+        let presentations: [UUID: WorkspaceTabPresentation]
+        let terminalTargets: [PaneTransferTabTarget]
+        var showsGroupHairline: Bool { !files.isEmpty && !shell.isEmpty }
+    }
+
+    private func makeRenderSnapshot() -> TabBarRenderSnapshot {
+        let tabs = workspace.tabs
+        let partitioned = TabGrouping.partition(tabs) { $0.kind }
+        var presentations: [UUID: WorkspaceTabPresentation] = [:]
+        presentations.reserveCapacity(tabs.count)
+        var terminalTargets: [PaneTransferTabTarget] = []
+        terminalTargets.reserveCapacity(partitioned.shell.count)
+        let activeWorktreePath = workspace.activeWorktreePath
+
+        for tab in tabs {
+            let controller = tab.kind == .terminal
+                ? workspace.existingController(forTabID: tab.id, worktreePath: activeWorktreePath)
+                : nil
+            let presentation = WorkspaceTabPresentation.resolve(tab: tab, controller: controller)
+            presentations[tab.id] = presentation
+            if tab.kind == .terminal {
+                terminalTargets.append(PaneTransferTabTarget(id: tab.id, title: presentation.title))
+            }
+        }
+        return TabBarRenderSnapshot(
+            files: partitioned.files,
+            shell: partitioned.shell,
+            presentations: presentations,
+            terminalTargets: terminalTargets
+        )
+    }
 
     var body: some View {
         // Subscribe to session lifecycle and agent activity revisions so tab
@@ -82,8 +108,9 @@ struct WorkspaceTabBarView: View {
         // is `@ObservationIgnored`.
         let _ = workspace.sessionActivityRevision
         let _ = AgentActivityCoordinator.shared.activityRevision
+        let snapshot = makeRenderSnapshot()
         HStack(spacing: 0) {
-            tabStrip
+            tabStrip(snapshot: snapshot)
 
             if overflowing {
                 // Pinned "+" once the strip overflows horizontally.
@@ -151,20 +178,20 @@ struct WorkspaceTabBarView: View {
 
     // MARK: - Strip
 
-    private var tabStrip: some View {
+    private func tabStrip(snapshot: TabBarRenderSnapshot) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             AdaptiveTabBarLayout(
                 availableWidth: viewportWidth,
                 spacing: Spacing.p2
             ) {
-                if !groups.files.isEmpty {
-                    tabGroup(groups.files)
+                if !snapshot.files.isEmpty {
+                    tabGroup(snapshot.files, snapshot: snapshot)
                 }
-                if showsGroupHairline {
+                if snapshot.showsGroupHairline {
                     groupHairline
                 }
-                if !groups.shell.isEmpty {
-                    tabGroup(groups.shell)
+                if !snapshot.shell.isEmpty {
+                    tabGroup(snapshot.shell, snapshot: snapshot)
                 }
                 // Inline "+" right after the last tab; pinned at the trailing
                 // edge by `body` once the strip overflows.
@@ -210,9 +237,12 @@ struct WorkspaceTabBarView: View {
     /// tabs; it is hidden next to the selected tab or while either neighbour
     /// is hovered.
     @ViewBuilder
-    private func tabGroup(_ tabs: [WorkspaceTabStateRecord]) -> some View {
+    private func tabGroup(
+        _ tabs: [WorkspaceTabStateRecord],
+        snapshot: TabBarRenderSnapshot
+    ) -> some View {
         ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
-            tabItem(tab)
+            tabItem(tab, snapshot: snapshot)
             if index + 1 < tabs.count {
                 tabSeparator(between: tab, and: tabs[index + 1])
             }
@@ -253,7 +283,10 @@ struct WorkspaceTabBarView: View {
     }
 
     @ViewBuilder
-    private func tabItem(_ tab: WorkspaceTabStateRecord) -> some View {
+    private func tabItem(
+        _ tab: WorkspaceTabStateRecord,
+        snapshot: TabBarRenderSnapshot
+    ) -> some View {
         Group {
             if renamingTabID == tab.id {
                 TabRenameField(
@@ -268,11 +301,11 @@ struct WorkspaceTabBarView: View {
                 )
                 .frame(minWidth: TabBarLayout.minTabWidth, maxWidth: TabBarLayout.maxTabWidth)
             } else {
-                let presentation = tabPresentation(for: tab)
-                let otherTerminalTabs = workspace.tabs
-                    .filter { $0.kind == .terminal && $0.id != tab.id }
-                    .map { PaneTransferTabTarget(id: $0.id, title: tabPresentation(for: $0).title) }
+                let presentation = snapshot.presentations[tab.id] ?? tabPresentation(for: tab)
                 let tabPaneCount = paneCount(for: tab)
+                let otherTerminalTabs: [PaneTransferTabTarget] = (tab.kind == .terminal && tabPaneCount == 1)
+                    ? snapshot.terminalTargets.filter { $0.id != tab.id }
+                    : []
                 TabButton(
                     title: presentation.title,
                     leadingIcon: presentation.icon,
@@ -284,7 +317,7 @@ struct WorkspaceTabBarView: View {
                     dotKind: dotKind(for: tab),
                     tmuxSession: nil,
                     isOnlyTab: workspace.tabs.count == 1,
-                    otherTerminalTabs: tab.kind == .terminal && tabPaneCount == 1 ? otherTerminalTabs : [],
+                    otherTerminalTabs: otherTerminalTabs,
                     sliderNamespace: activeTabSliderNamespace,
                     onSelect: {
                         withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
@@ -345,9 +378,9 @@ struct WorkspaceTabBarView: View {
     private func paneCount(for tab: WorkspaceTabStateRecord) -> Int {
         if tab.kind == .terminal,
            let controller = workspace.existingController(forTabID: tab.id, worktreePath: workspace.activeWorktreePath) {
-            return controller.layout.paneIDs.count
+            return controller.layout.paneCount
         }
-        return tab.layout?.paneIDs.count ?? 1
+        return tab.layout?.paneCount ?? 1
     }
 
     private func dirtyState(for tab: WorkspaceTabStateRecord) -> Bool {

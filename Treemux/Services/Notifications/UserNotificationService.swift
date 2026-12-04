@@ -65,7 +65,8 @@ final class UserNotificationService: NSObject, UNUserNotificationCenterDelegate 
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
             let status = settings.authorizationStatus
             Task { @MainActor [weak self] in
-                self?.authorizationStatus = status
+                guard let self, self.authorizationStatus != status else { return }
+                self.authorizationStatus = status
             }
         }
     }

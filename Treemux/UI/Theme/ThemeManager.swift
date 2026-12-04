@@ -39,7 +39,21 @@ final class ThemeManager {
 
     /// The resolved theme for `appearance` + `preset`. Only changes when the colors change.
     private(set) var activeTheme: Theme {
-        didSet { activeThemeSubject.send(activeTheme) }
+        didSet {
+            _cachedPalette = ResolvedPalette(theme: activeTheme)
+            activeThemeSubject.send(activeTheme)
+        }
+    }
+
+    /// Pre-resolved SwiftUI / AppKit colors for `activeTheme`, rebuilt only on
+    /// theme switches so hot-path view reads pay zero hex parsing overhead.
+    @ObservationIgnored private var _cachedPalette: ResolvedPalette
+
+    /// Reads `activeTheme` first so SwiftUI `@Observable` tracking still
+    /// registers a dependency on `activeTheme` for every derived color accessor.
+    private var palette: ResolvedPalette {
+        _ = activeTheme
+        return _cachedPalette
     }
 
     /// Shared values across every window so newly opened detached windows inherit
@@ -72,11 +86,13 @@ final class ThemeManager {
         self.preset = preset
         self.sidebarSurfaceStyle = sidebarSurfaceStyle
         self.dimInactivePanes = dimInactivePanes
-        self.activeTheme = BuiltInThemes.theme(
+        let initialTheme = BuiltInThemes.theme(
             for: appearance,
             preset: preset,
             systemAppearance: systemAppearance
         )
+        self.activeTheme = initialTheme
+        self._cachedPalette = ResolvedPalette(theme: initialTheme)
         Self.currentAppearance = appearance
         Self.currentPreset = preset
         Self.currentSidebarSurfaceStyle = sidebarSurfaceStyle
@@ -195,66 +211,66 @@ final class ThemeManager {
     // MARK: - Resolved SwiftUI Colors
 
     // Surfaces
-    var windowBackground: Color { Color(hex: activeTheme.ui.window) }
+    var windowBackground: Color { palette.windowBackground }
     var sidebarBackground: Color {
         switch sidebarSurfaceStyle {
         case .tinted:
-            return Color(hex: activeTheme.ui.sidebar)
+            return palette.sidebarBackgroundTinted
         case .matchCanvas:
-            return Color(hex: activeTheme.ui.window)
+            return palette.windowBackground
         }
     }
-    var raisedColor: Color { Color(hex: activeTheme.ui.raised) }
-    var elevatedColor: Color { Color(hex: activeTheme.ui.elevated) }
-    var paneBackground: Color { Color(hex: activeTheme.ui.pane) }
-    var terminalBackgroundColor: Color { Color(hex: activeTheme.terminal.background) }
+    var raisedColor: Color { palette.raisedColor }
+    var elevatedColor: Color { palette.elevatedColor }
+    var paneBackground: Color { palette.paneBackground }
+    var terminalBackgroundColor: Color { palette.terminalBackgroundColor }
 
     /// Whether the resolved skin is the dark one. Used where an overlay has
     /// to flip direction between skins (shadows, filled-button washes).
     var isDarkAppearance: Bool { activeTheme.appearance == .dark }
 
     // Structure
-    var hairlineColor: Color { Color(hex: activeTheme.ui.hairline) }
-    var borderStrongColor: Color { Color(hex: activeTheme.ui.borderStrong) }
-    var innerHighlightColor: Color { Color(hex: activeTheme.ui.innerHighlight) }
-    var scrimColor: Color { Color(hex: activeTheme.ui.scrim) }
-    var dropTargetColor: Color { Color(hex: activeTheme.ui.dropTarget) }
+    var hairlineColor: Color { palette.hairlineColor }
+    var borderStrongColor: Color { palette.borderStrongColor }
+    var innerHighlightColor: Color { palette.innerHighlightColor }
+    var scrimColor: Color { palette.scrimColor }
+    var dropTargetColor: Color { palette.dropTargetColor }
 
     // Overlays
-    var controlColor: Color { Color(hex: activeTheme.ui.control) }
-    var hoverColor: Color { Color(hex: activeTheme.ui.hover) }
-    var selectedColor: Color { Color(hex: activeTheme.ui.selected) }
-    var pressedColor: Color { Color(hex: activeTheme.ui.pressed) }
+    var controlColor: Color { palette.controlColor }
+    var hoverColor: Color { palette.hoverColor }
+    var selectedColor: Color { palette.selectedColor }
+    var pressedColor: Color { palette.pressedColor }
 
     // Text
-    var textPrimary: Color { Color(hex: activeTheme.ui.textPrimary) }
-    var textSecondary: Color { Color(hex: activeTheme.ui.textSecondary) }
-    var textMuted: Color { Color(hex: activeTheme.ui.textMuted) }
-    var sidebarForeground: Color { textPrimary }
+    var textPrimary: Color { palette.textPrimary }
+    var textSecondary: Color { palette.textSecondary }
+    var textMuted: Color { palette.textMuted }
+    var sidebarForeground: Color { palette.textPrimary }
 
     // Accent
-    var accentColor: Color { Color(hex: activeTheme.ui.accent) }
-    var accentSolidColor: Color { Color(hex: activeTheme.ui.accentSolid) }
-    var onAccentColor: Color { Color(hex: activeTheme.ui.onAccent) }
-    var accentContainerColor: Color { Color(hex: activeTheme.ui.accentContainer) }
-    var onAccentContainerColor: Color { Color(hex: activeTheme.ui.onAccentContainer) }
-    var focusRingColor: Color { Color(hex: activeTheme.ui.focusRing) }
+    var accentColor: Color { palette.accentColor }
+    var accentSolidColor: Color { palette.accentSolidColor }
+    var onAccentColor: Color { palette.onAccentColor }
+    var accentContainerColor: Color { palette.accentContainerColor }
+    var onAccentContainerColor: Color { palette.onAccentContainerColor }
+    var focusRingColor: Color { palette.focusRingColor }
 
     // Semantic
-    var successColor: Color { Color(hex: activeTheme.ui.success) }
-    var successContainerColor: Color { Color(hex: activeTheme.ui.successContainer) }
-    var warningColor: Color { Color(hex: activeTheme.ui.warning) }
-    var warningContainerColor: Color { Color(hex: activeTheme.ui.warningContainer) }
-    var dangerColor: Color { Color(hex: activeTheme.ui.danger) }
-    var dangerContainerColor: Color { Color(hex: activeTheme.ui.dangerContainer) }
+    var successColor: Color { palette.successColor }
+    var successContainerColor: Color { palette.successContainerColor }
+    var warningColor: Color { palette.warningColor }
+    var warningContainerColor: Color { palette.warningContainerColor }
+    var dangerColor: Color { palette.dangerColor }
+    var dangerContainerColor: Color { palette.dangerContainerColor }
 
     // MARK: - Derived palette (file browser / syntax)
 
     /// A color from the active theme's 16-entry ANSI palette, bounds-safe.
     func ansiColor(_ index: Int) -> Color {
-        let ansi = activeTheme.terminal.ansi
-        guard ansi.indices.contains(index) else { return textPrimary }
-        return Color(hex: ansi[index])
+        let p = palette
+        guard p.ansiColors.indices.contains(index) else { return p.textPrimary }
+        return p.ansiColors[index]
     }
 
     /// Resolves a file-tree icon tint role to a theme color.
@@ -274,7 +290,92 @@ final class ThemeManager {
     }
 
     var nsWindowBackgroundColor: NSColor {
-        NSColor(Color(hex: activeTheme.ui.window))
+        palette.nsWindowBackgroundColor
+    }
+}
+
+/// Pre-parsed color table for a single resolved `Theme`.
+private struct ResolvedPalette {
+    let windowBackground: Color
+    let sidebarBackgroundTinted: Color
+    let raisedColor: Color
+    let elevatedColor: Color
+    let paneBackground: Color
+    let terminalBackgroundColor: Color
+
+    let hairlineColor: Color
+    let borderStrongColor: Color
+    let innerHighlightColor: Color
+    let scrimColor: Color
+    let dropTargetColor: Color
+
+    let controlColor: Color
+    let hoverColor: Color
+    let selectedColor: Color
+    let pressedColor: Color
+
+    let textPrimary: Color
+    let textSecondary: Color
+    let textMuted: Color
+
+    let accentColor: Color
+    let accentSolidColor: Color
+    let onAccentColor: Color
+    let accentContainerColor: Color
+    let onAccentContainerColor: Color
+    let focusRingColor: Color
+
+    let successColor: Color
+    let successContainerColor: Color
+    let warningColor: Color
+    let warningContainerColor: Color
+    let dangerColor: Color
+    let dangerContainerColor: Color
+
+    let ansiColors: [Color]
+    let nsWindowBackgroundColor: NSColor
+
+    init(theme: Theme) {
+        let ui = theme.ui
+        let windowBg = Color(hex: ui.window)
+        self.windowBackground = windowBg
+        self.sidebarBackgroundTinted = Color(hex: ui.sidebar)
+        self.raisedColor = Color(hex: ui.raised)
+        self.elevatedColor = Color(hex: ui.elevated)
+        self.paneBackground = Color(hex: ui.pane)
+        self.terminalBackgroundColor = Color(hex: theme.terminal.background)
+
+        self.hairlineColor = Color(hex: ui.hairline)
+        self.borderStrongColor = Color(hex: ui.borderStrong)
+        self.innerHighlightColor = Color(hex: ui.innerHighlight)
+        self.scrimColor = Color(hex: ui.scrim)
+        self.dropTargetColor = Color(hex: ui.dropTarget)
+
+        self.controlColor = Color(hex: ui.control)
+        self.hoverColor = Color(hex: ui.hover)
+        self.selectedColor = Color(hex: ui.selected)
+        self.pressedColor = Color(hex: ui.pressed)
+
+        self.textPrimary = Color(hex: ui.textPrimary)
+        self.textSecondary = Color(hex: ui.textSecondary)
+        self.textMuted = Color(hex: ui.textMuted)
+
+        self.accentColor = Color(hex: ui.accent)
+        self.accentSolidColor = Color(hex: ui.accentSolid)
+        self.onAccentColor = Color(hex: ui.onAccent)
+        self.accentContainerColor = Color(hex: ui.accentContainer)
+        self.onAccentContainerColor = Color(hex: ui.onAccentContainer)
+        self.focusRingColor = Color(hex: ui.focusRing)
+
+        self.successColor = Color(hex: ui.success)
+        self.successContainerColor = Color(hex: ui.successContainer)
+        self.warningColor = Color(hex: ui.warning)
+        self.warningContainerColor = Color(hex: ui.warningContainer)
+        self.dangerColor = Color(hex: ui.danger)
+        self.dangerContainerColor = Color(hex: ui.dangerContainer)
+
+        self.ansiColors = theme.terminal.ansi.map { Color(hex: $0) }
+        self.nsWindowBackgroundColor = NSColor(windowBg)
     }
 }
 

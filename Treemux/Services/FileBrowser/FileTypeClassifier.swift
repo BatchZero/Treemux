@@ -38,11 +38,16 @@ enum FileTypeClassifier {
     /// (SFTP) reads cheap, large enough to catch real binaries reliably.
     static let sniffByteCount = 512
 
+    private static let specialTextBasenames: Set<String> = [
+        "dockerfile", "makefile", "rakefile", "gemfile", "podfile",
+        "license", "readme", "changelog", "authors", "contributors"
+    ]
+
     static func classifyByName(_ filename: String) -> FileViewKind {
         let lower = filename.lowercased()
         // Special filenames without extensions.
         let basename = (lower as NSString).lastPathComponent
-        if ["dockerfile", "makefile", "rakefile", "gemfile", "podfile", "license", "readme", "changelog", "authors", "contributors"].contains(basename) {
+        if specialTextBasenames.contains(basename) {
             return .text
         }
         let ext = (lower as NSString).pathExtension

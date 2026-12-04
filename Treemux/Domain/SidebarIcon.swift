@@ -176,13 +176,23 @@ struct SidebarIconPaletteDescriptor {
 // MARK: - SidebarIconPalette + descriptor
 
 extension SidebarIconPalette {
+    /// Cached light-adapted descriptors across the fixed palette cases so light-mode
+    /// icon renders avoid per-frame CoreGraphics color-space conversions and NSColor allocations.
+    private static let lightDescriptorTable: [SidebarIconPalette: SidebarIconPaletteDescriptor] = {
+        var table: [SidebarIconPalette: SidebarIconPaletteDescriptor] = [:]
+        table.reserveCapacity(allCases.count)
+        for palette in allCases {
+            table[palette] = palette.descriptor.lightAdapted()
+        }
+        return table
+    }()
+
     /// Returns an appearance-adapted palette descriptor. Dark mode uses deep
     /// tinted tiles with bright glyphs; light mode derives airy pastel-tinted
     /// tiles with crisp deeper glyphs so icons harmonize with light sidebars.
     func descriptor(for appearance: ThemeAppearance) -> SidebarIconPaletteDescriptor {
-        let dark = descriptor
-        guard appearance == .light else { return dark }
-        return dark.lightAdapted()
+        guard appearance == .light else { return descriptor }
+        return Self.lightDescriptorTable[self] ?? descriptor.lightAdapted()
     }
 
     var descriptor: SidebarIconPaletteDescriptor {

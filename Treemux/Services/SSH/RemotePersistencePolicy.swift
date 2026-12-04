@@ -282,32 +282,24 @@ enum RemoteHostProbe {
     ].joined(separator: "; ")
 
     static func probe(target: SSHTarget, identityArguments: [String]) async -> RemoteHostStatus? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         var arguments = [
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=6",
             "-o", "StrictHostKeyChecking=accept-new",
             "-o", "RemoteCommand=none",
         ]
+        arguments.append(contentsOf: SSHMultiplexing.controlOptions())
         arguments.append(contentsOf: identityArguments)
         arguments.append(target.displayName)
         arguments.append(command)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
+        guard let result = try? await ShellCommandRunner.run(
+            "/usr/bin/ssh",
+            arguments: arguments,
+            timeout: 20
+        ) else {
             return nil
         }
-        let deadline = Date().addingTimeInterval(20)
-        while process.isRunning, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        if process.isRunning { process.terminate() }
-        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let output = result.output
         guard output.contains("TREEMUX_SERVER="), output.contains("TREEMUX_TMUX=") else { return nil }
         return RemoteHostStatus.parse(output)
     }

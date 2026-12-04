@@ -38,27 +38,13 @@ actor BufferWordIndex {
     /// thread — and only when the vocabulary actually changed.
     private var index: WordRankingIndex = .empty
 
-    private static let identifierRegex: NSRegularExpression = {
-        // \b[\p{L}_][\p{L}\p{N}_]+\b — a unicode-aware identifier of length >= 2.
-        // Force-try is safe: the pattern is a constant.
-        // swiftlint:disable:next force_try
-        try! NSRegularExpression(pattern: #"\b[\p{L}_][\p{L}\p{N}_]+\b"#)
-    }()
-
     /// Replaces the indexed words for a given buffer.
     ///
     /// Words present in the previous snapshot but absent from `contents` have
     /// their frequency decremented (and removed from the global map when the
     /// count hits zero). Newly seen words are inserted with frequency 1.
     func update(bufferID: UUID, contents: String) {
-        let range = NSRange(contents.startIndex..., in: contents)
-        var newWords: Set<String> = []
-        Self.identifierRegex.enumerateMatches(in: contents, range: range) { match, _, _ in
-            guard let match else { return }
-            if let r = Range(match.range, in: contents) {
-                newWords.insert(String(contents[r]))
-            }
-        }
+        let newWords = Self.extractIdentifiers(from: contents)
         let previous = wordsByBuffer[bufferID] ?? []
         // An edit that adds no word and drops none (most edits) leaves every
         // frequency unchanged: skip the rebuild entirely.
@@ -81,6 +67,61 @@ actor BufferWordIndex {
         }
         wordsByBuffer[bufferID] = newWords
         reindex()
+    }
+
+    /// Single-pass O(N) identifier extractor equivalent to `\b[\p{L}_][\p{L}\p{N}_]+\b`.
+    /// Avoids `NSRegularExpression` + O(N^2) UTF-16→UTF-8 `Range(_:in:)` conversion
+    /// on non-ASCII documents.
+    private static func extractIdentifiers(from contents: String) -> Set<String> {
+        var words: Set<String> = []
+        guard !contents.isEmpty else { return words }
+
+        let scalars = contents.unicodeScalars
+        var index = scalars.startIndex
+        let end = scalars.endIndex
+
+        while index < end {
+            let scalar = scalars[index]
+            if isWordScalar(scalar) {
+                let start = index
+                let validLead = isIdentifierLead(scalar)
+                var count = 1
+                scalars.formIndex(after: &index)
+                while index < end, isWordScalar(scalars[index]) {
+                    count += 1
+                    scalars.formIndex(after: &index)
+                }
+                if validLead && count >= 2 {
+                    words.insert(String(contents[start..<index]))
+                }
+            } else {
+                scalars.formIndex(after: &index)
+            }
+        }
+        return words
+    }
+
+    @inline(__always)
+    private static func isIdentifierLead(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        if v < 0x80 {
+            return (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) || v == 0x5F
+        }
+        return scalar.properties.isAlphabetic || CharacterSet.letters.contains(scalar)
+    }
+
+    @inline(__always)
+    private static func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        if v < 0x80 {
+            return (v >= 0x41 && v <= 0x5A)
+                || (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x30 && v <= 0x39)
+                || v == 0x5F
+        }
+        return scalar.properties.isAlphabetic
+            || CharacterSet.letters.contains(scalar)
+            || CharacterSet.decimalDigits.contains(scalar)
     }
 
     /// Drops a buffer from the index. Use when a sub-tab closes so the

@@ -97,11 +97,17 @@ enum Shadow {
     case control
     case popover
 
+    private static let selectionLightColor = Color(hex: "#161A2212")
+    private static let controlLightColor = Color(hex: "#161A220E")
+    private static let popoverLightColor = Color(hex: "#161A2220")
+    private static let selectionDarkColor = Color(hex: "#00000028")
+    private static let popoverDarkColor = Color(hex: "#0000006B")
+
     var color: Color {
         switch self {
-        case .selection: return Color(hex: "#161A2212")
-        case .control: return Color(hex: "#161A220E")
-        case .popover: return Color(hex: "#161A2220")
+        case .selection: return Self.selectionLightColor
+        case .control: return Self.controlLightColor
+        case .popover: return Self.popoverLightColor
         }
     }
 
@@ -109,9 +115,9 @@ enum Shadow {
     /// off obsidian canvases.
     var darkColor: Color {
         switch self {
-        case .selection: return Color(hex: "#00000028")
+        case .selection: return Self.selectionDarkColor
         case .control: return .clear
-        case .popover: return Color(hex: "#0000006B")
+        case .popover: return Self.popoverDarkColor
         }
     }
 

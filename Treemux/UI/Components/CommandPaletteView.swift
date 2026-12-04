@@ -9,7 +9,9 @@ import SwiftUI
 
 /// A single command that can be executed from the command palette.
 struct PaletteCommand: Identifiable {
-    let id = UUID()
+    /// Stable identifier derived from `title` so SwiftUI reuses row identities
+    /// across arrow-key navigation instead of tearing down all 25 rows per press.
+    var id: String { title }
     let title: String
     let subtitle: String?
     let icon: String

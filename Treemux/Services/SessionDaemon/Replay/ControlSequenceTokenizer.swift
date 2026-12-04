@@ -70,6 +70,7 @@ struct ControlSequenceTokenizer: Sendable {
 
     private static let escape: UInt8 = 0x1B
     private static let bel: UInt8 = 0x07
+    private static let belData = Data([0x07])
 
     enum State: Equatable, Sendable {
         case idle
@@ -112,13 +113,14 @@ struct ControlSequenceTokenizer: Sendable {
                             emit(Self.textToken(base, runStart, index))
                         }
                         runStart = -1
-                        pending = [Self.escape]
+                        pending.removeAll(keepingCapacity: true)
+                        pending.append(Self.escape)
                         state = .escape
                     } else if byte == Self.bel {
                         if runStart >= 0, runStart < index {
                             emit(Self.textToken(base, runStart, index))
                         }
-                        emit(ControlSequenceToken(kind: .control, raw: Data([Self.bel])))
+                        emit(ControlSequenceToken(kind: .control, raw: Self.belData))
                         runStart = index + 1
                     } else if runStart >= 0, index - runStart >= Self.maxTextRunBytes {
                         emit(Self.textToken(base, runStart, index))
@@ -222,7 +224,8 @@ struct ControlSequenceTokenizer: Sendable {
             case Self.escape:
                 // A second ESC aborts the first one; keep it in the stream as text.
                 emit(ControlSequenceToken(kind: .text, raw: Data(pending)))
-                pending = [Self.escape]
+                pending.removeAll(keepingCapacity: true)
+                pending.append(Self.escape)
             default:
                 // Final byte (ESC 7, ESC =, ESC c, bare ESC \, or stray C0 / 8-bit bytes).
                 pending.append(byte)
@@ -238,7 +241,8 @@ struct ControlSequenceTokenizer: Sendable {
                 pending.append(byte)
             case Self.escape:
                 emit(ControlSequenceToken(kind: .text, raw: Data(pending)))
-                pending = [Self.escape]
+                pending.removeAll(keepingCapacity: true)
+                pending.append(Self.escape)
                 state = .escape
             default:
                 pending.append(byte)
@@ -257,7 +261,8 @@ struct ControlSequenceTokenizer: Sendable {
                 return .finished
             case Self.escape:
                 emit(ControlSequenceToken(kind: .text, raw: Data(pending)))
-                pending = [Self.escape]
+                pending.removeAll(keepingCapacity: true)
+                pending.append(Self.escape)
                 state = .escape
             default:
                 // Parameter (0x30–0x3F), intermediate (0x20–0x2F) or stray bytes are collected.
@@ -290,7 +295,8 @@ struct ControlSequenceTokenizer: Sendable {
             }
             // ESC followed by anything else aborts the string and starts a new sequence.
             emit(ControlSequenceToken(kind: kind, raw: Data(pending), terminator: nil))
-            pending = [Self.escape]
+            pending.removeAll(keepingCapacity: true)
+            pending.append(Self.escape)
             state = .escape
             return .reprocess
         }

@@ -119,17 +119,17 @@ struct AdaptiveTabBarLayout: Layout {
     func makeCache(subviews: Subviews) -> Cache { Cache() }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        // Recomputed every pass: subview ideals (titles, badges) and the
-        // measured `availableWidth` both change without invalidating the cache.
-        let widths = resolvedWidths(subviews)
+        // Recomputed every pass in a single subview measurement sweep so each
+        // subview's `sizeThatFits(.unspecified)` is queried at most once.
+        let (widths, height) = measureLayout(subviews)
         cache.widths = widths
-        cache.height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        cache.height = height
         let width = widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0))
-        return CGSize(width: width, height: cache.height)
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let widths = cache.widths.count == subviews.count ? cache.widths : resolvedWidths(subviews)
+        let widths = cache.widths.count == subviews.count ? cache.widths : measureLayout(subviews).widths
         var x = bounds.minX
         for (index, subview) in subviews.enumerated() {
             subview.place(
@@ -141,21 +141,25 @@ struct AdaptiveTabBarLayout: Layout {
         }
     }
 
-    /// One width per subview: chrome at its natural width, tabs through
-    /// `TabBarLayout.resolveWidths` with the chrome and gaps taken out first,
-    /// fill items with whatever is left (up to `TabBarLayout.maxFillWidth`).
-    private func resolvedWidths(_ subviews: Subviews) -> [CGFloat] {
+    /// One width per subview plus the max subview height in a single measurement pass:
+    /// chrome at its natural width, tabs through `TabBarLayout.resolveWidths` with the
+    /// chrome and gaps taken out first, fill items with whatever is left (up to `TabBarLayout.maxFillWidth`).
+    private func measureLayout(_ subviews: Subviews) -> (widths: [CGFloat], height: CGFloat) {
         var ideals: [CGFloat] = []
+        ideals.reserveCapacity(subviews.count)
         var fixed: [Int: CGFloat] = [:]
         var fills: [Int: CGFloat] = [:]
+        var maxHeight: CGFloat = 0
+
         for (index, subview) in subviews.enumerated() {
-            let width = subview.sizeThatFits(.unspecified).width
+            let size = subview.sizeThatFits(.unspecified)
+            if size.height > maxHeight { maxHeight = size.height }
             if subviews[index][TabBarFillItemKey.self] {
-                fills[index] = min(width, TabBarLayout.maxFillWidth)
+                fills[index] = min(size.width, TabBarLayout.maxFillWidth)
             } else if subviews[index][TabBarItemKey.self] {
-                ideals.append(min(max(width, minTabWidth), maxTabWidth))
+                ideals.append(min(max(size.width, minTabWidth), maxTabWidth))
             } else {
-                fixed[index] = width
+                fixed[index] = size.width
             }
         }
 
@@ -182,6 +186,7 @@ struct AdaptiveTabBarLayout: Layout {
         var leftover = max(0, availableWidth - fixedWidth - gaps - resolved.reduce(0, +))
 
         var widths: [CGFloat] = []
+        widths.reserveCapacity(subviews.count)
         var tabIndex = 0
         for index in subviews.indices {
             if let width = fixed[index] {
@@ -195,7 +200,7 @@ struct AdaptiveTabBarLayout: Layout {
                 tabIndex += 1
             }
         }
-        return widths
+        return (widths, maxHeight)
     }
 }
 

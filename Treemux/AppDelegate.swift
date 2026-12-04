@@ -8,6 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: TreemuxMenuBarController?
     private var visibilityController: AppVisibilityController?
     private var settingsCancellable: AnyCancellable?
+    private var lastAppliedLanguage: String?
+    private var lastAppliedShortcutOverrides: [String: ShortcutOverride]?
+    private var lastAppliedUpdates: UpdateSettings?
+    private var lastAppliedVisibility: AppIconVisibility?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         TreemuxGhosttyBootstrap.initialize()
@@ -15,8 +19,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.launch()
         self.treemuxApp = app
         configureMenuBarAndVisibility(for: app)
+        if let initialSettings = app.store?.settings {
+            lastAppliedLanguage = initialSettings.language
+            lastAppliedShortcutOverrides = initialSettings.shortcutOverrides
+            lastAppliedUpdates = initialSettings.updates
+            lastAppliedVisibility = initialSettings.appIconVisibility
+        }
         buildMainMenu()
-        configureUpdater(checkInBackground: true)
+        // Defer Sparkle startup off the synchronous launch path so the first
+        // window frame paints immediately.
+        DispatchQueue.main.async { [weak self] in
+            self?.configureUpdater(checkInBackground: true)
+        }
 
         // Observe window close events to detect main-window closure and route
         // it through `WindowManager.handleMainWindowWillClose` (closes children
@@ -32,17 +46,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         if let store = treemuxApp?.store {
-            // Debounce so key-repeat hotkeys (e.g. holding ⌘= to crank the
-            // terminal font) don't rebuild the entire main menu and reconfigure
-            // the updater on every press. 150ms collapses bursts without making
-            // genuine settings edits feel sluggish.
+            // Debounce and diff against last applied values so font zoom,
+            // theme switches, or notification edits never rebuild all 6 NSMenus
+            // or reconfigure Sparkle unnecessarily.
             settingsCancellable = store.settingsPublisher
                 .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
-                .sink { [weak self, weak store] _ in
-                    self?.buildMainMenu()
-                    self?.configureUpdater(checkInBackground: false)
-                    if let visibility = store?.settings.appIconVisibility {
-                        self?.visibilityController?.setVisibility(visibility)
+                .sink { [weak self] newSettings in
+                    guard let self else { return }
+                    if self.lastAppliedLanguage != newSettings.language
+                        || self.lastAppliedShortcutOverrides != newSettings.shortcutOverrides {
+                        self.lastAppliedLanguage = newSettings.language
+                        self.lastAppliedShortcutOverrides = newSettings.shortcutOverrides
+                        self.buildMainMenu()
+                    }
+                    if self.lastAppliedUpdates != newSettings.updates {
+                        self.lastAppliedUpdates = newSettings.updates
+                        self.configureUpdater(checkInBackground: false)
+                    }
+                    if self.lastAppliedVisibility != newSettings.appIconVisibility {
+                        self.lastAppliedVisibility = newSettings.appIconVisibility
+                        self.visibilityController?.setVisibility(newSettings.appIconVisibility)
                     }
                 }
         }

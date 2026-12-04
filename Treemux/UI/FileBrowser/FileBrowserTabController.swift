@@ -77,7 +77,11 @@ final class FileBrowserTabController {
         didSet { visibleRowsCache = nil }
     }
     private(set) var activeSubTabID: UUID? {
-        didSet { visibleRowsCache = nil }
+        didSet {
+            if oldValue != activeSubTabID {
+                visibleRowsCache = nil
+            }
+        }
     }
     private(set) var loadingPaths: Set<String> = []
     private(set) var loadError: LoadError?
@@ -131,7 +135,7 @@ final class FileBrowserTabController {
             visibleRowsCache = nil
         }
     }
-    private(set) var isSearching = false { didSet { visibleRowsCache = nil } }
+    private(set) var isSearching = false
     private(set) var showingRecursiveResults = false { didSet { visibleRowsCache = nil } }
     private(set) var searchResults: [FileNode] = [] { didSet { visibleRowsCache = nil } }
     private(set) var searchError: String?
@@ -407,10 +411,12 @@ final class FileBrowserTabController {
     }
 
     private func applySnapshot(_ snap: DirectoryTreeSnapshot) {
+        var nextChildren = childrenByPath
         for (path, kids) in snap.childrenByPath {
             rawChildrenByPath[path] = kids
-            childrenByPath[path] = filtered(kids)
+            nextChildren[path] = filtered(kids)
         }
+        childrenByPath = nextChildren
         truncatedDirs = Set(snap.truncatedDirs)
         rootChildren = childrenByPath[rootPath] ?? []
     }
@@ -419,13 +425,26 @@ final class FileBrowserTabController {
     /// actually changed (cheap `Equatable` compare) so SwiftUI churn stays low.
     /// `expandedDirs` is left untouched, so the tree keeps its open state.
     private func applyFetch(_ fetch: DirectoryTreeFetch) {
+        var nextChildren = childrenByPath
+        var childrenChanged = false
         for (path, kids) in fetch.childrenByPath where rawChildrenByPath[path] != kids {
             rawChildrenByPath[path] = kids
-            childrenByPath[path] = filtered(kids)
+            nextChildren[path] = filtered(kids)
+            childrenChanged = true
         }
-        for dir in fetch.childrenByPath.keys { truncatedDirs.remove(dir) }
-        truncatedDirs.formUnion(fetch.truncatedDirs)
-        rootChildren = childrenByPath[rootPath] ?? []
+        if childrenChanged {
+            childrenByPath = nextChildren
+        }
+        var nextTruncated = truncatedDirs
+        for dir in fetch.childrenByPath.keys { nextTruncated.remove(dir) }
+        nextTruncated.formUnion(fetch.truncatedDirs)
+        if nextTruncated != truncatedDirs {
+            truncatedDirs = nextTruncated
+        }
+        let nextRoot = childrenByPath[rootPath] ?? []
+        if rootChildren != nextRoot {
+            rootChildren = nextRoot
+        }
     }
 
     private func persistTree() async {
@@ -540,11 +559,22 @@ final class FileBrowserTabController {
         if let expansionToken {
             guard expansionTokens[path] == expansionToken else { return }
         }
+        var nextChildren = childrenByPath
+        var childrenChanged = false
         for (p, kids) in fetch.childrenByPath where rawChildrenByPath[p] != kids {
             rawChildrenByPath[p] = kids
-            childrenByPath[p] = filtered(kids)
+            nextChildren[p] = filtered(kids)
+            childrenChanged = true
         }
-        truncatedDirs.formUnion(fetch.truncatedDirs)
+        if childrenChanged {
+            childrenByPath = nextChildren
+        }
+        if !fetch.truncatedDirs.isEmpty {
+            let nextTruncated = truncatedDirs.union(fetch.truncatedDirs)
+            if nextTruncated != truncatedDirs {
+                truncatedDirs = nextTruncated
+            }
+        }
     }
 
     private func validateExpansion(
@@ -971,6 +1001,8 @@ final class FileBrowserTabController {
         #endif
         var rows: [FileTreeRowModel] = []
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespaces)
+        // Hoist O(subTabs) lookup once outside all per-row loops.
+        let selectedPath = selectedFilePath
 
         // Mode 3: flat recursive results.
         if showingRecursiveResults {
@@ -984,7 +1016,7 @@ final class FileBrowserTabController {
                     id: "result:" + node.path,
                     kind: .node(node),
                     depth: 0,
-                    isSelected: selectedFilePath == node.path,
+                    isSelected: selectedPath == node.path,
                     isExpanded: false,
                     status: fileStatusByPath[node.path],
                     symlinkError: symlinkErrorsByPath[node.path]))
@@ -1004,7 +1036,7 @@ final class FileBrowserTabController {
                         id: node.path,
                         kind: .node(node),
                         depth: depth,
-                        isSelected: selectedFilePath == node.path,
+                        isSelected: selectedPath == node.path,
                         isExpanded: isExp,
                         status: fileStatusByPath[node.path],
                         symlinkError: symlinkErrorsByPath[node.path]))
@@ -1032,7 +1064,7 @@ final class FileBrowserTabController {
                     id: node.path,
                     kind: .node(node),
                     depth: depth,
-                    isSelected: selectedFilePath == node.path,
+                    isSelected: selectedPath == node.path,
                     isExpanded: expanded,
                     status: fileStatusByPath[node.path],
                     symlinkError: symlinkErrorsByPath[node.path]
@@ -1132,7 +1164,9 @@ final class FileBrowserTabController {
             // the porcelain parser, so a simple prefix join is sufficient.
             byPath[prefix + rel] = st
         }
-        fileStatusByPath = byPath
+        if fileStatusByPath != byPath {
+            fileStatusByPath = byPath
+        }
     }
 
     /// Re-pulls hunks for the active sub-tab's file. No-op when no service /
@@ -1140,7 +1174,8 @@ final class FileBrowserTabController {
     func refreshDiffForActive() async {
         guard let svc = gitDiffService, let root = repoRoot,
               let path = activeSubTab?.path else { return }
-        if let h = try? await svc.diffHunks(forFile: path, repoRoot: root) {
+        if let h = try? await svc.diffHunks(forFile: path, repoRoot: root),
+           diffHunksByPath[path] != h {
             diffHunksByPath[path] = h
         }
     }
@@ -1223,6 +1258,8 @@ final class FileBrowserTabController {
         liveBufferByTab[id] = nil
         pendingLargeFileMeta[id] = nil
         subTabs.remove(at: idx)
+        let index = wordIndex
+        Task { await index.remove(bufferID: id) }
         if wasActive {
             if idx < subTabs.count {
                 activeSubTabID = subTabs[idx].id
@@ -1518,7 +1555,9 @@ final class FileBrowserTabController {
             return
         }
         let content = liveBufferByTab[id] ?? opened
-        let data = content.data(using: encoding) ?? Data()
+        let data = await Task.detached(priority: .userInitiated) {
+            content.data(using: encoding) ?? Data()
+        }.value
         try await dataSource.writeFile(path, data: data)
         // The write above suspends this task; the user can keep typing while
         // it's in flight, which advances `liveBufferByTab[id]` past `content`.

@@ -6,8 +6,19 @@ import SwiftUI
 
 enum MarkdownDocumentMetrics {
     static func logicalLineCount(in content: String) -> Int {
-        max(1, content.split(separator: "\n", omittingEmptySubsequences: false).count)
+        var count = 1
+        for byte in content.utf8 where byte == 0x0A {
+            count += 1
+        }
+        return count
     }
+}
+
+/// Non-observable reference box holding the in-flight debounce task so
+/// rescheduling on every keystroke does not invalidate `DocumentViewerView.body`.
+private final class DebounceTaskBox {
+    var task: Task<Void, Never>?
+    deinit { task?.cancel() }
 }
 
 struct DebouncedDocumentUpdate: Equatable {
@@ -48,9 +59,9 @@ struct DocumentViewerView: View {
     /// side is not re-rendered on every keystroke.
     @State private var debouncedContent: String
 
-    /// Held reference to the in-flight debounce task so it can be cancelled when
-    /// new content arrives before the delay elapses.
-    @State private var debounceTask: Task<Void, Never>?
+    /// Held reference to the in-flight debounce task outside SwiftUI `@State`
+    /// change tracking so typing never invalidates `DocumentViewerView.body`.
+    @State private var debounceBox = DebounceTaskBox()
 
     /// Shared only by the Markdown source/render pair while Split mode is
     /// visible. The single-pane modes deliberately receive nil.
@@ -101,8 +112,8 @@ struct DocumentViewerView: View {
     }
 
     private func scheduleDebouncedUpdate(to newValue: String) {
-        debounceTask?.cancel()
-        debounceTask = Task {
+        debounceBox.task?.cancel()
+        debounceBox.task = Task {
             try? await Task.sleep(nanoseconds: 300_000_000) // 300 ms
             guard !Task.isCancelled else { return }
             await MainActor.run {

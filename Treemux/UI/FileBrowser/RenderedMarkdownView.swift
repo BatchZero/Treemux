@@ -291,10 +291,20 @@ struct MarkdownRenderSyncState {
         let semanticLineBeforeReplacement = settlementState.desiredTarget?.sourceLine
             ?? semanticIntent?.sourceLine
             ?? currentSemanticLine()
-        let candidate = makeMap(positions: positions)
-        let changed = candidate != map || positions != latestPositions
-        latestPositions = positions
-        map = candidate
+        // Reuse the existing map when positions did not change so repeated
+        // preference deliveries avoid rebuilding and canonicalizing anchors.
+        let candidate: MarkdownRenderSourceMap
+        let changed: Bool
+        if let existingMap = map, positions == latestPositions {
+            candidate = existingMap
+            changed = false
+        } else {
+            let built = makeMap(positions: positions)
+            changed = built != map || positions != latestPositions
+            candidate = built
+            latestPositions = positions
+            map = built
+        }
         if changed {
             advanceLayoutGeneration()
         }
@@ -651,7 +661,7 @@ struct MarkdownRenderSyncState {
 @MainActor
 final class MarkdownRenderCache {
     private var parsed: (source: String, content: MarkdownContent)?
-    private var highlighter: (colors: [String: String], font: Font, value: MarkdownCodeSyntaxHighlighter)?
+    private var highlighter: (themeID: String, colors: [String: String], font: Font, value: MarkdownCodeSyntaxHighlighter)?
 
     #if DEBUG
     /// Test seams: real cmark parses (cache misses) per cache and across the
@@ -683,6 +693,9 @@ final class MarkdownRenderCache {
     /// The highlighter itself keeps the finished results, so a rebuilt Markdown
     /// subtree (new document revision) re-highlights only blocks that changed.
     func codeHighlighter(for theme: Theme, font: Font) -> MarkdownCodeSyntaxHighlighter {
+        if let highlighter, highlighter.themeID == theme.id, highlighter.font == font {
+            return highlighter.value
+        }
         let colors = CodeHighlightTheme.resolvedHex(ansi: theme.terminal.ansi, ui: theme.ui)
         if let highlighter, highlighter.colors == colors, highlighter.font == font {
             return highlighter.value
@@ -690,8 +703,27 @@ final class MarkdownRenderCache {
         let value = MarkdownCodeSyntaxHighlighter(
             captureColors: colors.mapValues { Color(hex: $0) },
             font: font)
-        highlighter = (colors, font, value)
+        highlighter = (theme.id, colors, font, value)
         return value
+    }
+}
+
+/// Non-observable reference box for scroll-sync runtime state so high-frequency
+/// scroll geometry / settlement updates never trigger redundant SwiftUI `body` passes.
+@MainActor
+private final class MarkdownRenderSyncBox {
+    var state: MarkdownRenderSyncState
+    var settlementTask: Task<Void, Never>?
+
+    init(documentRevision: Int, lineCount: Int) {
+        self.state = MarkdownRenderSyncState(
+            documentRevision: documentRevision,
+            lineCount: lineCount
+        )
+    }
+
+    deinit {
+        settlementTask?.cancel()
     }
 }
 
@@ -713,14 +745,13 @@ struct RenderedMarkdownView: View {
     let scrollSync: ScrollSync?
     @State private var renderCache = MarkdownRenderCache()
     @State private var scrollPosition = ScrollPosition()
-    @State private var renderSyncState: MarkdownRenderSyncState
-    @State private var settlementTask: Task<Void, Never>?
+    @State private var syncBox: MarkdownRenderSyncBox
     @State private var consumerToken: ScrollSync.ConsumerToken
 
     init(content: String, scrollSync: ScrollSync? = nil) {
         self.content = content
         self.scrollSync = scrollSync
-        _renderSyncState = State(initialValue: MarkdownRenderSyncState(
+        _syncBox = State(initialValue: MarkdownRenderSyncBox(
             documentRevision: scrollSync?.documentRevision ?? 0,
             lineCount: scrollSync?.lineCount ?? 0
         ))
@@ -761,7 +792,7 @@ struct RenderedMarkdownView: View {
             ) else {
                 return
             }
-            consume(renderSyncState.reduce(
+            consume(syncBox.state.reduce(
                 .sourceCommand(command),
                 sync: scrollSync,
                 consumer: consumerToken
@@ -769,7 +800,7 @@ struct RenderedMarkdownView: View {
         }
         .onPreferenceChange(MarkdownSourcePositionPreferenceKey.self) { positions in
             guard let scrollSync else { return }
-            consume(renderSyncState.reduce(
+            consume(syncBox.state.reduce(
                 .positionsChanged(
                     positions,
                     documentRevision: scrollSync.documentRevision
@@ -782,13 +813,13 @@ struct RenderedMarkdownView: View {
             guard let scrollSync else { return }
             if newPhase == .interacting {
                 cancelSettlementTask()
-                consume(renderSyncState.reduce(
+                consume(syncBox.state.reduce(
                     .interactionBegan,
                     sync: scrollSync,
                     consumer: consumerToken
                 ))
             } else if !newPhase.isScrolling {
-                consume(renderSyncState.reduce(
+                consume(syncBox.state.reduce(
                     .interactionEnded,
                     sync: scrollSync,
                     consumer: consumerToken
@@ -809,7 +840,7 @@ struct RenderedMarkdownView: View {
             )
         } action: { _, geometry in
             guard let scrollSync else { return }
-            consume(renderSyncState.reduce(
+            consume(syncBox.state.reduce(
                 .geometryChanged(geometry),
                 sync: scrollSync,
                 consumer: consumerToken
@@ -820,7 +851,7 @@ struct RenderedMarkdownView: View {
                   let command = scrollSync.latestCommand else {
                 return
             }
-            consume(renderSyncState.reduce(
+            consume(syncBox.state.reduce(
                 .sourceCommand(command),
                 sync: scrollSync,
                 consumer: consumerToken
@@ -829,7 +860,7 @@ struct RenderedMarkdownView: View {
         .onChange(of: scrollSync?.documentRevision) { _, newRevision in
             guard let scrollSync, let newRevision else { return }
             cancelSettlementTask()
-            consume(renderSyncState.reduce(
+            consume(syncBox.state.reduce(
                 .documentRevisionChanged(newRevision, lineCount: scrollSync.lineCount),
                 sync: scrollSync,
                 consumer: consumerToken
@@ -866,7 +897,7 @@ struct RenderedMarkdownView: View {
 
     private func applyRenderY(_ targetY: CGFloat, commandID: UInt64) {
         restartSettlement(commandID: commandID)
-        guard let liveY = renderSyncState.geometry?.offsetY,
+        guard let liveY = syncBox.state.geometry?.offsetY,
               abs(liveY - targetY) > 0.5 else {
             return
         }
@@ -874,35 +905,35 @@ struct RenderedMarkdownView: View {
     }
 
     private func restartSettlement(commandID: UInt64) {
-        settlementTask?.cancel()
-        let ticket = renderSyncState.armSettlement(commandID: commandID)
-        settlementTask = Task { @MainActor in
+        syncBox.settlementTask?.cancel()
+        let ticket = syncBox.state.armSettlement(commandID: commandID)
+        syncBox.settlementTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: Self.settlingDelayNanoseconds)
             } catch {
                 return
             }
             guard let scrollSync,
-                  renderSyncState.finishSettlement(
+                  syncBox.state.finishSettlement(
                     ticket,
                     sync: scrollSync,
                     consumer: consumerToken
                   ) else {
                 return
             }
-            settlementTask = nil
+            syncBox.settlementTask = nil
         }
     }
 
     private func cancelSettlementTask() {
-        settlementTask?.cancel()
-        settlementTask = nil
+        syncBox.settlementTask?.cancel()
+        syncBox.settlementTask = nil
     }
 
     private func finishOwnedSettlement() {
         cancelSettlementTask()
         guard let scrollSync else { return }
-        renderSyncState.finishOwnedSettlement(sync: scrollSync)
+        syncBox.state.finishOwnedSettlement(sync: scrollSync)
     }
 }
 

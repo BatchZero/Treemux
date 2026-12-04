@@ -54,10 +54,24 @@ enum ProcessTree {
 
     /// Returns all descendant PIDs of `rootPID` (not including `rootPID` itself).
     static func descendants(of rootPID: pid_t) -> Set<pid_t> {
-        let all = allProcesses()
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0,
+              size > 0 else { return [] }
+
+        let count = size / MemoryLayout<kinfo_proc>.stride + 16
+        var procList = [kinfo_proc](repeating: kinfo_proc(), count: count)
+        size = count * MemoryLayout<kinfo_proc>.stride
+
+        guard sysctl(&mib, UInt32(mib.count), &procList, &size, nil, 0) == 0 else { return [] }
+
+        let actualCount = size / MemoryLayout<kinfo_proc>.stride
         var children: [pid_t: [pid_t]] = [:]
-        for entry in all {
-            children[entry.parentPID, default: []].append(entry.pid)
+        children.reserveCapacity(actualCount / 4)
+        for i in 0..<actualCount {
+            let kp = procList[i]
+            children[kp.kp_eproc.e_ppid, default: []].append(kp.kp_proc.p_pid)
         }
 
         var result = Set<pid_t>()
@@ -67,7 +81,9 @@ enum ProcessTree {
             let pid = queue[idx]
             idx += 1
             guard result.insert(pid).inserted else { continue }
-            queue.append(contentsOf: children[pid] ?? [])
+            if let next = children[pid] {
+                queue.append(contentsOf: next)
+            }
         }
         return result
     }
@@ -92,7 +108,9 @@ enum ProcessTree {
     /// Reads exec path + argv + environment of a process using KERN_PROCARGS2.
     /// Returns nil if the process cannot be read (SIP-protected platform
     /// binaries such as `/bin/zsh` hide their arguments from non-root callers).
-    static func processArguments(pid: pid_t) -> ProcessArguments? {
+    /// When `environmentKeys` is non-nil, only matching keys are decoded from
+    /// the raw kernel buffer, avoiding hundreds of unneeded String allocations.
+    static func processArguments(pid: pid_t, environmentKeys: Set<String>? = nil) -> ProcessArguments? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
 
@@ -112,18 +130,19 @@ enum ProcessTree {
         // Read exec_path
         let execStart = offset
         while offset < size, buffer[offset] != 0 { offset += 1 }
-        let execPath = String(bytes: buffer[execStart..<offset], encoding: .utf8) ?? ""
+        let execPath = String(decoding: buffer[execStart..<offset], as: UTF8.self)
         // Skip trailing NULLs after exec_path
         while offset < size, buffer[offset] == 0 { offset += 1 }
 
         // Read argv[0..argc-1]
         var arguments: [String] = []
+        if argc > 0 { arguments.reserveCapacity(Int(argc)) }
         var argsSeen: Int32 = 0
         while offset < size, argsSeen < argc {
             let start = offset
             while offset < size, buffer[offset] != 0 { offset += 1 }
-            if offset > start, let arg = String(bytes: buffer[start..<offset], encoding: .utf8) {
-                arguments.append(arg)
+            if offset > start {
+                arguments.append(String(decoding: buffer[start..<offset], as: UTF8.self))
             }
             offset += 1
             argsSeen += 1
@@ -131,18 +150,114 @@ enum ProcessTree {
 
         // Parse environment variables
         var env: [String: String] = [:]
-        while offset < size {
-            let start = offset
-            while offset < size, buffer[offset] != 0 { offset += 1 }
-            if offset > start,
-               let entry = String(bytes: buffer[start..<offset], encoding: .utf8),
-               let eqIdx = entry.firstIndex(of: "=") {
-                env[String(entry[..<eqIdx])] = String(entry[entry.index(after: eqIdx)...])
+        if let filterKeys = environmentKeys {
+            guard !filterKeys.isEmpty else {
+                return ProcessArguments(execPath: execPath, arguments: arguments, environment: env)
             }
-            offset += 1
+            let rawKeys: [(String, [UInt8])] = filterKeys.map { ($0, Array($0.utf8)) }
+            let maxKeyLen = rawKeys.reduce(0) { max($0, $1.1.count) }
+            while offset < size {
+                let start = offset
+                var eqOffset = -1
+                while offset < size, buffer[offset] != 0 {
+                    if eqOffset < 0 && buffer[offset] == 0x3D { // '='
+                        eqOffset = offset
+                    }
+                    offset += 1
+                }
+                if eqOffset > start {
+                    let keyLen = eqOffset - start
+                    if keyLen <= maxKeyLen {
+                        for (keyName, keyBytes) in rawKeys where keyBytes.count == keyLen {
+                            var matched = true
+                            for i in 0..<keyLen where buffer[start + i] != keyBytes[i] {
+                                matched = false
+                                break
+                            }
+                            if matched {
+                                env[keyName] = String(decoding: buffer[(eqOffset + 1)..<offset], as: UTF8.self)
+                                break
+                            }
+                        }
+                    }
+                }
+                offset += 1
+            }
+        } else {
+            while offset < size {
+                let start = offset
+                var eqOffset = -1
+                while offset < size, buffer[offset] != 0 {
+                    if eqOffset < 0 && buffer[offset] == 0x3D { // '='
+                        eqOffset = offset
+                    }
+                    offset += 1
+                }
+                if eqOffset > start {
+                    let key = String(decoding: buffer[start..<eqOffset], as: UTF8.self)
+                    let value = String(decoding: buffer[(eqOffset + 1)..<offset], as: UTF8.self)
+                    env[key] = value
+                }
+                offset += 1
+            }
         }
 
         return ProcessArguments(execPath: execPath, arguments: arguments, environment: env)
+    }
+
+    /// Fast single-key environment lookup via `KERN_PROCARGS2` without decoding
+    /// `exec_path`, `argv`, or unrelated environment entries.
+    static func processEnvironmentValue(pid: pid_t, key: String) -> String? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0,
+              size > MemoryLayout<Int32>.size else { return nil }
+
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0 else { return nil }
+
+        let argc = buffer.withUnsafeBufferPointer { buf in
+            buf.baseAddress!.withMemoryRebound(to: Int32.self, capacity: 1) { $0.pointee }
+        }
+
+        var offset = MemoryLayout<Int32>.size
+        // Skip exec_path and padding NULLs.
+        while offset < size, buffer[offset] != 0 { offset += 1 }
+        while offset < size, buffer[offset] == 0 { offset += 1 }
+
+        // Skip argv[0..argc-1].
+        var argsSeen: Int32 = 0
+        while offset < size, argsSeen < argc {
+            while offset < size, buffer[offset] != 0 { offset += 1 }
+            offset += 1
+            argsSeen += 1
+        }
+
+        let targetBytes = Array(key.utf8)
+        let targetLen = targetBytes.count
+        while offset < size {
+            let start = offset
+            var eqOffset = -1
+            while offset < size, buffer[offset] != 0 {
+                if eqOffset < 0 && buffer[offset] == 0x3D {
+                    eqOffset = offset
+                }
+                offset += 1
+            }
+            if eqOffset - start == targetLen {
+                var matched = true
+                for i in 0..<targetLen where buffer[start + i] != targetBytes[i] {
+                    matched = false
+                    break
+                }
+                if matched {
+                    return String(decoding: buffer[(eqOffset + 1)..<offset], as: UTF8.self)
+                }
+            }
+            offset += 1
+        }
+        return nil
     }
 
     /// Executable path of a live process via `proc_pidpath` (libproc). Works
@@ -150,10 +265,12 @@ enum ProcessTree {
     static func executablePath(pid: pid_t) -> String? {
         // PROC_PIDPATHINFO_MAXSIZE == 4 * MAXPATHLEN (the macro is not
         // imported into Swift, so spell it out).
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
-        return String(cString: buffer)
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 4 * Int(MAXPATHLEN)) { buf in
+            guard let base = buf.baseAddress else { return nil }
+            let length = proc_pidpath(pid, base, UInt32(buf.count))
+            guard length > 0 else { return nil }
+            return String(cString: base)
+        }
     }
 
     // MARK: - Descendant lookup
@@ -165,8 +282,7 @@ enum ProcessTree {
         envValue: String
     ) -> pid_t? {
         for pid in descendants(of: rootPID) {
-            if let env = processEnvironment(pid: pid),
-               env[envKey] == envValue {
+            if processEnvironmentValue(pid: pid, key: envKey) == envValue {
                 return pid
             }
         }

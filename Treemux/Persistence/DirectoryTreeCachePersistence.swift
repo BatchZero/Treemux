@@ -22,7 +22,6 @@ struct DirectoryTreeCachePersistence {
         let dir = cacheDirectoryURL()
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(snapshot)
         try data.write(to: fileURL(identity: identity, rootPath: snapshot.rootPath), options: .atomic)
     }

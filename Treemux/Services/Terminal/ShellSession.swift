@@ -267,6 +267,11 @@ final class ShellSession: Identifiable {
         let previousUnread = activity.hasUnreadAttention
         let previousBell = activity.bellPending
 
+        // Mutate a local copy and only assign back when the value changed so
+        // no-op events (e.g. normal keystrokes, idle spinner ticks) never fire
+        // `@Observable` invalidations on `TerminalPaneView` / `WorkspaceTabBarView`.
+        var next = activity
+
         // Refresh visibility/focus before applying the event so notifications
         // never read a stale 1-second poll snapshot when the user just switched
         // tabs or apps.
@@ -275,12 +280,15 @@ final class ShellSession: Identifiable {
         } else if let ghostty = surfaceController as? TreemuxGhosttyController {
             let visible = ghostty.isViewVisibleOnScreen
             let active = NSApp.isActive
-            if visible != activity.isPaneVisible || active != activity.isAppActive {
-                _ = activity.apply(.contextChanged(isPaneVisible: visible, isAppActive: active))
+            if visible != next.isPaneVisible || active != next.isAppActive {
+                _ = next.apply(.contextChanged(isPaneVisible: visible, isAppActive: active))
             }
         }
 
-        let requests = activity.apply(event)
+        let requests = next.apply(event)
+        if next != activity {
+            activity = next
+        }
         AgentActivityCoordinator.shared.submit(requests, from: self)
         if activity.status != previousStatus
             || activity.tool != previousTool
@@ -293,7 +301,11 @@ final class ShellSession: Identifiable {
     /// Called when the pane was revealed (notification tap): everything the
     /// user is now looking at counts as seen.
     func markAttentionViewed() {
-        activity.markViewed(at: Date())
+        var next = activity
+        next.markViewed(at: Date())
+        if next != activity {
+            activity = next
+        }
         AgentActivityCoordinator.shared.resetRateLimit(for: id)
         AgentActivityCoordinator.shared.sessionActivityDidChange()
     }
@@ -338,9 +350,14 @@ final class ShellSession: Identifiable {
         )
 
         if plan.pollForegroundProcess {
-            let foreground = ghostty.foregroundProcess()
-            if foreground != activity.foregroundProcess {
-                applyActivity(.foregroundProcessChanged(foreground))
+            let currentPID = ghostty.foregroundPID
+            // Skip repeated KERN_PROCARGS2 sysctls when the foreground PID is
+            // unchanged and already snapshotted.
+            if currentPID != activity.foregroundProcess?.pid {
+                let foreground = currentPID.flatMap { ForegroundProcessInspector.snapshot(pid: $0) }
+                if foreground != activity.foregroundProcess {
+                    applyActivity(.foregroundProcessChanged(foreground))
+                }
             }
         }
 
@@ -808,7 +825,9 @@ final class ShellSession: Identifiable {
     }
 
     func setFocused(_ isFocused: Bool) {
-        isFocusedInWorkspace = isFocused
+        if isFocusedInWorkspace != isFocused {
+            isFocusedInWorkspace = isFocused
+        }
         surfaceController.setFocused(isFocused)
     }
 
@@ -1047,7 +1066,9 @@ final class ShellSession: Identifiable {
 
     /// Discovers this pane's shell PID by searching the process tree for a descendant
     /// of the app process whose environment contains our TREEMUX_PANE_ID.
-    private static func defaultShellPIDResolver(paneID: String) async -> Int32? {
+    /// Marked `nonisolated` so `sysctl(KERN_PROC_ALL)` / `KERN_PROCARGS2` scans
+    /// never execute on `@MainActor`.
+    nonisolated private static func defaultShellPIDResolver(paneID: String) async -> Int32? {
         let appPID = ProcessInfo.processInfo.processIdentifier
         let maxAttempts = 10   // 10 × 200ms = 2s
         for _ in 0..<maxAttempts {
@@ -1109,7 +1130,11 @@ final class ShellSession: Identifiable {
 
         reattachTask = Task { [weak self] in
             guard let self else { return }
-            let reason = AttachLog.lastExit(of: sessionID, in: SessionDaemonController.shared.attachLogURL)?.fields["reason"]
+            let attachLogURL = SessionDaemonController.shared.attachLogURL
+            let reason = await Task.detached(priority: .utility) {
+                AttachLog.lastExit(of: sessionID, in: attachLogURL)?.fields["reason"]
+            }.value
+            guard !Task.isCancelled, self.daemonSessionID == sessionID else { return }
             self.lastAttachExitReason = reason
             SessionDaemonController.log.info("pane \(self.id): attach client of session \(sessionID) went away (code \(attachExitCode.map(String.init) ?? "nil"), reason \(reason ?? "unknown")); attempt \(self.reattachAttempt + 1)")
             let liveness = await SessionDaemonController.shared.sessionLiveness(sessionID)

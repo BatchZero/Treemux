@@ -97,7 +97,9 @@ final class WorkspaceStore {
     /// Wires every workspace model's state-persistence and layout preference hooks.
     func wireWorkspacePersistence() {
         for workspace in workspaces {
-            workspace.persistRequest = { [weak self] in self?.saveWorkspaceState() }
+            // Tab/pane persistence snapshots never change workspace membership,
+            // icons, or remote grouping, so skip nuking sidebar caches.
+            workspace.persistRequest = { [weak self] in self?.saveWorkspaceState(structureChanged: false) }
             workspace.autobalanceSplitsProvider = { [weak self] in
                 self?.settings.autobalanceSplits ?? true
             }
@@ -176,6 +178,11 @@ final class WorkspaceStore {
     /// Reentry guard for `refreshAllRemoteWorkspaces`. Drops overlapping
     /// triggers (e.g. timer firing while a window-focus refresh is in flight).
     @ObservationIgnored private var isRefreshingRemotes = false
+
+    /// Cooldown for window-focus-triggered remote refreshes so closing sheets,
+    /// alerts, or toggling between main and detached windows doesn't fire SSH storms.
+    private static let remoteFocusRefreshCooldown: TimeInterval = 10
+    @ObservationIgnored private var lastRemoteRefreshAt: Date?
 
     /// Local repository discovery started while loading persisted state.
     /// Detached worktree refs cannot be validated until this task completes,
@@ -408,7 +415,7 @@ final class WorkspaceStore {
 
     func selectWorkspace(_ id: UUID) {
         selectedWorkspaceID = id
-        saveWorkspaceState()
+        saveWorkspaceState(structureChanged: false)
     }
 
     /// Brings back a closed pane or tab through `ClosedPaneHistory`, selecting
@@ -681,23 +688,20 @@ final class WorkspaceStore {
         let snapshot: RepositorySnapshot
         do {
             if let root = workspace.repositoryRoot {
-                snapshot = try await gitService.inspectRepository(at: root)
+                snapshot = try await gitService.inspectMetadata(at: root)
             } else if let sshTarget = workspace.sshTarget, let remotePath = sshTarget.remotePath {
-                snapshot = try await gitService.inspectRepository(remotePath: remotePath, sshTarget: sshTarget)
+                snapshot = try await gitService.inspectMetadata(remotePath: remotePath, sshTarget: sshTarget)
             } else {
                 return
             }
             let previousWorktreeIDs = Set(workspace.worktrees.map { $0.id })
             let sidebarChanged = applyRepositorySnapshot(snapshot, to: workspace)
-            // Merge order (git order with preserved IDs), as before sorting.
-            let merged = snapshot.worktrees.map { newWT in
-                workspace.worktrees.first(where: { $0.path == newWT.path }) ?? newWT
-            }
+            let updatedWorktrees = workspace.worktrees
 
             // If selected worktree was removed, fall back to workspace selection
             if let selID = selectedWorkspaceID,
                previousWorktreeIDs.contains(selID),
-               !merged.contains(where: { $0.id == selID }) {
+               !updatedWorktrees.contains(where: { $0.id == selID }) {
                 selectedWorkspaceID = workspace.id
             }
 
@@ -707,11 +711,11 @@ final class WorkspaceStore {
             // an empty worktree list means git failed, not that all worktrees
             // were removed. Without this guard, every 30-second remote refresh
             // would terminate and recreate all sessions for non-git workspaces.
-            let currentWorktreePaths = Set(merged.map { $0.path.path })
+            let currentWorktreePaths = Set(updatedWorktrees.map { $0.path.path })
             let activePathBeforeCleanup = workspace.activeWorktreePath
             if !currentWorktreePaths.isEmpty {
-                let fallbackPath = merged.first(where: { $0.isMainWorktree })?.path.path
-                    ?? merged.first?.path.path
+                let fallbackPath = updatedWorktrees.first(where: { $0.isMainWorktree })?.path.path
+                    ?? updatedWorktrees.first?.path.path
                     ?? workspace.repositoryRoot?.path
                     ?? workspace.sshTarget?.remotePath
                     ?? ""
@@ -724,14 +728,14 @@ final class WorkspaceStore {
             // "current" badge) even when git reported no visible change.
             let activeWorktreeMoved = workspace.activeWorktreePath != activePathBeforeCleanup
 
-            // Re-establish watchers so newly added worktrees get their own
-            // observers and removed worktrees have their stale handles cleaned up.
-            // `watch(workspace:)` is idempotent (stops existing watchers first).
-            metadataWatcher.watch(workspace: workspace) { [weak self] workspaceID in
-                Task { @MainActor [weak self] in
-                    guard let self,
-                          let ws = self.workspaces.first(where: { $0.id == workspaceID }) else { return }
-                    await self.refreshWorkspace(ws)
+            // Only local repositories have local `.git` metadata to watch.
+            if workspace.repositoryRoot != nil {
+                metadataWatcher.watch(workspace: workspace) { [weak self] workspaceID in
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              let ws = self.workspaces.first(where: { $0.id == workspaceID }) else { return }
+                        await self.refreshWorkspace(ws)
+                    }
                 }
             }
 
@@ -763,10 +767,16 @@ final class WorkspaceStore {
             sidebarChanged = true
         }
 
-        // Merge worktrees: preserve IDs for paths that still exist
+        // Merge worktrees in O(W) via path index instead of O(W^2) linear scans.
+        var existingByPath: [URL: WorktreeModel] = [:]
+        existingByPath.reserveCapacity(workspace.worktrees.count)
+        for existing in workspace.worktrees {
+            existingByPath[existing.path] = existing
+        }
         var merged: [WorktreeModel] = []
+        merged.reserveCapacity(snapshot.worktrees.count)
         for newWT in snapshot.worktrees {
-            if let existing = workspace.worktrees.first(where: { $0.path == newWT.path }) {
+            if let existing = existingByPath[newWT.path] {
                 merged.append(WorktreeModel(
                     id: existing.id,
                     path: newWT.path,
@@ -778,11 +788,16 @@ final class WorkspaceStore {
                 merged.append(newWT)
             }
         }
-        // Sort worktrees by persisted display order
+        // Sort worktrees by persisted display order in O(W log W) using an index table.
         if !workspace.worktreeOrder.isEmpty {
+            var orderIndex: [String: Int] = [:]
+            orderIndex.reserveCapacity(workspace.worktreeOrder.count)
+            for (idx, path) in workspace.worktreeOrder.enumerated() where orderIndex[path] == nil {
+                orderIndex[path] = idx
+            }
             merged.sort { a, b in
-                let indexA = workspace.worktreeOrder.firstIndex(of: a.path.path) ?? Int.max
-                let indexB = workspace.worktreeOrder.firstIndex(of: b.path.path) ?? Int.max
+                let indexA = orderIndex[a.path.path] ?? Int.max
+                let indexB = orderIndex[b.path.path] ?? Int.max
                 return indexA < indexB
             }
         }
@@ -823,7 +838,7 @@ final class WorkspaceStore {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.refreshAllRemoteWorkspaces()
+                await self?.refreshAllRemoteWorkspaces(respectingFocusCooldown: true)
             }
         }
     }
@@ -831,14 +846,22 @@ final class WorkspaceStore {
     /// Refreshes every SSH-backed workspace concurrently. No-op for local
     /// workspaces. Reentry-guarded so overlapping triggers (timer + window
     /// focus, or back-to-back) don't stack SSH connections.
-    private func refreshAllRemoteWorkspaces() async {
+    private func refreshAllRemoteWorkspaces(respectingFocusCooldown: Bool = false) async {
         guard !isRefreshingRemotes else { return }
+        if respectingFocusCooldown,
+           let last = lastRemoteRefreshAt,
+           Date().timeIntervalSince(last) < Self.remoteFocusRefreshCooldown {
+            return
+        }
         let ids = workspaces
             .filter { $0.sshTarget != nil && !$0.isArchived }
             .map(\.id)
         guard !ids.isEmpty else { return }
         isRefreshingRemotes = true
-        defer { isRefreshingRemotes = false }
+        defer {
+            isRefreshingRemotes = false
+            lastRemoteRefreshAt = Date()
+        }
         await refreshRemoteWorkspacesConcurrently(ids: ids) { [weak self] id in
             guard let self,
                   let workspace = self.workspaces.first(where: { $0.id == id }) else { return }
@@ -896,45 +919,41 @@ final class WorkspaceStore {
         startWatchingAll()
         terminateLeakedDaemonSessions()
 
-        // Populate local worktrees and branch info from git on launch. Remote
-        // workspaces normally stay with the periodic refresh scheduler, but a
-        // remote workspace owning a persisted detached worktree must refresh
-        // here too so restoration can validate that ref.
+        // Populate local worktrees and branch info from git on launch using
+        // bounded concurrency so cold startup and child-window restoration don't
+        // wait on serial git subprocess chains.
         initialWorkspaceRefreshTask = Task { [weak self] in
             guard let self else { return }
             let workspaceIDs = Self.initialWorkspaceIDsToRefresh(
                 workspaces: workspaces,
                 detachedNodes: detachedNodes
             )
-            for id in workspaceIDs {
-                guard let workspace = workspaces.first(where: { $0.id == id }) else { continue }
-                await refreshWorkspace(workspace)
+            await refreshRemoteWorkspacesConcurrently(ids: workspaceIDs, maxConcurrent: 6) { [weak self] id in
+                guard let self,
+                      let workspace = self.workspaces.first(where: { $0.id == id }) else { return }
+                await self.refreshWorkspace(workspace)
             }
-            // Restart watchers with full worktree paths now available
-            startWatchingAll()
         }
     }
 
-    /// Cache invalidation MUST stay synchronous here — this is the single
-    /// invalidation point for the sidebarIcon/remoteWorkspaceGroups memos
-    /// (P1a Task 9). Only snapshot building + encoding + disk IO moved to the
-    /// debounced path.
-    func saveWorkspaceState() {
-        let resolvedRemoteOrder = resolvedRemoteGroupOrderForCurrentWorkspaces()
-        let normalizedRemoteOrder = resolvedRemoteOrder.isEmpty ? nil : resolvedRemoteOrder
-        if remoteGroupOrder != normalizedRemoteOrder {
-            remoteGroupOrder = normalizedRemoteOrder
+    /// Cache invalidation MUST stay synchronous here when `structureChanged == true` —
+    /// this is the single invalidation point for the sidebarIcon/remoteWorkspaceGroups memos.
+    /// Non-structural saves (selection switches, tab/pane snapshots) pass `structureChanged: false`
+    /// so sidebar caches and detached ownership reconciliation are spared.
+    func saveWorkspaceState(structureChanged: Bool = true) {
+        if structureChanged {
+            let resolvedRemoteOrder = resolvedRemoteGroupOrderForCurrentWorkspaces()
+            let normalizedRemoteOrder = resolvedRemoteOrder.isEmpty ? nil : resolvedRemoteOrder
+            if remoteGroupOrder != normalizedRemoteOrder {
+                remoteGroupOrder = normalizedRemoteOrder
+            }
+
+            workspaceIconTable = nil
+            worktreeIconTables.removeAll()
+            remoteGroupsCache = nil
+
+            workspaceStructureDidChange?()
         }
-
-        // Invalidate derived caches: this is the aggregation point for every
-        // structural mutation to `workspaces` (add/remove/rename/icon change/
-        // reorder), so clearing here covers all of them without needing a
-        // bespoke invalidation call at each call site.
-        workspaceIconTable = nil
-        worktreeIconTables.removeAll()
-        remoteGroupsCache = nil
-
-        workspaceStructureDidChange?()
 
         stateSaver.schedule()
     }

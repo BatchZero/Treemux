@@ -53,8 +53,16 @@ struct SessionActivityState: Equatable, Sendable {
 
     var configuration: SessionActivityConfiguration = .standard
 
-    private(set) var status: AgentStatusRecord?
-    private(set) var foregroundProcess: ForegroundProcessSnapshot?
+    private(set) var status: AgentStatusRecord? {
+        didSet {
+            cachedStatusTool = status?.app.flatMap { ProgramCatalog.tool(forAppID: $0) }
+        }
+    }
+    private(set) var foregroundProcess: ForegroundProcessSnapshot? {
+        didSet {
+            cachedForegroundTool = foregroundProcess.flatMap { ProgramCatalog.identify($0) }
+        }
+    }
     private(set) var isPaneVisible: Bool
     private(set) var isAppActive: Bool
     /// Status is blocked/done/error and has not been seen yet.
@@ -63,6 +71,10 @@ struct SessionActivityState: Equatable, Sendable {
     private(set) var bellPending: Bool = false
     /// Tool inferred from the title. Lower priority than the foreground process.
     private(set) var titleTool: AgentTool?
+
+    /// Cached tool lookups so reading `tool` on hot paths (keystrokes, tab renders) is O(1).
+    private var cachedForegroundTool: AgentTool?
+    private var cachedStatusTool: AgentTool?
 
     private var titleTracker = HeuristicTracker()
     private var screenTracker = HeuristicTracker()
@@ -84,9 +96,7 @@ struct SessionActivityState: Equatable, Sendable {
     /// Identity of the tool in this pane: foreground process wins over title,
     /// falling back to the OSC 7501 `app=` identifier when neither is available.
     var tool: AgentTool? {
-        foregroundProcess.flatMap { ProgramCatalog.identify($0) }
-            ?? titleTool
-            ?? status?.app.flatMap { ProgramCatalog.tool(forAppID: $0) }
+        cachedForegroundTool ?? titleTool ?? cachedStatusTool
     }
 
     /// True once a root OSC 7501 report has been observed for the current program.

@@ -4,6 +4,7 @@
 
 import Darwin
 import Foundation
+import os
 
 final class LocalFileBrowserDataSource: FileBrowserDataSource {
     let supportsWrite = true
@@ -22,12 +23,12 @@ final class LocalFileBrowserDataSource: FileBrowserDataSource {
             let parentURL = URL(fileURLWithPath: path)
             let fm = FileManager.default
             let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
-            // Use contentsOfDirectory(at:) for resource keys but re-derive each
-            // child's path via appendingPathComponent so that symlinks in the
-            // temporary directory hierarchy (e.g. /var → /private/var on macOS)
-            // are not transparently resolved, keeping paths stable for callers.
+            // `contentsOfDirectory` prefetches all 4 keys via `getattrlistbulk`
+            // onto each `rawURL`. Read the prefetched values directly from
+            // `rawURL` while deriving the stable path from `parentURL` so we
+            // avoid an extra `lstat()` syscall per entry.
             let contents = try fm.contentsOfDirectory(at: parentURL, includingPropertiesForKeys: keys, options: [])
-            return Self.buildNodes(from: contents, parent: parentURL, make: Self.makeNode)
+            return Self.buildNodesFromPrefetched(contents, parent: parentURL)
         }
     }
 
@@ -139,54 +140,53 @@ final class LocalFileBrowserDataSource: FileBrowserDataSource {
     private static let searchMaxVisited = 50_000
 
     func searchNames(root: String, query: String, maxResults: Int, includeHidden: Bool) async throws -> [FileNode] {
-        try await runOnSearchQueue {
-            let fm = FileManager.default
-            let rootURL = URL(fileURLWithPath: root)
-            guard let enumerator = fm.enumerator(
-                at: rootURL,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: []) else { return [] }
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await runOnSearchQueue {
+                let fm = FileManager.default
+                let rootURL = URL(fileURLWithPath: root)
+                guard let enumerator = fm.enumerator(
+                    at: rootURL,
+                    includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                    options: []) else { return [] }
 
-            var results: [FileNode] = []
-            var visited = 0
-            for case let url as URL in enumerator {
-                visited += 1
-                if visited >= Self.searchMaxVisited { break }
+                var results: [FileNode] = []
+                var visited = 0
+                for case let url as URL in enumerator {
+                    if visited & 63 == 0, cancelled.withLock({ $0 }) {
+                        throw CancellationError()
+                    }
+                    visited += 1
+                    if visited >= Self.searchMaxVisited { break }
 
-                // `level` is 1 for direct children of rootURL. Once we're at
-                // or beyond the depth bound, stop descending further (but
-                // still consider the current entry itself for a match).
-                if enumerator.level >= Self.searchMaxDepth {
-                    enumerator.skipDescendants()
+                    // `level` is 1 for direct children of rootURL. Once we're at
+                    // or beyond the depth bound, stop descending further (but
+                    // still consider the current entry itself for a match).
+                    if enumerator.level >= Self.searchMaxDepth {
+                        enumerator.skipDescendants()
+                    }
+
+                    let name = url.lastPathComponent
+
+                    // Prune hidden directories during the walk itself, and only
+                    // read `isDirectoryKey` when we actually encounter a hidden entry.
+                    if !includeHidden && name.hasPrefix(".") {
+                        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                        if isDir { enumerator.skipDescendants() }
+                        continue
+                    }
+
+                    guard name.range(of: query, options: [.caseInsensitive]) != nil else { continue }
+
+                    // Classify symlinks the same way `makeNode` does.
+                    guard let node = try? Self.makeNode(from: url) else { continue }
+                    results.append(node)
+                    if results.count >= maxResults { break }
                 }
-
-                let name = url.lastPathComponent
-                let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-
-                // FIX I1: prune hidden directories during the walk itself —
-                // not just filter the leaf name after the fact. The tree UI
-                // can only ever show a hidden directory's contents when
-                // "Show Hidden Files" is on, so descending into one and
-                // returning a non-hidden leaf underneath it (e.g.
-                // `.git/config`) would surface a result the tree can never
-                // navigate to.
-                if !includeHidden && name.hasPrefix(".") {
-                    if isDir { enumerator.skipDescendants() }
-                    continue
-                }
-
-                guard name.range(of: query, options: [.caseInsensitive]) != nil else { continue }
-
-                // FIX M1: classify symlinks the same way `makeNode` does —
-                // `.isDirectoryKey` reflects the LINK, not its target, so a
-                // symlink-to-directory would otherwise come back as `.file`
-                // and get routed to `openInTree` (read-as-file → error tab)
-                // instead of `revealInTree`.
-                guard let node = try? Self.makeNode(from: url) else { continue }
-                results.append(node)
-                if results.count >= maxResults { break }
+                return results
             }
-            return results
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 
@@ -211,23 +211,39 @@ final class LocalFileBrowserDataSource: FileBrowserDataSource {
         .sorted(by: naturalOrder)
     }
 
+    private static func buildNodesFromPrefetched(
+        _ rawURLs: [URL],
+        parent: URL
+    ) -> [FileNode] {
+        rawURLs.compactMap { rawURL -> FileNode? in
+            let name = rawURL.lastPathComponent
+            let stableURL = parent.appendingPathComponent(name)
+            return try? makeNode(from: rawURL, stableURL: stableURL, name: name)
+        }
+        .sorted(by: naturalOrder)
+    }
+
     private static func makeNode(from url: URL) throws -> FileNode {
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey])
+        try makeNode(from: url, stableURL: url, name: url.lastPathComponent)
+    }
+
+    private static func makeNode(from resourceURL: URL, stableURL: URL, name: String) throws -> FileNode {
+        let values = try resourceURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey])
         let kind: FileNode.Kind
         var symlinkTargetResolution: SymlinkTargetResolution = .unresolved(reason: nil)
         if values.isSymbolicLink == true {
-            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path))
+            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: stableURL.path))
             kind = .symlink(target: target)
-            symlinkTargetResolution = resolveSymlinkTarget(linkURL: url, rawTarget: target)
+            symlinkTargetResolution = resolveSymlinkTarget(linkURL: stableURL, rawTarget: target)
         } else if values.isDirectory == true {
             kind = .directory
         } else {
             kind = .file
         }
         return FileNode(
-            id: url.path,
-            name: url.lastPathComponent,
-            path: url.path,
+            id: stableURL.path,
+            name: name,
+            path: stableURL.path,
             kind: kind,
             sizeBytes: values.fileSize.map(Int64.init),
             modifiedAt: values.contentModificationDate,

@@ -137,21 +137,51 @@ struct MarkdownRenderSourceMap: Equatable {
             uniqueRanges.append(anchor)
         }
 
-        let withoutContainers = uniqueRanges.filter { container in
-            !uniqueRanges.contains { candidate in
-                strictlyContainsSource(container, candidate)
-                    && containsGeometry(container, candidate)
-            }
-        }
-
+        // `uniqueRanges` has strictly ascending `(startLine, endLine)` pairs:
+        // a candidate strictly contained in `container` can only appear either
+        // earlier with the same `startLine` (smaller `endLine`) or later with
+        // `candidate.startLine <= container.endLine`. Scanning only that bounded
+        // window avoids O(N^2) comparisons and keeps `canonical` sorted without
+        // a redundant second sort.
         var canonical: [MarkdownRenderAnchor] = []
-        canonical.reserveCapacity(withoutContainers.count)
-        for anchor in withoutContainers.sorted(by: Self.isOrderedBefore) {
+        canonical.reserveCapacity(uniqueRanges.count)
+        let count = uniqueRanges.count
+        for i in 0..<count {
+            let container = uniqueRanges[i]
+            var isContainer = false
+
+            // Check preceding anchors with equal `startLine` (their `endLine` is strictly smaller).
+            var back = i - 1
+            while back >= 0, uniqueRanges[back].startLine == container.startLine {
+                if containsGeometry(container, uniqueRanges[back]) {
+                    isContainer = true
+                    break
+                }
+                back -= 1
+            }
+
+            if !isContainer {
+                var forward = i + 1
+                while forward < count {
+                    let candidate = uniqueRanges[forward]
+                    if candidate.startLine > container.endLine {
+                        break
+                    }
+                    if strictlyContainsSource(container, candidate)
+                        && containsGeometry(container, candidate) {
+                        isContainer = true
+                        break
+                    }
+                    forward += 1
+                }
+            }
+
+            guard !isContainer else { continue }
             if let previous = canonical.last,
-               (anchor.startLine < previous.endSourceLine || anchor.minY < previous.maxY) {
+               (container.startLine < previous.endSourceLine || container.minY < previous.maxY) {
                 continue
             }
-            canonical.append(anchor)
+            canonical.append(container)
         }
         return canonical
     }

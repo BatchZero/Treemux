@@ -13,7 +13,7 @@ struct LocalGitDiffService: GitDiffService {
     }
 
     func fileStatus(in repoRoot: String) async throws -> [String: FileStatus] {
-        let raw = try await runGit(["status", "--porcelain"], in: repoRoot)
+        let raw = try await runGit(["--no-optional-locks", "status", "--porcelain"], in: repoRoot)
         return Self.parseStatus(raw)
     }
 
