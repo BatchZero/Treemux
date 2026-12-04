@@ -2,21 +2,9 @@
 //  ButtonStyles.swift
 //  Treemux
 //
-//  The button grammar (see docs/plans/2026-12-01-visual-refresh-light-dark-design.md
-//  §5.1). Colors are read from the `ThemeManager` in the environment by the
-//  body view, so call sites never pass colors: `.buttonStyle(.primary)`.
-//
-//  Heights follow the macOS control scale (24 / 28 / 36), radii the
-//  `Radius` scale (6 for buttons, pill for the hero call-to-action). 24pt
-//  buttons do not scale on press — the system NSButton only changes its fill
-//  and a 1.2pt displacement is invisible anyway — while the hero button gets
-//  a 0.97 press scale that is dropped under Reduce Motion.
-//
-//  Every state layer (hover, pressed) is always rendered and only its
-//  opacity animates, so transitions interpolate linearly and stay cheap.
-//  Filled buttons lighten on hover and deepen on press in the light skin; in
-//  the dark skin the text color is light, so the same two overlays both
-//  lighten — which is how a bright fill reads as "pressed in" at night.
+//  Unified button grammar engineered with continuous squircle geometry,
+//  subtle 1px top-lit specular highlights, tactile press scale (Motion.press),
+//  and theme-token-driven overlays.
 //
 
 import SwiftUI
@@ -25,31 +13,50 @@ import SwiftUI
 
 struct TreemuxButtonStyle: ButtonStyle {
     enum Kind {
-        case primary       // filled accentSolid, onAccent label
-        case secondary     // raised fill, borderStrong stroke, textPrimary label
-        case ghost         // transparent, textPrimary label
-        case destructive   // transparent, danger label, dangerContainer hover
-        case hero          // pill, 36pt, filled accentSolid (empty-state CTA)
+        case primary               // filled accentSolid, pure white onAccent label
+        case secondary             // raised fill, borderStrong stroke, top bevel, textPrimary label
+        case ghost                 // transparent, textPrimary label
+        case destructive           // subtle danger label, dangerContainer hover
+        case destructiveProminent  // filled danger solid, pure white label (modal confirmations)
+        case hero                  // 36pt refined squircle CTA (empty states)
     }
 
     enum Size {
-        case regular   // 24pt
-        case large     // 28pt (sheet footers)
-        case hero      // 36pt pill
+        case compact   // 22pt (inline banners, compact bars)
+        case regular   // 26pt (toolbars, form rows)
+        case large     // 30pt (sheet footers, prominent form actions)
+        case hero      // 36pt (empty-state primary CTA)
 
         var height: CGFloat {
             switch self {
-            case .regular: return 24
-            case .large: return 28
+            case .compact: return 22
+            case .regular: return 26
+            case .large: return 30
             case .hero: return 36
             }
         }
 
         var horizontalPadding: CGFloat {
             switch self {
-            case .regular: return 10
-            case .large: return 12
-            case .hero: return 20
+            case .compact: return Spacing.p8
+            case .regular: return Spacing.p12
+            case .large: return Spacing.p16
+            case .hero: return Spacing.p20
+            }
+        }
+
+        var radius: CGFloat {
+            switch self {
+            case .compact: return Radius.xs
+            case .regular, .large: return Radius.sm
+            case .hero: return Radius.md
+            }
+        }
+
+        var font: Font {
+            switch self {
+            case .compact: return DesignFonts.callout
+            case .regular, .large, .hero: return DesignFonts.body
             }
         }
     }
@@ -67,16 +74,17 @@ extension ButtonStyle where Self == TreemuxButtonStyle {
     static var secondary: TreemuxButtonStyle { TreemuxButtonStyle(kind: .secondary) }
     static var ghost: TreemuxButtonStyle { TreemuxButtonStyle(kind: .ghost) }
     static var destructive: TreemuxButtonStyle { TreemuxButtonStyle(kind: .destructive) }
+    static var destructiveProminent: TreemuxButtonStyle { TreemuxButtonStyle(kind: .destructiveProminent) }
     static var hero: TreemuxButtonStyle { TreemuxButtonStyle(kind: .hero, size: .hero) }
 
-    static func treemux(_ kind: TreemuxButtonStyle.Kind, size: TreemuxButtonStyle.Size = .regular) -> TreemuxButtonStyle {
+    static func treemux(
+        _ kind: TreemuxButtonStyle.Kind,
+        size: TreemuxButtonStyle.Size = .regular
+    ) -> TreemuxButtonStyle {
         TreemuxButtonStyle(kind: kind, size: size)
     }
 }
 
-/// The rendered button. Kept separate from the style so it can read the
-/// environment (`ButtonStyle` values are rebuilt on every parent update, and
-/// `@Environment` on the style itself is resolved inconsistently).
 private struct TreemuxButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let kind: TreemuxButtonStyle.Kind
@@ -89,14 +97,14 @@ private struct TreemuxButtonBody: View {
 
     private var isPressed: Bool { configuration.isPressed && isEnabled }
     private var isHero: Bool { kind == .hero }
-    private var isFilled: Bool { kind == .primary || isHero }
-    private var isDark: Bool { theme.activeTheme.appearance == .dark }
-    private var radius: CGFloat { isHero ? Radius.pill : Radius.sm }
+    private var isFilled: Bool { kind == .primary || kind == .hero || kind == .destructiveProminent }
+    private var isDark: Bool { theme.isDarkAppearance }
+    private var radius: CGFloat { isHero ? Radius.md : size.radius }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
     var body: some View {
         configuration.label
-            .font(DesignFonts.body.weight(labelWeight))
+            .font(size.font.weight(labelWeight))
             .foregroundStyle(isEnabled ? foreground : disabledForeground)
             .padding(.horizontal, horizontalPadding)
             .frame(height: size.height)
@@ -104,16 +112,24 @@ private struct TreemuxButtonBody: View {
                 shape
                     .fill(isEnabled ? baseFill : disabledFill)
                     .overlay {
-                        // Hover layer: always rendered, opacity only.
                         shape
                             .fill(hoverOverlay)
                             .opacity(isHovered && isEnabled ? hoverOpacity : 0)
                     }
                     .overlay {
-                        // Pressed layer: sits on top of the hover layer.
                         shape
                             .fill(pressedOverlay)
                             .opacity(isPressed ? pressedOpacity : 0)
+                    }
+                    .overlay {
+                        if showsSpecularBevel && isEnabled {
+                            TopSpecularHighlight(
+                                cornerRadius: radius,
+                                highlightColor: isFilled
+                                    ? theme.onAccentColor.opacity(0.22)
+                                    : theme.innerHighlightColor
+                            )
+                        }
                     }
                     .overlay {
                         if let border {
@@ -121,38 +137,46 @@ private struct TreemuxButtonBody: View {
                         }
                     }
             }
+            .shadow(
+                color: showsControlShadow ? Shadow.control.resolvedColor(isDark: isDark) : .clear,
+                radius: Shadow.control.radius,
+                y: Shadow.control.y
+            )
             .clipShape(shape)
             .contentShape(shape)
             .scaleEffect(pressScale)
-            .animation(Motion.hover, value: isPressed)
+            .animation(Motion.press, value: isPressed)
             .animation(Motion.hoverAnimation(isHovered), value: isHovered)
             .onHover { isHovered = $0 }
     }
 
-    // MARK: Press scale (hero only, skipped under Reduce Motion)
-
-    private var pressScale: CGFloat {
-        guard isHero, isPressed, !reduceMotion else { return 1 }
-        return 0.97
+    private var showsSpecularBevel: Bool {
+        kind == .primary || kind == .secondary || kind == .hero || kind == .destructiveProminent
     }
 
-    // MARK: Layout
+    private var showsControlShadow: Bool {
+        isEnabled && !isDark && (kind == .secondary || kind == .primary || kind == .hero)
+    }
+
+    private var pressScale: CGFloat {
+        guard isPressed, !reduceMotion else { return 1 }
+        return isHero ? 0.97 : 0.98
+    }
 
     private var horizontalPadding: CGFloat {
-        // Ghost buttons are text-first: they sit closer to their label.
-        guard kind == .ghost, !isHero else { return size.horizontalPadding }
-        return Spacing.p8
+        if kind == .ghost && !isHero {
+            return size == .compact ? Spacing.p8 : Spacing.p8
+        }
+        return size.horizontalPadding
     }
 
     private var labelWeight: Font.Weight {
-        isFilled ? .medium : .regular
+        isFilled ? .medium : (kind == .secondary ? .medium : .regular)
     }
-
-    // MARK: Colors
 
     private var foreground: Color {
         switch kind {
-        case .primary, .hero: return theme.onAccentColor
+        case .primary, .hero, .destructiveProminent: return theme.onAccentColor
         case .secondary, .ghost: return theme.textPrimary
         case .destructive: return theme.dangerColor
         }
@@ -160,9 +184,7 @@ private struct TreemuxButtonBody: View {
 
     private var disabledForeground: Color {
         switch kind {
-        // A muted label on a neutral fill stays readable; white on a 40%
-        // accent wash falls under 2:1.
-        case .primary, .hero: return theme.textMuted
+        case .primary, .hero, .destructiveProminent: return theme.textMuted
         case .destructive: return theme.dangerColor.opacity(0.4)
         case .secondary, .ghost: return theme.textMuted
         }
@@ -171,6 +193,7 @@ private struct TreemuxButtonBody: View {
     private var baseFill: Color {
         switch kind {
         case .primary, .hero: return theme.accentSolidColor
+        case .destructiveProminent: return theme.dangerColor
         case .secondary: return theme.raisedColor
         case .ghost, .destructive: return .clear
         }
@@ -178,63 +201,64 @@ private struct TreemuxButtonBody: View {
 
     private var disabledFill: Color {
         switch kind {
-        case .primary, .hero: return theme.controlColor
+        case .primary, .hero, .destructiveProminent: return theme.controlColor
         case .secondary, .ghost, .destructive: return .clear
         }
     }
 
     private var border: Color? {
         switch kind {
-        case .secondary: return isEnabled ? theme.borderStrongColor : theme.hairlineColor
-        case .primary, .hero, .ghost, .destructive: return nil
+        case .secondary:
+            return isEnabled ? theme.borderStrongColor : theme.hairlineColor
+        case .primary, .hero:
+            return isEnabled ? theme.accentColor.opacity(isDark ? 0.35 : 0.18) : nil
+        case .destructiveProminent:
+            return isEnabled ? theme.dangerColor.opacity(0.3) : nil
+        case .ghost, .destructive:
+            return nil
         }
     }
 
-    /// Overlay shown while hovering. Filled buttons take a light wash (the
-    /// label color in the light skin, the light text color in the dark skin);
-    /// the others take their surface overlay token.
     private var hoverOverlay: Color {
         switch kind {
-        case .primary, .hero: return isDark ? theme.textPrimary : theme.onAccentColor
-        case .secondary, .ghost: return theme.hoverColor
-        case .destructive: return theme.dangerContainerColor
+        case .primary, .hero, .destructiveProminent:
+            return theme.onAccentColor
+        case .secondary, .ghost:
+            return theme.hoverColor
+        case .destructive:
+            return theme.dangerContainerColor
         }
     }
 
-    /// Overlay shown while pressed. Filled buttons deepen (light skin) or
-    /// lighten further (dark skin) with the text color; the destructive
-    /// button stacks the neutral press layer on its container fill.
     private var pressedOverlay: Color {
         switch kind {
-        case .primary, .hero: return theme.textPrimary
-        case .secondary, .ghost: return theme.pressedColor
-        case .destructive: return theme.pressedColor
+        case .primary, .hero, .destructiveProminent:
+            return isDark ? theme.windowBackground : theme.textPrimary
+        case .secondary, .ghost, .destructive:
+            return theme.pressedColor
         }
     }
 
     private var hoverOpacity: Double {
         switch kind {
-        case .primary, .hero: return isDark ? 0.10 : 0.08
+        case .primary, .hero, .destructiveProminent: return isDark ? 0.12 : 0.10
         case .secondary, .ghost, .destructive: return 1
         }
     }
 
     private var pressedOpacity: Double {
         switch kind {
-        case .primary, .hero: return isDark ? 0.14 : 0.12
-        case .secondary, .ghost: return 1
-        // Pressed destructive = dangerContainer (hover layer, still visible
-        // under the pointer) + the neutral 12% press layer.
-        case .destructive: return 1
+        case .primary, .hero, .destructiveProminent: return isDark ? 0.18 : 0.14
+        case .secondary, .ghost, .destructive: return 1
         }
     }
 }
 
 // MARK: - Icon buttons
 
-/// Transparent square/circle icon button with hover and pressed overlays.
-/// Sizes follow the macOS glyph-button scale: S = 20pt circle (pane header),
-/// M = 24pt, L = 28pt (tab bar "+").
+/// Unified continuous squircle icon button across all sizes (no circle/square split).
+/// S = 22pt (r4, pane headers / inline rows), M = 26pt (r6, toolbars / panels),
+/// L = 28pt (r6, tab bar "+"). Supports an optional `isActive` toggled state.
 struct IconButtonStyle: ButtonStyle {
     enum Size {
         case s
@@ -243,27 +267,33 @@ struct IconButtonStyle: ButtonStyle {
 
         var side: CGFloat {
             switch self {
-            case .s: return 20
-            case .m: return 24
+            case .s: return 22
+            case .m: return 26
             case .l: return 28
             }
         }
 
         var glyphSize: CGFloat {
             switch self {
-            case .s: return 12
+            case .s: return 11.5
             case .m: return 13
             case .l: return 14
             }
         }
 
-        var isCircle: Bool { self == .s }
+        var radius: CGFloat {
+            switch self {
+            case .s: return Radius.xs
+            case .m, .l: return Radius.sm
+            }
+        }
     }
 
     var size: Size = .m
+    var isActive: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        IconButtonBody(configuration: configuration, size: size)
+        IconButtonBody(configuration: configuration, size: size, isActive: isActive)
     }
 }
 
@@ -271,34 +301,58 @@ extension ButtonStyle where Self == IconButtonStyle {
     static var iconSmall: IconButtonStyle { IconButtonStyle(size: .s) }
     static var iconMedium: IconButtonStyle { IconButtonStyle(size: .m) }
     static var iconLarge: IconButtonStyle { IconButtonStyle(size: .l) }
+
+    static func icon(_ size: IconButtonStyle.Size, isActive: Bool = false) -> IconButtonStyle {
+        IconButtonStyle(size: size, isActive: isActive)
+    }
 }
 
 private struct IconButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let size: IconButtonStyle.Size
+    let isActive: Bool
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var isPressed: Bool { configuration.isPressed && isEnabled }
-    private var shape: AnyShape {
-        size.isCircle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: size.radius, style: .continuous)
+    }
+
+    private var glyphColor: Color {
+        guard isEnabled else { return theme.textMuted }
+        if isPressed || isActive { return theme.accentColor }
+        return isHovered ? theme.textPrimary : theme.textSecondary
+    }
+
+    private var backgroundFill: Color {
+        if isPressed { return theme.pressedColor }
+        if isActive { return theme.selectedColor }
+        return theme.hoverColor
+    }
+
+    private var backgroundOpacity: Double {
+        if isPressed || isActive { return 1 }
+        return (isHovered && isEnabled) ? 1 : 0
     }
 
     var body: some View {
         configuration.label
             .font(DesignFonts.glyph(size.glyphSize))
-            .foregroundStyle(isEnabled ? (isPressed ? theme.accentColor : theme.textSecondary) : theme.textMuted)
+            .foregroundStyle(glyphColor)
             .frame(width: size.side, height: size.side)
             .background {
                 shape
-                    .fill(isPressed ? theme.pressedColor : theme.hoverColor)
-                    .opacity(isPressed ? 1 : (isHovered && isEnabled ? 1 : 0))
+                    .fill(backgroundFill)
+                    .opacity(backgroundOpacity)
             }
             .contentShape(shape)
+            .scaleEffect(isPressed && !reduceMotion ? 0.95 : 1)
             .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-            .animation(Motion.hover, value: isPressed)
+            .animation(Motion.press, value: isPressed)
             .onHover { isHovered = $0 }
     }
 }

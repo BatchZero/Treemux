@@ -46,9 +46,11 @@ struct ThemeUIColors: Equatable {
     let window: String
     /// Sidebar background (main window and the settings sheet).
     let sidebar: String
-    /// Raised surface: popovers, the command palette, secondary buttons and the
-    /// selected sidebar row.
+    /// Raised surface: secondary buttons, settings cards, and the selected
+    /// sidebar row.
     let raised: String
+    /// Elevated floating surface: command palette, popovers, toasts.
+    let elevated: String
     /// Pane surface: pane headers, file-browser chrome, the editor background.
     let pane: String
 
@@ -57,6 +59,12 @@ struct ThemeUIColors: Equatable {
     let hairline: String
     /// Interactive borders (secondary buttons, text fields, floating cards).
     let borderStrong: String
+    /// Top 1px specular inner highlight on raised controls and floating cards (`#RRGGBBAA`).
+    let innerHighlight: String
+    /// Backdrop scrim behind modal overlays such as the command palette (`#RRGGBBAA`).
+    let scrim: String
+    /// Drop-target highlight overlay during split or file drag-and-drop (`#RRGGBBAA`).
+    let dropTarget: String
 
     // Overlays over `textPrimary` (alpha: control 3%, hover 5%, selected 8%, pressed 12%).
     let control: String
@@ -91,10 +99,73 @@ struct ThemeUIColors: Equatable {
     let danger: String
     let dangerContainer: String
 
+    init(
+        window: String,
+        sidebar: String,
+        raised: String,
+        elevated: String? = nil,
+        pane: String,
+        hairline: String,
+        borderStrong: String,
+        innerHighlight: String = "#FFFFFF16",
+        scrim: String = "#00000033",
+        dropTarget: String = "#2563EB26",
+        control: String,
+        hover: String,
+        selected: String,
+        pressed: String,
+        textPrimary: String,
+        textSecondary: String,
+        textMuted: String,
+        accent: String,
+        accentSolid: String,
+        onAccent: String,
+        accentContainer: String,
+        onAccentContainer: String,
+        focusRing: String,
+        success: String,
+        successContainer: String,
+        warning: String,
+        warningContainer: String,
+        danger: String,
+        dangerContainer: String
+    ) {
+        self.window = window
+        self.sidebar = sidebar
+        self.raised = raised
+        self.elevated = elevated ?? raised
+        self.pane = pane
+        self.hairline = hairline
+        self.borderStrong = borderStrong
+        self.innerHighlight = innerHighlight
+        self.scrim = scrim
+        self.dropTarget = dropTarget
+        self.control = control
+        self.hover = hover
+        self.selected = selected
+        self.pressed = pressed
+        self.textPrimary = textPrimary
+        self.textSecondary = textSecondary
+        self.textMuted = textMuted
+        self.accent = accent
+        self.accentSolid = accentSolid
+        self.onAccent = onAccent
+        self.accentContainer = accentContainer
+        self.onAccentContainer = onAccentContainer
+        self.focusRing = focusRing
+        self.success = success
+        self.successContainer = successContainer
+        self.warning = warning
+        self.warningContainer = warningContainer
+        self.danger = danger
+        self.dangerContainer = dangerContainer
+    }
+
     /// Every opaque hex field paired with its token name, for validation.
     var opaqueFields: [(name: String, hex: String)] {
         [
-            ("window", window), ("sidebar", sidebar), ("raised", raised), ("pane", pane),
+            ("window", window), ("sidebar", sidebar), ("raised", raised),
+            ("elevated", elevated), ("pane", pane),
             ("hairline", hairline), ("borderStrong", borderStrong),
             ("textPrimary", textPrimary), ("textSecondary", textSecondary), ("textMuted", textMuted),
             ("accent", accent), ("accentSolid", accentSolid), ("onAccent", onAccent),
@@ -109,6 +180,11 @@ struct ThemeUIColors: Equatable {
     /// Every overlay field paired with its token name.
     var overlayFields: [(name: String, hex: String)] {
         [("control", control), ("hover", hover), ("selected", selected), ("pressed", pressed)]
+    }
+
+    /// Translucent structural tokens (`#RRGGBBAA` with variable alpha per skin).
+    var translucentFields: [(name: String, hex: String)] {
+        [("innerHighlight", innerHighlight), ("scrim", scrim), ("dropTarget", dropTarget)]
     }
 }
 
@@ -137,9 +213,26 @@ struct ThemeTerminalColors: Equatable {
 struct Theme: Identifiable, Equatable {
     let id: String
     let name: String
+    let preset: ThemePreset
     let appearance: ThemeAppearance
     let ui: ThemeUIColors
     let terminal: ThemeTerminalColors
+
+    init(
+        id: String,
+        name: String,
+        preset: ThemePreset = .studio,
+        appearance: ThemeAppearance,
+        ui: ThemeUIColors,
+        terminal: ThemeTerminalColors
+    ) {
+        self.id = id
+        self.name = name
+        self.preset = preset
+        self.appearance = appearance
+        self.ui = ui
+        self.terminal = terminal
+    }
 }
 
 // MARK: - Validation
@@ -167,6 +260,11 @@ extension Theme {
             }
             guard alpha == expectedAlpha[name] else {
                 throw ThemeValidationError.overlayAlpha(field: "ui.\(name)", value: hex)
+            }
+        }
+        for (name, hex) in ui.translucentFields {
+            guard HexColor.isValid(hex), HexColor.alphaByte(hex) != nil else {
+                throw ThemeValidationError.badHex(field: "ui.\(name)", value: hex)
             }
         }
         guard terminal.ansi.count == 16 else {

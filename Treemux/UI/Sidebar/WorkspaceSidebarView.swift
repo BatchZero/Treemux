@@ -45,34 +45,43 @@ struct WorkspaceSidebarView: View {
                 }
             )
 
-            // Bottom bar (44pt = 8 + 28 + 8, B2-3): a full-width hover row
-            // button, aligned with the outline rows above it. No divider —
-            // the sidebar is one surface and the list already ends in a gap.
-            Button {
-                showOpenProjectSheet = true
-            } label: {
-                HStack(spacing: Spacing.p8) {
-                    Image(systemName: "plus.circle")
-                        .font(DesignFonts.glyph(13))
-                    Text("Open Project…")
-                        .font(DesignFonts.body)
+            // Refined bottom bar separated by a crisp 1px hairline.
+            VStack(spacing: 0) {
+                theme.hairlineColor.frame(height: 1)
+                Button {
+                    showOpenProjectSheet = true
+                } label: {
+                    HStack(spacing: Spacing.p8) {
+                        Image(systemName: "plus")
+                            .font(DesignFonts.glyph(12, weight: .semibold))
+                            .foregroundStyle(isOpenProjectHovered ? theme.accentColor : theme.textSecondary)
+                        Text("Open Project…")
+                            .font(DesignFonts.callout.weight(.medium))
+                            .foregroundStyle(isOpenProjectHovered ? theme.textPrimary : theme.textSecondary)
+                        Spacer()
+                        TreemuxKeyCap(label: "⌘O")
+                    }
+                    .padding(.horizontal, Spacing.p8)
+                    .frame(height: 30)
+                    .background {
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                            .fill(isOpenProjectHovered ? theme.raisedColor : theme.controlColor)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                    .strokeBorder(
+                                        isOpenProjectHovered ? theme.borderStrongColor : theme.hairlineColor,
+                                        lineWidth: 1
+                                    )
+                            )
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                 }
-                .foregroundStyle(theme.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(.plain)
+                .onHover { isOpenProjectHovered = $0 }
+                .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
                 .padding(.horizontal, Spacing.p8)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .fill(theme.hoverColor)
-                        .opacity(isOpenProjectHovered ? 1 : 0)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                .padding(.vertical, Spacing.p8)
             }
-            .buttonStyle(.plain)
-            .onHover { isOpenProjectHovered = $0 }
-            .animation(Motion.hoverAnimation(isOpenProjectHovered), value: isOpenProjectHovered)
-            .padding(.horizontal, Spacing.p8)
-            .padding(.vertical, Spacing.p8)
         }
         .background(theme.sidebarBackground)
         // Rename alert

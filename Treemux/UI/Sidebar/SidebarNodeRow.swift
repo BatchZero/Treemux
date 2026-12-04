@@ -88,22 +88,35 @@ private struct SidebarRowActionButton: View {
     let isHovered: Bool
     var background: Color? = nil
     let action: () -> Void
+    @State private var isButtonHovered = false
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+    }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "folder.badge.plus")
-                .font(DesignFonts.glyph(12, weight: .regular))
-                .foregroundStyle(theme.textSecondary)
-                .frame(width: 20, height: 20)
+                .font(DesignFonts.glyph(11.5, weight: .medium))
+                .foregroundStyle(isButtonHovered ? theme.textPrimary : theme.textSecondary)
+                .frame(width: 22, height: 20)
                 .background {
-                    if let background {
-                        Circle().fill(background)
+                    ZStack {
+                        if let background {
+                            shape.fill(background)
+                        }
+                        shape
+                            .fill(theme.hoverColor)
+                            .opacity(isButtonHovered ? 1 : 0)
                     }
                 }
+                .contentShape(shape)
                 .opacity(isHovered ? 1 : 0)
                 .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                .animation(Motion.hoverAnimation(isButtonHovered), value: isButtonHovered)
         }
         .buttonStyle(.plain)
+        .onHover { isButtonHovered = $0 }
         .allowsHitTesting(isHovered)
         .accessibilityLabel("Open File Browser")
         .help(LocalizedStringKey("Open File Browser"))
@@ -139,7 +152,8 @@ struct WorkspaceRowContent: View {
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
-                attentionColor: activityIndicator.attentionColor(theme: theme)
+                attentionColor: activityIndicator.attentionColor(theme: theme),
+                appearance: theme.activeTheme.appearance
             )
             // The name is the primary label and the branch is metadata. The
             // priority makes the HStack size the name first: without it the
@@ -211,6 +225,12 @@ struct WorktreeRowContent: View {
 
     var body: some View {
         HStack(spacing: Spacing.p8) {
+            // Delicate vertical trunk hairline tying worktree rows visually to
+            // their parent workspace.
+            Rectangle()
+                .fill(theme.hairlineColor)
+                .frame(width: 1, height: 14)
+
             // No fixed-width slot: the icon view is exactly the circle's frame
             // (16 + 2pt for the activity dot), so the gap to the label is the
             // stack spacing and nothing more.
@@ -221,7 +241,8 @@ struct WorktreeRowContent: View {
                 activityIndicator: activityIndicator,
                 isEmphasized: isSelected,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
-                attentionColor: activityIndicator.attentionColor(theme: theme)
+                attentionColor: activityIndicator.attentionColor(theme: theme),
+                appearance: theme.activeTheme.appearance
             )
             // Same priority rule as the workspace name: the label takes the
             // room before the spacer, so it only truncates when it has to.
@@ -284,18 +305,71 @@ struct SectionHeaderRow: View {
         HStack {
             Text(title)
                 .font(DesignFonts.chromeStrong)
+                .tracking(0.35)
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
             Spacer()
         }
-        // Leading 16 lines the label up with the row icons (8pt face inset +
-        // 8pt content inset); trailing 16 keeps remote group titles
-        // (`user@host`) off the edge. The 8pt above the label are part of the
-        // 28pt row (§4.1 "section 行高", "含 top 8"), so the label is pinned to
-        // the top instead of being centered in the row.
+        // Vertically centered to share the exact midline of AppKit's disclosure
+        // triangle; leading 16 aligns the title with workspace row icons.
         .padding(.leading, Spacing.p16)
         .padding(.trailing, Spacing.p16)
-        .padding(.top, Spacing.p8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Detached Sidebar Row Highlight
+
+/// Restores matching selection and hover faces for SwiftUI `List`-based
+/// detached window sidebars (`SingleWorkspaceWindowView`, `RemoteGroupWindowView`).
+struct DetachedSidebarRowSurface: ViewModifier {
+    let isSelected: Bool
+    let theme: ThemeManager
+    @State private var isHovered = false
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    shape
+                        .fill(theme.hoverColor)
+                        .opacity(isHovered && !isSelected ? 1 : 0)
+                        .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                    shape
+                        .fill(theme.raisedColor)
+                        .overlay(
+                            TopSpecularHighlight(
+                                cornerRadius: Radius.md,
+                                highlightColor: theme.innerHighlightColor
+                            )
+                        )
+                        .overlay(
+                            shape.strokeBorder(
+                                theme.isDarkAppearance ? theme.borderStrongColor.opacity(0.65) : theme.hairlineColor,
+                                lineWidth: 0.75
+                            )
+                        )
+                        .shadow(
+                            color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
+                            radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,
+                            y: theme.isDarkAppearance ? 0 : Shadow.selection.y
+                        )
+                        .opacity(isSelected ? 1 : 0)
+                        .animation(Motion.hover, value: isSelected)
+                }
+                .padding(.horizontal, Spacing.p8)
+                .padding(.vertical, Spacing.p2)
+            }
+            .onHover { isHovered = $0 }
+    }
+}
+
+extension View {
+    func detachedSidebarRowSurface(isSelected: Bool, theme: ThemeManager) -> some View {
+        modifier(DetachedSidebarRowSurface(isSelected: isSelected, theme: theme))
     }
 }

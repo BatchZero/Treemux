@@ -20,58 +20,38 @@ struct SSHRawConfigSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header: title plus the file path as the subtitle (mono, it is data).
-            VStack(alignment: .leading, spacing: Spacing.p4) {
-                Text("Edit Raw Config File")
-                    .font(DesignFonts.pageTitle)
-                    .tracking(DesignFonts.pageTitleTracking)
+        TreemuxSheetContainer(title: "Edit Raw Config File") {
+            VStack(alignment: .leading, spacing: Spacing.p12) {
                 Text(path)
                     .font(DesignFonts.dataMeta)
                     .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p20)
-            .padding(.bottom, Spacing.p12)
 
-            // Editor on a raised, bordered surface instead of a square 1pt border.
-            TextEditor(text: $text)
-                .font(DesignFonts.dataBody)
-                .focusEffectDisabled()
-                .padding(Spacing.p8)
-                .background(theme.raisedColor, in: editorShape)
-                .overlay(
-                    editorShape.strokeBorder(theme.borderStrongColor, lineWidth: 1)
-                )
-                .padding(.horizontal, Spacing.p24)
+                TextEditor(text: $text)
+                    .font(DesignFonts.dataBody)
+                    .scrollContentBackground(.hidden)
+                    .focusEffectDisabled()
+                    .padding(Spacing.p8)
+                    .background(theme.raisedColor, in: editorShape)
+                    .overlay(
+                        editorShape.strokeBorder(theme.borderStrongColor, lineWidth: 1)
+                    )
 
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.dangerColor)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Spacing.p24)
-                    .padding(.top, Spacing.p8)
+                if let errorMessage {
+                    TreemuxInlineBanner(severity: .danger, verbatim: errorMessage, rounded: true)
+                }
             }
-
-            // Footer
-            HStack(spacing: Spacing.p8) {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.treemux(.secondary, size: .large))
-                Button("Save") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.treemux(.primary, size: .large))
-            }
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p16)
-            .padding(.bottom, Spacing.p20)
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.treemux(.secondary, size: .large))
+            Button("Save") { save() }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.treemux(.primary, size: .large))
         }
-        .frame(width: 600, height: 480)
+        .frame(width: 620, height: 490)
         .task { load() }
     }
 

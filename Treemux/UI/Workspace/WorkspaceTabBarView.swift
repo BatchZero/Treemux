@@ -32,6 +32,7 @@ struct WorkspaceTabBarView: View {
     @State private var renameText: String = ""
     @State private var hoveredTabID: UUID?
     @State private var draggedTabID: UUID?
+    @Namespace private var activeTabSliderNamespace
     @State private var viewportWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 0
     @State private var scrollPosition = ScrollPosition()
@@ -98,10 +99,14 @@ struct WorkspaceTabBarView: View {
         // horizontally so its ends line up with the pane card below (user
         // request). No bottom hairline: the card is the boundary.
         .padding(Spacing.p2)
-        .background { trackShape.fill(trackColor) }
+        .background {
+            trackShape
+                .fill(trackColor)
+                .overlay(trackShape.strokeBorder(theme.hairlineColor.opacity(0.75), lineWidth: 0.75))
+        }
         .padding(.horizontal, Spacing.p8)
         .padding(.vertical, Spacing.p2)
-        .frame(height: 32)
+        .frame(height: 34)
     }
 
     /// New tab button ("+"): the icon style supplies the 28pt tile, hover and
@@ -274,7 +279,12 @@ struct WorkspaceTabBarView: View {
                     toolIcons: Array(workspace.agentTools(forTabID: tab.id).prefix(2)),
                     tmuxSession: singlePaneTab?.id == tab.id ? singlePaneInfo(for: tab).tmuxSession : nil,
                     isOnlyTab: workspace.tabs.count == 1,
-                    onSelect: { workspace.selectTab(tab.id) },
+                    sliderNamespace: activeTabSliderNamespace,
+                    onSelect: {
+                        withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
+                            workspace.selectTab(tab.id)
+                        }
+                    },
                     onClose: { workspace.requestCloseTab(tab.id) },
                     onCloseOthers: { workspace.requestCloseOtherTabs(keeping: tab.id) },
                     onCloseAll: { workspace.requestCloseAllTabs() },
@@ -356,6 +366,7 @@ private struct TabButton: View {
     let tmuxSession: String?
     /// True when this is the workspace's only tab (no close affordance).
     var isOnlyTab: Bool = false
+    let sliderNamespace: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -385,9 +396,14 @@ private struct TabButton: View {
                     TabActivityDot(kind: dotKind)
                         .padding(.trailing, Spacing.p2)
                 }
-                // Leading tool glyphs (Claude Code, Codex, pi …) for quick scanning.
-                ForEach(toolIcons, id: \.self) { tool in
-                    AgentToolIcon(tool: tool, size: 11, emphasized: isSelected)
+                // Leading tool glyphs (Claude Code, Codex, pi …) with subtle hover fan-out.
+                if !toolIcons.isEmpty {
+                    HStack(spacing: isHovered && toolIcons.count > 1 ? Spacing.p4 : Spacing.p2) {
+                        ForEach(toolIcons, id: \.self) { tool in
+                            AgentToolIcon(tool: tool, size: 11, emphasized: isSelected)
+                        }
+                    }
+                    .animation(Motion.snappy, value: isHovered)
                 }
                 // Dirty marker for unsaved file-browser edits.
                 if isDirty {
@@ -420,8 +436,9 @@ private struct TabButton: View {
                 if paneCount > 1 {
                     Text("\(paneCount)")
                         .font(DesignFonts.dataMicro)
+                        .monospacedDigit()
                         .foregroundStyle(theme.textSecondary)
-                        .frame(height: 14)
+                        .frame(height: 15)
                         .padding(.horizontal, Spacing.p4)
                         .background(
                             theme.controlColor,
@@ -431,53 +448,52 @@ private struct TabButton: View {
 
                 // Close button: always laid out (16pt frame, 20pt hit area) so the
                 // title width never shifts; only opacity and hit-testing follow
-                // hover / selection. An invisible button must not eat clicks.
-                // A lone tab has none.
+                // hover / selection.
                 if !isOnlyTab {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(DesignFonts.glyph(10, weight: .semibold))
-                        .foregroundStyle(theme.textSecondary)
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle().inset(by: -2))
-                }
-                .buttonStyle(.plain)
-                .opacity(showsClose ? 1 : 0)
-                .allowsHitTesting(showsClose)
-                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(DesignFonts.glyph(10, weight: .semibold))
+                            .foregroundStyle(theme.textSecondary)
+                            .frame(width: 16, height: 16)
+                            .contentShape(Rectangle().inset(by: -2))
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(showsClose ? 1 : 0)
+                    .allowsHitTesting(showsClose)
+                    .animation(Motion.hoverAnimation(showsClose), value: showsClose)
                 }
             }
             .padding(.horizontal, Spacing.p8)
             .frame(height: 28)
             .background {
-                // Both layers are always rendered; only opacity animates so the
-                // interpolation is linear and cheap (spec §2.3 / §6.3).
                 ZStack {
-                    // Hover fill, only for a segment that is not selected.
                     shape
                         .fill(theme.hoverColor)
                         .opacity(isHovered && !isSelected ? 1 : 0)
                         .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-                    // Selected segment: the raised capsule. Light: `raised`
-                    // fill, 1px `borderStrong` stroke, soft shadow. Dark: the
-                    // raised surface is nearly the track's tone, so the fill
-                    // takes an 8% light wash and a hairline stroke instead.
-                    shape
-                        .fill(theme.raisedColor)
-                        .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 1 : 0) }
-                        .overlay {
-                            shape.strokeBorder(
-                                theme.isDarkAppearance ? theme.hairlineColor : theme.borderStrongColor,
-                                lineWidth: 1
+                    if isSelected {
+                        shape
+                            .fill(theme.raisedColor)
+                            .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 0.65 : 0) }
+                            .overlay {
+                                TopSpecularHighlight(
+                                    cornerRadius: Radius.sm,
+                                    highlightColor: theme.innerHighlightColor
+                                )
+                            }
+                            .overlay {
+                                shape.strokeBorder(
+                                    theme.isDarkAppearance ? theme.borderStrongColor.opacity(0.75) : theme.borderStrongColor,
+                                    lineWidth: 1
+                                )
+                            }
+                            .shadow(
+                                color: Shadow.selection.resolvedColor(isDark: theme.isDarkAppearance),
+                                radius: Shadow.selection.radius,
+                                y: Shadow.selection.y
                             )
-                        }
-                        .shadow(
-                            color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
-                            radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,
-                            y: theme.isDarkAppearance ? 0 : Shadow.selection.y
-                        )
-                        .opacity(isSelected ? 1 : 0)
-                        .animation(Motion.hover, value: isSelected)
+                            .matchedGeometryEffect(id: "active-tab-pill", in: sliderNamespace)
+                    }
                 }
             }
             .overlay {
@@ -525,13 +541,32 @@ private struct TabActivityDot: View {
     }
 
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
     let kind: Kind
+    @State private var pulsing = false
 
     private static let diameter: CGFloat = 6
     private static let ringWidth: CGFloat = 1
 
+    private var pulseAnimation: Animation? {
+        guard !reduceMotion, controlActiveState != .inactive else { return nil }
+        switch kind {
+        case .working: return Motion.breathing
+        case .attention(.blocked): return Motion.attention
+        default: return nil
+        }
+    }
+
     var body: some View {
         ZStack {
+            if pulseAnimation != nil {
+                Circle()
+                    .fill(color.opacity(kind == .working ? 0.25 : 0.35))
+                    .frame(width: Self.diameter, height: Self.diameter)
+                    .scaleEffect(pulsing ? 1.85 : 1.0)
+                    .opacity(pulsing ? 0.0 : 0.85)
+            }
             Circle()
                 .fill(theme.windowBackground)
                 .frame(
@@ -542,7 +577,20 @@ private struct TabActivityDot: View {
                 .fill(color)
                 .frame(width: Self.diameter, height: Self.diameter)
         }
+        .onAppear { syncPulse() }
+        .onChange(of: kind) { _, _ in syncPulse() }
+        .onChange(of: controlActiveState) { _, _ in syncPulse() }
+        .onChange(of: reduceMotion) { _, _ in syncPulse() }
         .accessibilityLabel(accessibilityText)
+    }
+
+    private func syncPulse() {
+        guard let anim = pulseAnimation else {
+            pulsing = false
+            return
+        }
+        pulsing = false
+        withAnimation(anim) { pulsing = true }
     }
 
     private var color: Color {
@@ -587,8 +635,12 @@ private struct TabRenameField: View {
             .padding(.horizontal, Spacing.p8)
             .frame(height: 28)
             .background(
-                theme.controlColor,
-                in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                theme.raisedColor,
+                in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                    .strokeBorder(theme.focusRingColor, lineWidth: 1.5)
             )
             .focused($isFocused)
             .onSubmit { onCommit() }

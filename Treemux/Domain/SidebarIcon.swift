@@ -3,6 +3,7 @@
 //  Treemux
 //
 
+import AppKit
 import SwiftUI
 
 // MARK: - SidebarIconFillStyle
@@ -123,11 +124,67 @@ struct SidebarIconPaletteDescriptor {
     let gradientStart: Color
     let gradientEnd: Color
     let border: Color
+
+    /// Derives a refined light-mode tile from the dark-mode color identity:
+    /// soft pastel surface tint + high-contrast deep glyph + delicate edge tint.
+    func lightAdapted() -> SidebarIconPaletteDescriptor {
+        let base = NSColor(gradientEnd).usingColorSpace(.sRGB) ?? NSColor(border).usingColorSpace(.sRGB) ?? .systemBlue
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+
+        let neutral = s < 0.14
+        let fg = Color(NSColor(
+            hue: h,
+            saturation: neutral ? s * 0.6 : min(max(s * 0.92, 0.55), 0.85),
+            brightness: neutral ? 0.24 : 0.42,
+            alpha: 1.0
+        ))
+        let solidBg = Color(NSColor(
+            hue: h,
+            saturation: neutral ? s * 0.35 : min(max(s * 0.22, 0.10), 0.22),
+            brightness: neutral ? 0.90 : 0.94,
+            alpha: 1.0
+        ))
+        let gradStart = Color(NSColor(
+            hue: h,
+            saturation: neutral ? s * 0.28 : min(max(s * 0.16, 0.08), 0.18),
+            brightness: neutral ? 0.94 : 0.97,
+            alpha: 1.0
+        ))
+        let gradEnd = Color(NSColor(
+            hue: h,
+            saturation: neutral ? s * 0.42 : min(max(s * 0.30, 0.14), 0.28),
+            brightness: neutral ? 0.86 : 0.90,
+            alpha: 1.0
+        ))
+        let stroke = Color(NSColor(
+            hue: h,
+            saturation: neutral ? s * 0.40 : min(max(s * 0.38, 0.18), 0.36),
+            brightness: neutral ? 0.78 : 0.82,
+            alpha: 1.0
+        ))
+        return SidebarIconPaletteDescriptor(
+            foreground: fg,
+            solidBackground: solidBg,
+            gradientStart: gradStart,
+            gradientEnd: gradEnd,
+            border: stroke
+        )
+    }
 }
 
 // MARK: - SidebarIconPalette + descriptor
 
 extension SidebarIconPalette {
+    /// Returns an appearance-adapted palette descriptor. Dark mode uses deep
+    /// tinted tiles with bright glyphs; light mode derives airy pastel-tinted
+    /// tiles with crisp deeper glyphs so icons harmonize with light sidebars.
+    func descriptor(for appearance: ThemeAppearance) -> SidebarIconPaletteDescriptor {
+        let dark = descriptor
+        guard appearance == .light else { return dark }
+        return dark.lightAdapted()
+    }
+
     var descriptor: SidebarIconPaletteDescriptor {
         switch self {
         case .blue:

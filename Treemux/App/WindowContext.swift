@@ -334,6 +334,9 @@ final class WindowContext: NSObject, NSWindowDelegate {
         // it is an unsaved preview.
         self.themeManager = ThemeManager(
             appearance: ThemeManager.currentAppearance ?? store.settings.appearance,
+            preset: ThemeManager.currentPreset ?? store.settings.themePreset,
+            sidebarSurfaceStyle: ThemeManager.currentSidebarSurfaceStyle ?? store.settings.sidebarSurfaceStyle,
+            dimInactivePanes: ThemeManager.currentDimInactivePanes ?? store.settings.dimInactivePanes,
             systemAppearance: NSApp.effectiveAppearance)
         self.languageManager = LanguageManager(languageCode: store.settings.language)
         self.windowConstructSignpost = sp

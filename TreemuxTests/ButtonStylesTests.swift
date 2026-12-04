@@ -58,15 +58,17 @@ final class ButtonStylesTests: XCTestCase {
     }
 
     func testSizesFollowTheMacOSControlScale() {
-        XCTAssertEqual(TreemuxButtonStyle.Size.regular.height, 24)
-        XCTAssertEqual(TreemuxButtonStyle.Size.large.height, 28)
+        XCTAssertEqual(TreemuxButtonStyle.Size.compact.height, 22)
+        XCTAssertEqual(TreemuxButtonStyle.Size.regular.height, 26)
+        XCTAssertEqual(TreemuxButtonStyle.Size.large.height, 30)
         XCTAssertEqual(TreemuxButtonStyle.Size.hero.height, 36)
     }
 
     func testSizesHaveMatchingHorizontalPadding() {
-        XCTAssertEqual(TreemuxButtonStyle.Size.regular.horizontalPadding, 10)
-        XCTAssertEqual(TreemuxButtonStyle.Size.large.horizontalPadding, 12)
-        XCTAssertEqual(TreemuxButtonStyle.Size.hero.horizontalPadding, 20)
+        XCTAssertEqual(TreemuxButtonStyle.Size.compact.horizontalPadding, Spacing.p8)
+        XCTAssertEqual(TreemuxButtonStyle.Size.regular.horizontalPadding, Spacing.p12)
+        XCTAssertEqual(TreemuxButtonStyle.Size.large.horizontalPadding, Spacing.p16)
+        XCTAssertEqual(TreemuxButtonStyle.Size.hero.horizontalPadding, Spacing.p20)
     }
 
     func testStaticStylesResolveThroughLeadingDotSyntax() {
@@ -82,21 +84,21 @@ final class ButtonStylesTests: XCTestCase {
     // MARK: - IconButtonStyle
 
     func testIconSizesFollowTheGlyphButtonScale() {
-        XCTAssertEqual(IconButtonStyle.Size.s.side, 20)
-        XCTAssertEqual(IconButtonStyle.Size.m.side, 24)
+        XCTAssertEqual(IconButtonStyle.Size.s.side, 22)
+        XCTAssertEqual(IconButtonStyle.Size.m.side, 26)
         XCTAssertEqual(IconButtonStyle.Size.l.side, 28)
     }
 
     func testIconSizesScaleTheGlyph() {
-        XCTAssertEqual(IconButtonStyle.Size.s.glyphSize, 12)
+        XCTAssertEqual(IconButtonStyle.Size.s.glyphSize, 11.5)
         XCTAssertEqual(IconButtonStyle.Size.m.glyphSize, 13)
         XCTAssertEqual(IconButtonStyle.Size.l.glyphSize, 14)
     }
 
-    func testOnlyTheSmallIconButtonIsACircle() {
-        XCTAssertTrue(IconButtonStyle.Size.s.isCircle)
-        XCTAssertFalse(IconButtonStyle.Size.m.isCircle)
-        XCTAssertFalse(IconButtonStyle.Size.l.isCircle)
+    func testIconButtonsShareUnifiedSquircleRadii() {
+        XCTAssertEqual(IconButtonStyle.Size.s.radius, Radius.xs)
+        XCTAssertEqual(IconButtonStyle.Size.m.radius, Radius.sm)
+        XCTAssertEqual(IconButtonStyle.Size.l.radius, Radius.sm)
     }
 
     func testDefaultIconStyleIsMedium() {

@@ -48,9 +48,15 @@ struct SidebarItemIconView: View {
     /// Fill for the attention badge (theme warning / danger / success). Also
     /// threaded from the row; see `activityRingColor`.
     var attentionColor: Color = .clear
+    /// Resolved theme appearance threaded from the parent so the tile uses
+    /// airy pastel surfaces in light mode and deep surfaces in dark mode
+    /// without reading `@Environment(ThemeManager.self)`.
+    var appearance: ThemeAppearance = .light
+    /// Whether ambient activity motion should animate (paused when inactive).
+    var isAnimated: Bool = true
 
     private var palette: SidebarIconPaletteDescriptor {
-        icon.palette.descriptor
+        icon.palette.descriptor(for: appearance)
     }
 
     /// Symbol font from the icon-size table (design spec §5.9): the 22pt
@@ -82,15 +88,28 @@ struct SidebarItemIconView: View {
                 .foregroundStyle(palette.foreground)
                 .frame(width: size, height: size)
                 .background(background)
+                .overlay(
+                    backgroundShape
+                        .strokeBorder(palette.border.opacity(appearance == .light ? 0.55 : 0.28), lineWidth: 0.75)
+                )
 
             switch activityIndicator {
             case .working:
-                SidebarIconActivityBadge(size: size, palette: activityPalette, ringColor: activityRingColor)
-                    .offset(x: 2, y: 2)
-            case .attention:
-                SidebarIconActivityBadge(size: size, palette: activityPalette, ringColor: activityRingColor)
-                    .overlay(Circle().fill(attentionColor))
-                    .offset(x: 2, y: 2)
+                SidebarIconActivityBadge(
+                    size: size,
+                    color: palette.foreground,
+                    ringColor: activityRingColor,
+                    pulseMode: isAnimated ? .working : .staticDot
+                )
+                .offset(x: 2, y: 2)
+            case .attention(let kind):
+                SidebarIconActivityBadge(
+                    size: size,
+                    color: attentionColor,
+                    ringColor: activityRingColor,
+                    pulseMode: (isAnimated && kind == .blocked) ? .attention : .staticDot
+                )
+                .offset(x: 2, y: 2)
             case .none:
                 EmptyView()
             }
@@ -117,38 +136,67 @@ struct SidebarItemIconView: View {
 
 // MARK: - Activity Badge
 
-/// Static dot shown at the bottom-right of a sidebar icon when the node has
-/// at least one running terminal session.
+/// Activity dot shown at the bottom-right of a sidebar icon. Supports gentle
+/// breathing (`working`), brisk pulse (`attention`), or static rendering when
+/// inactive or under Reduce Motion.
 struct SidebarIconActivityBadge: View {
+    enum PulseMode: Equatable {
+        case staticDot
+        case working
+        case attention
+    }
+
     let size: CGFloat
-    let palette: SidebarIconPalette
+    let color: Color
     /// Ring color separating the dot from the icon tile. Passed in (NOT via
     /// environment injection): this view is hosted inside `SidebarCellView`'s
-    /// NSHostingView, which does not inject `ThemeManager` — see `SidebarNodeRow`'s
-    /// "no environment injection" contract. Injecting any environment object here
-    /// crashes the app whenever an activity badge renders.
-    // (Post-@Observable note: reads of theme/store/workspace reference props in
-    // these bodies are now auto-tracked by Observation — a benign extra refresh
-    // channel. The coordinator's manual fingerprint/.themeDidChange refresh
-    // remains the authoritative path. Environment injection of ANY kind is
-    // still forbidden here — see crash 678fda8.)
+    /// NSHostingView, which does not inject `ThemeManager`.
     var ringColor: Color = .clear
+    var pulseMode: PulseMode = .staticDot
 
-    private var activityColor: Color {
-        palette.descriptor.gradientEnd
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var pulsing = false
 
     private var badgeSize: CGFloat {
         max(6, size * 0.28)
     }
 
+    private var shouldAnimate: Bool {
+        pulseMode != .staticDot && !reduceMotion && controlActiveState != .inactive
+    }
+
+    private var pulseAnimation: Animation {
+        pulseMode == .attention ? Motion.attention : Motion.breathing
+    }
+
     var body: some View {
-        Circle()
-            .fill(activityColor)
-            .frame(width: badgeSize, height: badgeSize)
-            // 1.5pt ring in the parent surface color (the row passes
-            // `theme.sidebarBackground`) separates the dot from the tile
-            // (§5.9). Static by design: no pulse, no animation.
-            .overlay(Circle().stroke(ringColor, lineWidth: 1.5))
+        ZStack {
+            if shouldAnimate {
+                Circle()
+                    .fill(color.opacity(pulseMode == .attention ? 0.35 : 0.24))
+                    .frame(width: badgeSize, height: badgeSize)
+                    .scaleEffect(pulsing ? (pulseMode == .attention ? 1.9 : 1.55) : 1.0)
+                    .opacity(pulsing ? 0.0 : 0.9)
+            }
+            Circle()
+                .fill(color)
+                .frame(width: badgeSize, height: badgeSize)
+                .overlay(Circle().stroke(ringColor, lineWidth: 1.5))
+        }
+        .onAppear { syncPulse() }
+        .onChange(of: shouldAnimate) { _, _ in syncPulse() }
+        .onChange(of: pulseMode) { _, _ in syncPulse() }
+    }
+
+    private func syncPulse() {
+        guard shouldAnimate else {
+            pulsing = false
+            return
+        }
+        pulsing = false
+        withAnimation(pulseAnimation) {
+            pulsing = true
+        }
     }
 }

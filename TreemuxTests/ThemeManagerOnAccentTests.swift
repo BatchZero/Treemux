@@ -26,13 +26,13 @@ final class ThemeManagerOnAccentTests: XCTestCase {
         ThemeManager._resetForTesting()
     }
 
-    private func makeManager(_ mode: AppearanceMode) -> ThemeManager {
-        ThemeManager(appearance: mode, systemAppearance: NSAppearance(named: .aqua))
+    private func makeManager(_ mode: AppearanceMode, preset: ThemePreset = .studio) -> ThemeManager {
+        ThemeManager(appearance: mode, preset: preset, systemAppearance: NSAppearance(named: .aqua))
     }
 
     func testOnAccentColorMatchesThemeUI() {
         for builtIn in BuiltInThemes.all {
-            let manager = makeManager(builtIn.appearance == .dark ? .dark : .light)
+            let manager = makeManager(builtIn.appearance == .dark ? .dark : .light, preset: builtIn.preset)
             XCTAssertEqual(manager.onAccentColor, Color(hex: manager.activeTheme.ui.onAccent), builtIn.id)
             XCTAssertEqual(manager.accentSolidColor, Color(hex: manager.activeTheme.ui.accentSolid), builtIn.id)
             XCTAssertEqual(manager.onAccentContainerColor,

@@ -318,7 +318,7 @@ private struct PaneDropPreview: View {
             switch zone {
             case .center:
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(theme.accentColor.opacity(0.08))
+                    .fill(theme.dropTargetColor)
                     .overlay {
                         // Concentric with the pane card: r12 outer − 4pt inset = r8.
                         RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
@@ -327,31 +327,51 @@ private struct PaneDropPreview: View {
                     .padding(Spacing.p4)
             case .left:
                 HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(theme.accentColor.opacity(0.2))
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(theme.dropTargetColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
+                        )
                         .frame(width: geometry.size.width * 0.3)
+                        .padding(Spacing.p4)
                     Spacer(minLength: 0)
                 }
             case .right:
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    Rectangle()
-                        .fill(theme.accentColor.opacity(0.2))
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(theme.dropTargetColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
+                        )
                         .frame(width: geometry.size.width * 0.3)
+                        .padding(Spacing.p4)
                 }
             case .top:
                 VStack(spacing: 0) {
-                    Rectangle()
-                        .fill(theme.accentColor.opacity(0.2))
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(theme.dropTargetColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
+                        )
                         .frame(height: geometry.size.height * 0.3)
+                        .padding(Spacing.p4)
                     Spacer(minLength: 0)
                 }
             case .bottom:
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    Rectangle()
-                        .fill(theme.accentColor.opacity(0.2))
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(theme.dropTargetColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                .strokeBorder(theme.accentColor.opacity(0.65), lineWidth: 1)
+                        )
                         .frame(height: geometry.size.height * 0.3)
+                        .padding(Spacing.p4)
                 }
             }
         }

@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ has unsaved changes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” 存在未保存的修改。"
+          }
+        }
+      }
+    },
+    "%@ needs your attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 需要你的确认"
+          }
+        }
+      }
+    },
     "%@ — %@ MB": {
       "localizations": {
         "zh-Hans": {
@@ -21,22 +41,22 @@
         }
       }
     },
+    "%d files have unsaved changes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %d 个文件未保存更改。"
+          }
+        }
+      }
+    },
     "%lld bytes": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld 字节"
-          }
-        }
-      }
-    },
-    "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仍有 %lld 个已分离窗口处于打开状态。关闭主窗口将关闭所有窗口并退出 Treemux。"
           }
         }
       }
@@ -51,6 +71,16 @@
         }
       }
     },
+    "%lld completed, %lld skipped, %lld failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成 %1$lld 项，跳过 %2$lld 项，失败 %3$lld 项"
+          }
+        }
+      }
+    },
     "%lld completed, %lld skipped, %lld failed, %lld cancelled": {
       "localizations": {
         "zh-Hans": {
@@ -61,12 +91,72 @@
         }
       }
     },
-    "%lld completed, %lld skipped, %lld failed": {
+    "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已完成 %1$lld 项，跳过 %2$lld 项，失败 %3$lld 项"
+            "value": "仍有 %lld 个已分离窗口处于打开状态。关闭主窗口将关闭所有窗口并退出 Treemux。"
+          }
+        }
+      }
+    },
+    "%lld files have unsaved changes:": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个文件有未保存的修改："
+          }
+        }
+      }
+    },
+    "%lld matches": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个匹配"
+          }
+        }
+      }
+    },
+    "(file does not exist)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（文件不存在）"
+          }
+        }
+      }
+    },
+    "1 file has unsaved changes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 1 个文件未保存更改。"
+          }
+        }
+      }
+    },
+    "22": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "22"
+          }
+        }
+      }
+    },
+    "A destination item already exists at %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标位置已存在项目：%@。"
           }
         }
       }
@@ -111,12 +201,132 @@
         }
       }
     },
+    "AI Agent Activity": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 智能体活动"
+          }
+        }
+      }
+    },
+    "About": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关于"
+          }
+        }
+      }
+    },
     "About Treemux": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "关于 Treemux"
+          }
+        }
+      }
+    },
+    "Add a server with +": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击 + 添加服务器"
+          }
+        }
+      }
+    },
+    "Advanced": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高级"
+          }
+        }
+      }
+    },
+    "After": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之后"
+          }
+        }
+      }
+    },
+    "Agent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体"
+          }
+        }
+      }
+    },
+    "Agent Activity": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体活动"
+          }
+        }
+      }
+    },
+    "Agent activity, long commands, and Dock badge": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体活动、长命令与 Dock 角标"
+          }
+        }
+      }
+    },
+    "Agent finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体已完成"
+          }
+        }
+      }
+    },
+    "Agent reported an error": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体报告了错误"
+          }
+        }
+      }
+    },
+    "Agent working": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体工作中"
+          }
+        }
+      }
+    },
+    "Alias (Host)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "别名 (Host)"
           }
         }
       }
@@ -161,12 +371,62 @@
         }
       }
     },
+    "Already in New Window": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在独立窗口中打开"
+          }
+        }
+      }
+    },
+    "Always shown when no other workspace exists.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当不存在其他 workspace 时始终显示。"
+          }
+        }
+      }
+    },
+    "Always use tmux when available": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 tmux 时总是使用"
+          }
+        }
+      }
+    },
     "Amber": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "琥珀"
+          }
+        }
+      }
+    },
+    "An item already exists": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目已存在"
+          }
+        }
+      }
+    },
+    "An item named \"%@\" already exists": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已存在名为“%@”的项目"
           }
         }
       }
@@ -201,6 +461,26 @@
         }
       }
     },
+    "Applies to plain shell commands. AI tools that report their own state are not notified twice.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅适用于普通 shell 命令。会自行上报状态的 AI 工具不会重复通知。"
+          }
+        }
+      }
+    },
+    "Apply": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用"
+          }
+        }
+      }
+    },
     "Aqua": {
       "localizations": {
         "zh-Hans": {
@@ -231,6 +511,26 @@
         }
       }
     },
+    "Ask once per server about tmux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每台服务器询问一次是否使用 tmux"
+          }
+        }
+      }
+    },
+    "Authentication required": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要认证"
+          }
+        }
+      }
+    },
     "Auto": {
       "localizations": {
         "zh-Hans": {
@@ -251,6 +551,116 @@
         }
       }
     },
+    "Automatic Updates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新"
+          }
+        }
+      }
+    },
+    "Automatically check for updates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动检查更新"
+          }
+        }
+      }
+    },
+    "Automatically download updates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动下载更新"
+          }
+        }
+      }
+    },
+    "Backed up ✓": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已备份 ✓"
+          }
+        }
+      }
+    },
+    "Background service exits after %lld idle minutes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务空闲 %lld 分钟后退出"
+          }
+        }
+      }
+    },
+    "Background sessions and the session daemon": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台会话与会话守护进程"
+          }
+        }
+      }
+    },
+    "Backing up…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在备份…"
+          }
+        }
+      }
+    },
+    "Backup": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备份"
+          }
+        }
+      }
+    },
+    "Backup failed: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备份失败：%@"
+          }
+        }
+      }
+    },
+    "Bar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "竖线"
+          }
+        }
+      }
+    },
+    "Before": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之前"
+          }
+        }
+      }
+    },
     "Berry": {
       "localizations": {
         "zh-Hans": {
@@ -261,12 +671,42 @@
         }
       }
     },
+    "Binary file": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "二进制文件"
+          }
+        }
+      }
+    },
     "Binoculars": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "望远镜"
+          }
+        }
+      }
+    },
+    "Blank Window": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空白窗口"
+          }
+        }
+      }
+    },
+    "Block": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方块"
           }
         }
       }
@@ -391,6 +831,36 @@
         }
       }
     },
+    "Cancel": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        }
+      }
+    },
+    "Cancel All": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部取消"
+          }
+        }
+      }
+    },
+    "Cannot connect to %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接到 %@"
+          }
+        }
+      }
+    },
     "Cannot decode text: %@": {
       "localizations": {
         "zh-Hans": {
@@ -481,1566 +951,6 @@
         }
       }
     },
-    "Circle": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "圆形"
-          }
-        }
-      }
-    },
-    "Cloud": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "云"
-          }
-        }
-      }
-    },
-    "Command timed out after %lld seconds": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令在 %lld 秒后超时"
-          }
-        }
-      }
-    },
-    "Compass": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "指南针"
-          }
-        }
-      }
-    },
-    "Connecting…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在连接…"
-          }
-        }
-      }
-    },
-    "Copper": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "紫铜"
-          }
-        }
-      }
-    },
-    "Copy": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝"
-          }
-        }
-      }
-    },
-    "Copy Document": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制文档"
-          }
-        }
-      }
-    },
-    "Coral": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "珊瑚"
-          }
-        }
-      }
-    },
-    "Crimson": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "绯红"
-          }
-        }
-      }
-    },
-    "Crossed Flags": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "交叉旗帜"
-          }
-        }
-      }
-    },
-    "Cube": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "立方体"
-          }
-        }
-      }
-    },
-    "Currently %lld pt on this display.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本显示器上当前 %lld pt。"
-          }
-        }
-      }
-    },
-    "Cut": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪切"
-          }
-        }
-      }
-    },
-    "Cyan": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "青色"
-          }
-        }
-      }
-    },
-    "Dark": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "深色"
-          }
-        }
-      }
-    },
-    "Desktop": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "台式机"
-          }
-        }
-      }
-    },
-    "Display": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示器"
-          }
-        }
-      }
-    },
-    "Document": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文档"
-          }
-        }
-      }
-    },
-    "Double Tray": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "双层托盘"
-          }
-        }
-      }
-    },
-    "Empty directory": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "空目录"
-          }
-        }
-      }
-    },
-    "Encoding": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编码"
-          }
-        }
-      }
-    },
-    "External Drive": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "外置硬盘"
-          }
-        }
-      }
-    },
-    "File": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件"
-          }
-        }
-      }
-    },
-    "File not found: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "找不到文件：%@"
-          }
-        }
-      }
-    },
-    "File too large (%lld bytes, limit %lld): %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件过大（%lld 字节，上限 %lld）：%@"
-          }
-        }
-      }
-    },
-    "Folder": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹"
-          }
-        }
-      }
-    },
-    "Forest": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "森林绿"
-          }
-        }
-      }
-    },
-    "Git command failed: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Git 命令失败：%@"
-          }
-        }
-      }
-    },
-    "Globe": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "地球"
-          }
-        }
-      }
-    },
-    "Gold": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "金色"
-          }
-        }
-      }
-    },
-    "Gradient": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "渐变"
-          }
-        }
-      }
-    },
-    "Graphite": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "石墨"
-          }
-        }
-      }
-    },
-    "Green": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "绿色"
-          }
-        }
-      }
-    },
-    "Grid": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "网格"
-          }
-        }
-      }
-    },
-    "Hammer": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "锤子"
-          }
-        }
-      }
-    },
-    "Hexagon": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "六边形"
-          }
-        }
-      }
-    },
-    "Hide Others": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏其他"
-          }
-        }
-      }
-    },
-    "Hide Treemux": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏 Treemux"
-          }
-        }
-      }
-    },
-    "Ice": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "冰蓝"
-          }
-        }
-      }
-    },
-    "Indigo": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "靛蓝"
-          }
-        }
-      }
-    },
-    "Internal Drive": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内置硬盘"
-          }
-        }
-      }
-    },
-    "Iris": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "鸢尾紫"
-          }
-        }
-      }
-    },
-    "Key": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "钥匙"
-          }
-        }
-      }
-    },
-    "Key-based authentication failed. Enter password to connect.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密钥认证失败。请输入密码以连接。"
-          }
-        }
-      }
-    },
-    "Laptop": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "笔记本"
-          }
-        }
-      }
-    },
-    "Lavender": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "薰衣草"
-          }
-        }
-      }
-    },
-    "Light": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "浅色"
-          }
-        }
-      }
-    },
-    "Light or dark interface": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "浅色或深色界面"
-          }
-        }
-      }
-    },
-    "Lime": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "青柠"
-          }
-        }
-      }
-    },
-    "Link": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "链接"
-          }
-        }
-      }
-    },
-    "Loading…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在加载…"
-          }
-        }
-      }
-    },
-    "Lock Document": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "锁定文档"
-          }
-        }
-      }
-    },
-    "Magenta": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "品红"
-          }
-        }
-      }
-    },
-    "Megaphone": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "扩音器"
-          }
-        }
-      }
-    },
-    "Memory": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内存"
-          }
-        }
-      }
-    },
-    "Minimize": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最小化"
-          }
-        }
-      }
-    },
-    "Mint": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "薄荷"
-          }
-        }
-      }
-    },
-    "Mocha": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "摩卡"
-          }
-        }
-      }
-    },
-    "Navy": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "藏青"
-          }
-        }
-      }
-    },
-    "Network": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "网络"
-          }
-        }
-      }
-    },
-    "Newspaper": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "报纸"
-          }
-        }
-      }
-    },
-    "No SSH authentication method available (no identity file specified and no default key found)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有可用的 SSH 认证方式（未指定密钥文件，也未找到默认密钥）"
-          }
-        }
-      }
-    },
-    "No directories found": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未找到目录"
-          }
-        }
-      }
-    },
-    "Not a git repository": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不是 git 仓库"
-          }
-        }
-      }
-    },
-    "Not connected to SFTP server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未连接到 SFTP 服务器"
-          }
-        }
-      }
-    },
-    "Olive": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "橄榄"
-          }
-        }
-      }
-    },
-    "Open Project…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开项目…"
-          }
-        }
-      }
-    },
-    "Orange": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "橙色"
-          }
-        }
-      }
-    },
-    "Orchid": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "兰紫"
-          }
-        }
-      }
-    },
-    "Paint Palette": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "调色板"
-          }
-        }
-      }
-    },
-    "Pane": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "窗格"
-          }
-        }
-      }
-    },
-    "Panels": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "面板组"
-          }
-        }
-      }
-    },
-    "Paper Plane": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "纸飞机"
-          }
-        }
-      }
-    },
-    "Password": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密码"
-          }
-        }
-      }
-    },
-    "Password Required": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要密码"
-          }
-        }
-      }
-    },
-    "Paste": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "粘贴"
-          }
-        }
-      }
-    },
-    "Paste clipboard into terminal?": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将剪贴板内容粘贴到终端？"
-          }
-        }
-      }
-    },
-    "Pasting into a shell can execute commands. Review the clipboard contents before continuing.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "粘贴到 shell 中可能会执行命令。继续之前请先检查剪贴板内容。"
-          }
-        }
-      }
-    },
-    "Peach": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蜜桃"
-          }
-        }
-      }
-    },
-    "Pencil & Ruler": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "笔尺"
-          }
-        }
-      }
-    },
-    "People": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "人物"
-          }
-        }
-      }
-    },
-    "Plum": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "李子紫"
-          }
-        }
-      }
-    },
-    "Port %lld": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "端口 %lld"
-          }
-        }
-      }
-    },
-    "Puzzle": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拼图"
-          }
-        }
-      }
-    },
-    "Quit Treemux": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "退出 Treemux"
-          }
-        }
-      }
-    },
-    "Reconnect": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新连接"
-          }
-        }
-      }
-    },
-    "Reconnect Pane": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新连接面板"
-          }
-        }
-      }
-    },
-    "Reconnect the terminal in this pane. The current foreground process will stop. Programs running in tmux will stay alive and Treemux will reattach when possible.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新连接此面板中的终端。当前前台进程将停止；tmux 中运行的程序会继续存活，Treemux 将尽可能重新附加。"
-          }
-        }
-      }
-    },
-    "Reconnect this pane?": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新连接此面板？"
-          }
-        }
-      }
-    },
-    "Redo": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重做"
-          }
-        }
-      }
-    },
-    "Remote item not found: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "找不到远程项目：%@"
-          }
-        }
-      }
-    },
-    "Reopen Closed Pane": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新打开已关闭的面板"
-          }
-        }
-      }
-    },
-    "Rich Text": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "富文本"
-          }
-        }
-      }
-    },
-    "Rose": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "玫瑰"
-          }
-        }
-      }
-    },
-    "Ruby": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "红宝石"
-          }
-        }
-      }
-    },
-    "Rust": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "铁锈"
-          }
-        }
-      }
-    },
-    "SSH authentication failed": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SSH 认证失败"
-          }
-        }
-      }
-    },
-    "SSH command failed: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SSH 命令失败：%@"
-          }
-        }
-      }
-    },
-    "SSH command timed out after %llds": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SSH 命令在 %lld 秒后超时"
-          }
-        }
-      }
-    },
-    "SSH connection lost: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SSH 连接已断开：%@"
-          }
-        }
-      }
-    },
-    "SSH key file not found: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "找不到 SSH 密钥文件：%@"
-          }
-        }
-      }
-    },
-    "Sand": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "沙色"
-          }
-        }
-      }
-    },
-    "Scope": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "瞄准镜"
-          }
-        }
-      }
-    },
-    "Scroll": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "卷轴"
-          }
-        }
-      }
-    },
-    "Select All": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全选"
-          }
-        }
-      }
-    },
-    "Select Remote Directory": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择远程目录"
-          }
-        }
-      }
-    },
-    "Server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务器"
-          }
-        }
-      }
-    },
-    "Settings…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置…"
-          }
-        }
-      }
-    },
-    "Shield": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "盾牌"
-          }
-        }
-      }
-    },
-    "Shipping Box": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快递箱"
-          }
-        }
-      }
-    },
-    "Shipping Ring": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快递环"
-          }
-        }
-      }
-    },
-    "Show All": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部显示"
-          }
-        }
-      }
-    },
-    "Sky": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "天蓝"
-          }
-        }
-      }
-    },
-    "Slate": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "石板灰"
-          }
-        }
-      }
-    },
-    "Smoke": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "烟灰"
-          }
-        }
-      }
-    },
-    "Solid": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "纯色"
-          }
-        }
-      }
-    },
-    "Sparkles": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "闪光"
-          }
-        }
-      }
-    },
-    "Square": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "方形"
-          }
-        }
-      }
-    },
-    "Start Shell": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动 Shell"
-          }
-        }
-      }
-    },
-    "Steel": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "钢灰"
-          }
-        }
-      }
-    },
-    "Tab": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "标签页"
-          }
-        }
-      }
-    },
-    "Target": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "靶心"
-          }
-        }
-      }
-    },
-    "Teal": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蓝绿"
-          }
-        }
-      }
-    },
-    "Terminal": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端"
-          }
-        }
-      }
-    },
-    "Transparent Cube": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "透明立方体"
-          }
-        }
-      }
-    },
-    "Tray": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "托盘"
-          }
-        }
-      }
-    },
-    "Turquoise": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "绿松石"
-          }
-        }
-      }
-    },
-    "Unable to reattach to the tmux session.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法重新附加到 tmux 会话。"
-          }
-        }
-      }
-    },
-    "%@ has unsaved changes.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” 存在未保存的修改。"
-          }
-        }
-      }
-    },
-    "%lld files have unsaved changes:": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个文件有未保存的修改："
-          }
-        }
-      }
-    },
-    "%lld matches": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个匹配"
-          }
-        }
-      }
-    },
-    "(file does not exist)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "（文件不存在）"
-          }
-        }
-      }
-    },
-    "22": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "22"
-          }
-        }
-      }
-    },
-    "Already in New Window": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已在独立窗口中打开"
-          }
-        }
-      }
-    },
-    "Advanced": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "高级"
-          }
-        }
-      }
-    },
-    "After": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "之后"
-          }
-        }
-      }
-    },
-    "Alias (Host)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "别名 (Host)"
-          }
-        }
-      }
-    },
-    "Always shown when no other workspace exists.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当不存在其他 workspace 时始终显示。"
-          }
-        }
-      }
-    },
-    "An item named \"%@\" already exists": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已存在名为“%@”的项目"
-          }
-        }
-      }
-    },
-    "Apply": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用"
-          }
-        }
-      }
-    },
-    "Authentication required": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要认证"
-          }
-        }
-      }
-    },
-    "Automatically check for updates": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动检查更新"
-          }
-        }
-      }
-    },
-    "Automatically download updates": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动下载更新"
-          }
-        }
-      }
-    },
-    "Backed up ✓": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已备份 ✓"
-          }
-        }
-      }
-    },
-    "Backing up…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在备份…"
-          }
-        }
-      }
-    },
-    "Backup": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "备份"
-          }
-        }
-      }
-    },
-    "Backup failed: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "备份失败：%@"
-          }
-        }
-      }
-    },
-    "Bar": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "竖线"
-          }
-        }
-      }
-    },
-    "Before": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "之前"
-          }
-        }
-      }
-    },
-    "Binary file": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "二进制文件"
-          }
-        }
-      }
-    },
-    "Blank Window": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "空白窗口"
-          }
-        }
-      }
-    },
-    "Block": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "方块"
-          }
-        }
-      }
-    },
-    "Cancel": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消"
-          }
-        }
-      }
-    },
-    "Confirm Upload": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "确认上传"
-          }
-        }
-      }
-    },
-    "Cannot connect to %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法连接到 %@"
-          }
-        }
-      }
-    },
     "Check for Updates…": {
       "localizations": {
         "zh-Hans": {
@@ -2051,12 +961,82 @@
         }
       }
     },
+    "Choose Download Destination": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择下载位置"
+          }
+        }
+      }
+    },
+    "Choose a file in the sidebar tree to open it here.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在左侧文件树中选择一个文件以在此打开。"
+          }
+        }
+      }
+    },
+    "Choose a local folder": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择本地文件夹"
+          }
+        }
+      }
+    },
+    "Choose subtle tinted separation or blend seamlessly with the workspace canvas.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择柔和着色区分层级，或与主工作区画布无缝融合。"
+          }
+        }
+      }
+    },
     "Choose…": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "选择…"
+          }
+        }
+      }
+    },
+    "Circle": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圆形"
+          }
+        }
+      }
+    },
+    "Clicking a notification reveals the pane it came from.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击通知会跳转到它来自的面板。"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
           }
         }
       }
@@ -2141,6 +1121,16 @@
         }
       }
     },
+    "Cloud": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云"
+          }
+        }
+      }
+    },
     "Comfortable": {
       "localizations": {
         "zh-Hans": {
@@ -2161,12 +1151,52 @@
         }
       }
     },
+    "Command finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令已完成"
+          }
+        }
+      }
+    },
+    "Command timed out after %lld seconds": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令在 %lld 秒后超时"
+          }
+        }
+      }
+    },
     "Compact": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "紧凑"
+          }
+        }
+      }
+    },
+    "Compass": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指南针"
+          }
+        }
+      }
+    },
+    "Confirm Upload": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认上传"
           }
         }
       }
@@ -2191,12 +1221,82 @@
         }
       }
     },
+    "Connecting…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接…"
+          }
+        }
+      }
+    },
+    "Cool arctic slate": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静谧冰灰与寒蓝"
+          }
+        }
+      }
+    },
+    "Copied absolute path": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制绝对路径"
+          }
+        }
+      }
+    },
+    "Copied relative path": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制相对路径"
+          }
+        }
+      }
+    },
+    "Copper": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紫铜"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝"
+          }
+        }
+      }
+    },
     "Copy Absolute Path": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "复制绝对路径"
+          }
+        }
+      }
+    },
+    "Copy Document": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制文档"
           }
         }
       }
@@ -2211,12 +1311,32 @@
         }
       }
     },
+    "Coral": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "珊瑚"
+          }
+        }
+      }
+    },
     "Could not create \"%@\"": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "无法创建“%@”"
+          }
+        }
+      }
+    },
+    "Could not install Treemux Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法安装 Treemux Server"
           }
         }
       }
@@ -2237,6 +1357,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "创建新的终端标签页。"
+          }
+        }
+      }
+    },
+    "Crimson": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绯红"
+          }
+        }
+      }
+    },
+    "Crisp graphite & cobalt": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清雅石墨与钴蓝"
+          }
+        }
+      }
+    },
+    "Crossed Flags": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交叉旗帜"
+          }
+        }
+      }
+    },
+    "Cube": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立方体"
+          }
+        }
+      }
+    },
+    "Currently %lld pt on this display.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本显示器上当前 %lld pt。"
+          }
+        }
+      }
+    },
+    "Cursor style": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "光标样式"
           }
         }
       }
@@ -2267,6 +1447,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义键盘快捷键"
+          }
+        }
+      }
+    },
+    "Cut": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪切"
+          }
+        }
+      }
+    },
+    "Cyan": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青色"
+          }
+        }
+      }
+    },
+    "Dark": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色"
           }
         }
       }
@@ -2311,6 +1521,16 @@
         }
       }
     },
+    "Default shell": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认 Shell"
+          }
+        }
+      }
+    },
     "Delete": {
       "localizations": {
         "zh-Hans": {
@@ -2351,6 +1571,36 @@
         }
       }
     },
+    "Delivery": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送方式"
+          }
+        }
+      }
+    },
+    "Desktop": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台式机"
+          }
+        }
+      }
+    },
+    "Dim unfocused split panes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "柔化非聚焦分屏"
+          }
+        }
+      }
+    },
     "Disable": {
       "localizations": {
         "zh-Hans": {
@@ -2361,12 +1611,42 @@
         }
       }
     },
+    "Disabled": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用"
+          }
+        }
+      }
+    },
     "Discard": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "丢弃"
+          }
+        }
+      }
+    },
+    "Display": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示器"
+          }
+        }
+      }
+    },
+    "Document": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档"
           }
         }
       }
@@ -2387,6 +1667,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "不再为此主机询问"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成"
+          }
+        }
+      }
+    },
+    "Don’t keep sessions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不保持会话"
+          }
+        }
+      }
+    },
+    "Double Tray": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双层托盘"
+          }
+        }
+      }
+    },
+    "Download": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载"
+          }
+        }
+      }
+    },
+    "Download…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载…"
+          }
+        }
+      }
+    },
+    "Duration %.1f s": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用时 %.1f 秒"
           }
         }
       }
@@ -2431,6 +1771,36 @@
         }
       }
     },
+    "Empty directory": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空目录"
+          }
+        }
+      }
+    },
+    "Enable code completion in the editor": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用编辑器中的代码补全"
+          }
+        }
+      }
+    },
+    "Encoding": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编码"
+          }
+        }
+      }
+    },
     "Enter Password": {
       "localizations": {
         "zh-Hans": {
@@ -2441,12 +1811,112 @@
         }
       }
     },
+    "Error": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出错"
+          }
+        }
+      }
+    },
+    "Exit code %lld, duration %.1f s": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出码 %lld，用时 %.1f 秒"
+          }
+        }
+      }
+    },
+    "External Drive": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外置硬盘"
+          }
+        }
+      }
+    },
+    "File": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件"
+          }
+        }
+      }
+    },
+    "File not found: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到文件：%@"
+          }
+        }
+      }
+    },
+    "File too large (%lld bytes, limit %lld): %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件过大（%lld 字节，上限 %lld）：%@"
+          }
+        }
+      }
+    },
+    "File tree density": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件树密度"
+          }
+        }
+      }
+    },
     "Files": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "文件"
+          }
+        }
+      }
+    },
+    "Filter shortcuts…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筛选快捷键…"
+          }
+        }
+      }
+    },
+    "Finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成"
+          }
+        }
+      }
+    },
+    "Folder": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹"
           }
         }
       }
@@ -2471,12 +1941,102 @@
         }
       }
     },
+    "Forest": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "森林绿"
+          }
+        }
+      }
+    },
     "General": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "通用"
+          }
+        }
+      }
+    },
+    "Git command failed: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git 命令失败：%@"
+          }
+        }
+      }
+    },
+    "Globe": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地球"
+          }
+        }
+      }
+    },
+    "Gold": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "金色"
+          }
+        }
+      }
+    },
+    "Gradient": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渐变"
+          }
+        }
+      }
+    },
+    "Graphite": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "石墨"
+          }
+        }
+      }
+    },
+    "Green": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绿色"
+          }
+        }
+      }
+    },
+    "Grid": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网格"
+          }
+        }
+      }
+    },
+    "Hammer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锤子"
           }
         }
       }
@@ -2491,12 +2051,52 @@
         }
       }
     },
+    "Hexagon": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "六边形"
+          }
+        }
+      }
+    },
+    "Hide Others": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏其他"
+          }
+        }
+      }
+    },
+    "Hide Treemux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏 Treemux"
+          }
+        }
+      }
+    },
     "Host (HostName)": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "主机 (HostName)"
+          }
+        }
+      }
+    },
+    "Ice": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冰蓝"
           }
         }
       }
@@ -2511,12 +2111,42 @@
         }
       }
     },
+    "Idle": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空闲"
+          }
+        }
+      }
+    },
+    "Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空闲指没有运行中的会话且没有已连接的窗口。回放日志是面板重新附着时重放的输出内容。"
+          }
+        }
+      }
+    },
     "Increase Terminal Font Size": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "增大终端字号"
+          }
+        }
+      }
+    },
+    "Indigo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "靛蓝"
           }
         }
       }
@@ -2541,12 +2171,92 @@
         }
       }
     },
+    "Install Treemux Server…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Treemux Server…"
+          }
+        }
+      }
+    },
     "Installed": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "已安装"
+          }
+        }
+      }
+    },
+    "Internal Drive": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置硬盘"
+          }
+        }
+      }
+    },
+    "Iris": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鸢尾紫"
+          }
+        }
+      }
+    },
+    "Keep remote sessions alive": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持远程会话"
+          }
+        }
+      }
+    },
+    "Keep sessions on “%@” alive with tmux?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 tmux 保持「%@」上的会话？"
+          }
+        }
+      }
+    },
+    "Keep terminals running when Treemux quits": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux 退出时保持终端运行"
+          }
+        }
+      }
+    },
+    "Key": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钥匙"
+          }
+        }
+      }
+    },
+    "Key-based authentication failed. Enter password to connect.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密钥认证失败。请输入密码以连接。"
           }
         }
       }
@@ -2571,12 +2281,32 @@
         }
       }
     },
+    "Language & Startup": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言与启动"
+          }
+        }
+      }
+    },
     "Language and startup behavior": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "语言和启动行为"
+          }
+        }
+      }
+    },
+    "Laptop": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "笔记本"
           }
         }
       }
@@ -2601,12 +2331,82 @@
         }
       }
     },
+    "Lavender": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "薰衣草"
+          }
+        }
+      }
+    },
+    "Lifecycle & Remote": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生命周期与远程连接"
+          }
+        }
+      }
+    },
+    "Light": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色"
+          }
+        }
+      }
+    },
+    "Light or dark interface": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色或深色界面"
+          }
+        }
+      }
+    },
+    "Lime": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青柠"
+          }
+        }
+      }
+    },
+    "Link": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接"
+          }
+        }
+      }
+    },
     "Load more": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "加载更多"
+          }
+        }
+      }
+    },
+    "Loading…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载…"
           }
         }
       }
@@ -2641,6 +2441,26 @@
         }
       }
     },
+    "Lock Document": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁定文档"
+          }
+        }
+      }
+    },
+    "Magenta": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "品红"
+          }
+        }
+      }
+    },
     "Make terminal text larger across all displays.": {
       "localizations": {
         "zh-Hans": {
@@ -2657,6 +2477,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "在所有显示器上缩小终端文字。"
+          }
+        }
+      }
+    },
+    "Megaphone": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩音器"
+          }
+        }
+      }
+    },
+    "Memory": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内存"
+          }
+        }
+      }
+    },
+    "Midnight": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "午夜极黑"
+          }
+        }
+      }
+    },
+    "Minimize": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小化"
+          }
+        }
+      }
+    },
+    "Minimum duration: %lld s": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最短时长：%lld 秒"
+          }
+        }
+      }
+    },
+    "Mint": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "薄荷"
+          }
+        }
+      }
+    },
+    "Mocha": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摩卡"
+          }
+        }
+      }
+    },
+    "Mode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外观模式"
           }
         }
       }
@@ -2717,6 +2617,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "名称不能包含斜杠"
+          }
+        }
+      }
+    },
+    "Navigate": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导航"
+          }
+        }
+      }
+    },
+    "Navy": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "藏青"
+          }
+        }
+      }
+    },
+    "Needs Attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要关注"
+          }
+        }
+      }
+    },
+    "Needs your attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要你的关注"
+          }
+        }
+      }
+    },
+    "Network": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络"
+          }
+        }
+      }
+    },
+    "Never": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从不"
           }
         }
       }
@@ -2821,6 +2781,16 @@
         }
       }
     },
+    "Newspaper": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "报纸"
+          }
+        }
+      }
+    },
     "Next Pane": {
       "localizations": {
         "zh-Hans": {
@@ -2851,6 +2821,16 @@
         }
       }
     },
+    "No SSH authentication method available (no identity file specified and no default key found)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可用的 SSH 认证方式（未指定密钥文件，也未找到默认密钥）"
+          }
+        }
+      }
+    },
     "No SSH hosts found": {
       "localizations": {
         "zh-Hans": {
@@ -2877,6 +2857,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "无终端会话"
+          }
+        }
+      }
+    },
+    "No Treemux Server or tmux on %@. Sessions on this server won’t survive disconnects.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上没有 Treemux Server 也没有 tmux，此服务器上的会话在断开后无法保留。"
+          }
+        }
+      }
+    },
+    "No directories found": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到目录"
           }
         }
       }
@@ -2931,6 +2931,16 @@
         }
       }
     },
+    "Nordic Mist": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "北欧冷雾"
+          }
+        }
+      }
+    },
     "Not Now": {
       "localizations": {
         "zh-Hans": {
@@ -2947,6 +2957,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "未设置"
+          }
+        }
+      }
+    },
+    "Not a git repository": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不是 git 仓库"
+          }
+        }
+      }
+    },
+    "Not connected to SFTP server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到 SFTP 服务器"
           }
         }
       }
@@ -2971,6 +3001,16 @@
         }
       }
     },
+    "Nothing needs your attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时没有需要你关注的内容"
+          }
+        }
+      }
+    },
     "Nothing to back up (new file)": {
       "localizations": {
         "zh-Hans": {
@@ -2981,12 +3021,92 @@
         }
       }
     },
+    "Notifications": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
+          }
+        }
+      }
+    },
+    "Notify on errors": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出错时通知"
+          }
+        }
+      }
+    },
+    "Notify when a task finishes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务完成时通知"
+          }
+        }
+      }
+    },
+    "Notify when input or confirmation is required": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要输入或确认时通知"
+          }
+        }
+      }
+    },
+    "Notify when long commands finish": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长命令结束时通知"
+          }
+        }
+      }
+    },
     "OK": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "好"
+          }
+        }
+      }
+    },
+    "Olive": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "橄榄"
+          }
+        }
+      }
+    },
+    "On startup": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时"
+          }
+        }
+      }
+    },
+    "Only when the pane is not visible": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当面板不可见时"
           }
         }
       }
@@ -3031,12 +3151,12 @@
         }
       }
     },
-    "Open in New Window": {
+    "Open Project…": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在新窗口中打开"
+            "value": "打开项目…"
           }
         }
       }
@@ -3047,6 +3167,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "将目录作为项目打开。"
+          }
+        }
+      }
+    },
+    "Open in New Window": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新窗口中打开"
           }
         }
       }
@@ -3081,6 +3211,46 @@
         }
       }
     },
+    "Orange": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "橙色"
+          }
+        }
+      }
+    },
+    "Orchid": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "兰紫"
+          }
+        }
+      }
+    },
+    "Overwrite": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "覆盖"
+          }
+        }
+      }
+    },
+    "Paint Palette": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调色板"
+          }
+        }
+      }
+    },
     "Palette": {
       "localizations": {
         "zh-Hans": {
@@ -3091,12 +3261,92 @@
         }
       }
     },
+    "Pane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗格"
+          }
+        }
+      }
+    },
+    "Panels": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面板组"
+          }
+        }
+      }
+    },
     "Panes": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "窗格"
+          }
+        }
+      }
+    },
+    "Paper Plane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纸飞机"
+          }
+        }
+      }
+    },
+    "Password": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码"
+          }
+        }
+      }
+    },
+    "Password Required": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要密码"
+          }
+        }
+      }
+    },
+    "Paste": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴"
+          }
+        }
+      }
+    },
+    "Paste clipboard into terminal?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将剪贴板内容粘贴到终端？"
+          }
+        }
+      }
+    },
+    "Pasting into a shell can execute commands. Review the clipboard contents before continuing.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴到 shell 中可能会执行命令。继续之前请先检查剪贴板内容。"
           }
         }
       }
@@ -3121,6 +3371,66 @@
         }
       }
     },
+    "Pause rendering of hidden terminals": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停渲染隐藏的终端"
+          }
+        }
+      }
+    },
+    "Peach": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "蜜桃"
+          }
+        }
+      }
+    },
+    "Pencil & Ruler": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "笔尺"
+          }
+        }
+      }
+    },
+    "People": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人物"
+          }
+        }
+      }
+    },
+    "Performance": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "性能"
+          }
+        }
+      }
+    },
+    "Persistence": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话持久化"
+          }
+        }
+      }
+    },
     "Pin Tab": {
       "localizations": {
         "zh-Hans": {
@@ -3131,12 +3441,42 @@
         }
       }
     },
+    "Play a sound": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放提示音"
+          }
+        }
+      }
+    },
+    "Plum": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "李子紫"
+          }
+        }
+      }
+    },
     "Port": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "端口"
+          }
+        }
+      }
+    },
+    "Port %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端口 %lld"
           }
         }
       }
@@ -3211,6 +3551,56 @@
         }
       }
     },
+    "Puzzle": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拼图"
+          }
+        }
+      }
+    },
+    "Quit Anyway": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然退出"
+          }
+        }
+      }
+    },
+    "Quit Treemux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Treemux"
+          }
+        }
+      }
+    },
+    "Quit and Terminate All": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出并终止全部"
+          }
+        }
+      }
+    },
+    "Quitting now will discard these changes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在退出将丢弃这些更改。"
+          }
+        }
+      }
+    },
     "Random": {
       "localizations": {
         "zh-Hans": {
@@ -3221,12 +3611,102 @@
         }
       }
     },
+    "Raw SSH Configuration": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始 SSH 配置"
+          }
+        }
+      }
+    },
     "Read-only · edit in raw file": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "只读 · 请用原文编辑"
+          }
+        }
+      }
+    },
+    "Recent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近动态"
+          }
+        }
+      }
+    },
+    "Reconnect": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新连接"
+          }
+        }
+      }
+    },
+    "Reconnect Pane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新连接面板"
+          }
+        }
+      }
+    },
+    "Reconnect the terminal in this pane. The current foreground process will stop. Programs running in tmux will stay alive and Treemux will reattach when possible.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新连接此面板中的终端。当前前台进程将停止；tmux 中运行的程序会继续存活，Treemux 将尽可能重新附加。"
+          }
+        }
+      }
+    },
+    "Reconnect this pane?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新连接此面板？"
+          }
+        }
+      }
+    },
+    "Reconnecting to session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新连接会话"
+          }
+        }
+      }
+    },
+    "Reconnecting to session…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新连接会话…"
+          }
+        }
+      }
+    },
+    "Redo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重做"
           }
         }
       }
@@ -3261,12 +3741,42 @@
         }
       }
     },
+    "Remote Path": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程路径"
+          }
+        }
+      }
+    },
     "Remote Server": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "远程服务器"
+          }
+        }
+      }
+    },
+    "Remote item not found: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到远程项目：%@"
+          }
+        }
+      }
+    },
+    "Remote server cannot safely replace this file.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程服务器无法安全地替换此文件。"
           }
         }
       }
@@ -3321,12 +3831,42 @@
         }
       }
     },
+    "Reopen Closed Pane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新打开已关闭的面板"
+          }
+        }
+      }
+    },
+    "Reopen panes on next launch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下次启动时恢复窗格"
+          }
+        }
+      }
+    },
     "Repair": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "修复"
+          }
+        }
+      }
+    },
+    "Replay log limit: %lld MiB per session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回放日志上限：每个会话 %lld MiB"
           }
         }
       }
@@ -3381,16 +3921,6 @@
         }
       }
     },
-    "Remote server cannot safely replace this file.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "远程服务器无法安全地替换此文件。"
-          }
-        }
-      }
-    },
     "Retry": {
       "localizations": {
         "zh-Hans": {
@@ -3411,12 +3941,72 @@
         }
       }
     },
+    "Reveal this pane": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定位到此面板"
+          }
+        }
+      }
+    },
+    "Rich Text": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "富文本"
+          }
+        }
+      }
+    },
+    "Rose": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "玫瑰"
+          }
+        }
+      }
+    },
     "Row height and font size in the file browser tree.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "文件浏览器树的行高与字号。"
+          }
+        }
+      }
+    },
+    "Ruby": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "红宝石"
+          }
+        }
+      }
+    },
+    "Run": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行"
+          }
+        }
+      }
+    },
+    "Rust": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "铁锈"
           }
         }
       }
@@ -3451,12 +4041,82 @@
         }
       }
     },
+    "SSH authentication failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH 认证失败"
+          }
+        }
+      }
+    },
+    "SSH command failed: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH 命令失败：%@"
+          }
+        }
+      }
+    },
+    "SSH command timed out after %llds": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH 命令在 %lld 秒后超时"
+          }
+        }
+      }
+    },
     "SSH config file paths": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "SSH 配置文件路径"
+          }
+        }
+      }
+    },
+    "SSH connection lost: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH 连接已断开：%@"
+          }
+        }
+      }
+    },
+    "SSH key file not found: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 SSH 密钥文件：%@"
+          }
+        }
+      }
+    },
+    "SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器上安装了 Treemux Server 时 SSH 面板会自动使用它（原地重连、屏幕回放、AI 状态）；只有 tmux 的服务器使用 Treemux 自己管理的 tmux 会话（-L treemux，忽略你的 tmux 配置）；两者都没有的服务器使用普通 ssh。"
+          }
+        }
+      }
+    },
+    "Sand": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沙色"
           }
         }
       }
@@ -3511,6 +4171,36 @@
         }
       }
     },
+    "Scope": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "瞄准镜"
+          }
+        }
+      }
+    },
+    "Scroll": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卷轴"
+          }
+        }
+      }
+    },
+    "Seamless": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无缝融合"
+          }
+        }
+      }
+    },
     "Search": {
       "localizations": {
         "zh-Hans": {
@@ -3551,6 +4241,26 @@
         }
       }
     },
+    "Select All": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选"
+          }
+        }
+      }
+    },
+    "Select Remote Directory": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择远程目录"
+          }
+        }
+      }
+    },
     "Select a file from the tree": {
       "localizations": {
         "zh-Hans": {
@@ -3567,6 +4277,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择或打开一个项目以开始使用"
+          }
+        }
+      }
+    },
+    "Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器"
+          }
+        }
+      }
+    },
+    "Service": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务"
+          }
+        }
+      }
+    },
+    "Service Status": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务状态"
+          }
+        }
+      }
+    },
+    "Sessions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话"
           }
         }
       }
@@ -3591,12 +4341,52 @@
         }
       }
     },
+    "Settings saved": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置已保存"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
+          }
+        }
+      }
+    },
     "Shell": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "终端"
+          }
+        }
+      }
+    },
+    "Shell & Cursor": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shell 与光标"
+          }
+        }
+      }
+    },
+    "Shell Commands": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shell 命令"
           }
         }
       }
@@ -3611,12 +4401,62 @@
         }
       }
     },
+    "Shield": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "盾牌"
+          }
+        }
+      }
+    },
+    "Shipping Box": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快递箱"
+          }
+        }
+      }
+    },
+    "Shipping Ring": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快递环"
+          }
+        }
+      }
+    },
     "Shortcuts": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "快捷键"
+          }
+        }
+      }
+    },
+    "Show All": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部显示"
+          }
+        }
+      }
+    },
+    "Show default terminal (~)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示默认终端 (~)"
           }
         }
       }
@@ -3641,12 +4481,32 @@
         }
       }
     },
+    "Show unread count on the Dock icon": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Dock 图标上显示未读数量"
+          }
+        }
+      }
+    },
     "Sidebar Icons": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "侧边栏图标"
+          }
+        }
+      }
+    },
+    "Sidebar surface": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧边栏表面风格"
           }
         }
       }
@@ -3661,6 +4521,36 @@
         }
       }
     },
+    "Skip": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳过"
+          }
+        }
+      }
+    },
+    "Sky": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "天蓝"
+          }
+        }
+      }
+    },
+    "Slate": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "石板灰"
+          }
+        }
+      }
+    },
     "Smaller": {
       "localizations": {
         "zh-Hans": {
@@ -3671,12 +4561,52 @@
         }
       }
     },
+    "Smoke": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "烟灰"
+          }
+        }
+      }
+    },
+    "Softly lowers contrast on inactive panes so keyboard focus stays obvious without heavy borders.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻度降低非活跃分屏的视觉权重，无需粗重边框即可清晰分辨键盘焦点。"
+          }
+        }
+      }
+    },
+    "Software Updates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件更新"
+          }
+        }
+      }
+    },
     "Software update preferences": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "软件更新偏好设置"
+          }
+        }
+      }
+    },
+    "Solid": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯色"
           }
         }
       }
@@ -3697,6 +4627,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "宽松"
+          }
+        }
+      }
+    },
+    "Sparkles": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "闪光"
           }
         }
       }
@@ -3791,6 +4731,56 @@
         }
       }
     },
+    "Square": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方形"
+          }
+        }
+      }
+    },
+    "Start Shell": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动 Shell"
+          }
+        }
+      }
+    },
+    "State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状态来自 OSC 7501 程序状态协议（Claude Code、Codex、pi、Qwen Code、Goose、Kiro）以及终端通知。不会向你的工具配置中安装任何 hook。"
+          }
+        }
+      }
+    },
+    "Steel": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钢灰"
+          }
+        }
+      }
+    },
+    "Studio": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio 默认"
+          }
+        }
+      }
+    },
     "Style": {
       "localizations": {
         "zh-Hans": {
@@ -3807,6 +4797,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "补全建议来自当前缓冲区中已出现的单词。暂不支持基于 LSP 的补全。"
+          }
+        }
+      }
+    },
+    "Switch Appearance": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换外观"
           }
         }
       }
@@ -3841,6 +4841,16 @@
         }
       }
     },
+    "Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签页"
+          }
+        }
+      }
+    },
     "Tab name": {
       "localizations": {
         "zh-Hans": {
@@ -3861,12 +4871,72 @@
         }
       }
     },
+    "Target": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "靶心"
+          }
+        }
+      }
+    },
+    "Teal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "蓝绿"
+          }
+        }
+      }
+    },
+    "Terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端"
+          }
+        }
+      }
+    },
     "Terminal Font Size": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "终端字号"
+          }
+        }
+      }
+    },
+    "Terminal bell": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端响铃"
+          }
+        }
+      }
+    },
+    "Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端进程由一个小型后台服务（treemux-server）持有。退出、崩溃或升级 Treemux 都不会中断它们；面板会在下次启动时重新附着。关闭后由 Treemux 直接持有每个进程。"
+          }
+        }
+      }
+    },
+    "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Treemux 后终端继续运行，下次启动时回到各自的面板中。关闭后，退出时会终止所有终端。若只想一次性结束全部会话，请按住 Option 键并在应用菜单中选择“退出并终止全部”。"
           }
         }
       }
@@ -3891,6 +4961,26 @@
         }
       }
     },
+    "The connection to this session was lost.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与此会话的连接已丢失。"
+          }
+        }
+      }
+    },
+    "The connection was interrupted. Retry when it is available.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接已中断，请在连接恢复后重试。"
+          }
+        }
+      }
+    },
     "The following file changes will be made:": {
       "localizations": {
         "zh-Hans": {
@@ -3911,12 +5001,112 @@
         }
       }
     },
+    "The remaining transfer was cancelled.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余传输已取消。"
+          }
+        }
+      }
+    },
+    "The session daemon connection was lost.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与会话守护进程的连接已断开。"
+          }
+        }
+      }
+    },
+    "The session daemon helper is not available.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话守护进程 helper 不可用。"
+          }
+        }
+      }
+    },
+    "The symbolic link could not be expanded.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法展开此符号链接。"
+          }
+        }
+      }
+    },
+    "The symbolic link target cannot be read.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取此符号链接的目标。"
+          }
+        }
+      }
+    },
+    "The symbolic link target could not be resolved.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法解析此符号链接的目标。"
+          }
+        }
+      }
+    },
+    "The symbolic link target no longer exists.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此符号链接的目标已不存在。"
+          }
+        }
+      }
+    },
+    "Theme Palette": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题配色"
+          }
+        }
+      }
+    },
+    "Theme palette, light/dark mode, and workspace surfaces": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题配色、浅色/深色模式与工作区表面风格"
+          }
+        }
+      }
+    },
     "This project is no longer available.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "该项目已不再可用。"
+          }
+        }
+      }
+    },
+    "This server has no Treemux Server. tmux can keep remote sessions alive across network changes, sleep and restarts. Installing Treemux Server gives you reconnect from the same place, screen replay and AI status as well.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器没有 Treemux Server。tmux 可以让远程会话在断网、休眠和重启后继续；安装 Treemux Server 还能获得原地重连、屏幕回放和 AI 状态等完整能力。"
           }
         }
       }
@@ -3931,12 +5121,12 @@
         }
       }
     },
-    "This worktree has no active terminal session.": {
+    "This symbolic link points to an ancestor, so expansion was stopped.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该工作树没有活动的终端会话。"
+            "value": "此符号链接指向上级目录，已停止展开。"
           }
         }
       }
@@ -3947,6 +5137,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "这将从侧边栏中移除该项目。磁盘上的文件不会受到影响。"
+          }
+        }
+      }
+    },
+    "This worktree has no active terminal session.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该工作树没有活动的终端会话。"
+          }
+        }
+      }
+    },
+    "Tinted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微染色分层"
           }
         }
       }
@@ -3971,12 +5181,132 @@
         }
       }
     },
+    "Toggle between light and dark mode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浅色与深色模式之间切换"
+          }
+        }
+      }
+    },
+    "Transfer Summary": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "传输摘要"
+          }
+        }
+      }
+    },
+    "Transfer paused": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "传输已暂停"
+          }
+        }
+      }
+    },
+    "Transfer stopped because a symbolic link points to an ancestor.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "符号链接指向上级目录，传输已停止。"
+          }
+        }
+      }
+    },
+    "Transferring files…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在传输文件…"
+          }
+        }
+      }
+    },
+    "Transparent Cube": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透明立方体"
+          }
+        }
+      }
+    },
+    "Tray": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "托盘"
+          }
+        }
+      }
+    },
+    "Treemux Server installed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux Server 已安装"
+          }
+        }
+      }
+    },
+    "Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux Server 让远程终端持续运行，并支持原地重连、屏幕回放和 AI 状态显示。"
+          }
+        }
+      }
+    },
     "Treemux can show when %@ finishes or needs your input": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "Treemux 可以在 %@ 完成或需要输入时提示"
+          }
+        }
+      }
+    },
+    "True-black OLED indigo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯黑 OLED 与靛紫"
+          }
+        }
+      }
+    },
+    "Turquoise": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绿松石"
+          }
+        }
+      }
+    },
+    "Unable to reattach to the tmux session.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法重新附加到 tmux 会话。"
           }
         }
       }
@@ -4031,6 +5361,16 @@
         }
       }
     },
+    "Unsaved Changes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未保存的修改"
+          }
+        }
+      }
+    },
     "Unsaved changes": {
       "localizations": {
         "zh-Hans": {
@@ -4077,6 +5417,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新"
+          }
+        }
+      }
+    },
+    "Upload": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传"
+          }
+        }
+      }
+    },
+    "Upload to: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传到：%@"
+          }
+        }
+      }
+    },
+    "Use tmux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 tmux"
           }
         }
       }
@@ -4131,12 +5501,42 @@
         }
       }
     },
+    "Waiting for you": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你的确认"
+          }
+        }
+      }
+    },
     "Wand": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "魔杖"
+          }
+        }
+      }
+    },
+    "Warm Sand": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暖纸流沙"
+          }
+        }
+      }
+    },
+    "Warm paper & espresso": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "护眼暖纸与深棕"
           }
         }
       }
@@ -4151,12 +5551,42 @@
         }
       }
     },
+    "Working": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中"
+          }
+        }
+      }
+    },
     "Workspace": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "工作区"
+          }
+        }
+      }
+    },
+    "Workspace & Editor": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区与编辑器"
+          }
+        }
+      }
+    },
+    "Workspace Surfaces": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区表面"
           }
         }
       }
@@ -4241,1052 +5671,12 @@
         }
       }
     },
-    "1 file has unsaved changes.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有 1 个文件未保存更改。"
-          }
-        }
-      }
-    },
-    "%d files have unsaved changes.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有 %d 个文件未保存更改。"
-          }
-        }
-      }
-    },
     "…and %d more.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "…以及另外 %d 个。"
-          }
-        }
-      }
-    },
-    "Quitting now will discard these changes.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现在退出将丢弃这些更改。"
-          }
-        }
-      }
-    },
-    "Quit Anyway": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仍然退出"
-          }
-        }
-      }
-    },
-    "This symbolic link points to an ancestor, so expansion was stopped.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此符号链接指向上级目录，已停止展开。"
-          }
-        }
-      }
-    },
-    "The symbolic link could not be expanded.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法展开此符号链接。"
-          }
-        }
-      }
-    },
-    "The symbolic link target no longer exists.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此符号链接的目标已不存在。"
-          }
-        }
-      }
-    },
-    "The symbolic link target cannot be read.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取此符号链接的目标。"
-          }
-        }
-      }
-    },
-    "The symbolic link target could not be resolved.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法解析此符号链接的目标。"
-          }
-        }
-      }
-    },
-    "A destination item already exists at %@.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目标位置已存在项目：%@。"
-          }
-        }
-      }
-    },
-    "An item already exists": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "项目已存在"
-          }
-        }
-      }
-    },
-    "Cancel All": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部取消"
-          }
-        }
-      }
-    },
-    "Choose Download Destination": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择下载位置"
-          }
-        }
-      }
-    },
-    "Done": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成"
-          }
-        }
-      }
-    },
-    "Download": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下载"
-          }
-        }
-      }
-    },
-    "Download…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下载…"
-          }
-        }
-      }
-    },
-    "Overwrite": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "覆盖"
-          }
-        }
-      }
-    },
-    "Skip": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跳过"
-          }
-        }
-      }
-    },
-    "The connection was interrupted. Retry when it is available.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接已中断，请在连接恢复后重试。"
-          }
-        }
-      }
-    },
-    "The remaining transfer was cancelled.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剩余传输已取消。"
-          }
-        }
-      }
-    },
-    "Transfer paused": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "传输已暂停"
-          }
-        }
-      }
-    },
-    "Transfer stopped because a symbolic link points to an ancestor.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "符号链接指向上级目录，传输已停止。"
-          }
-        }
-      }
-    },
-    "Transfer Summary": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "传输摘要"
-          }
-        }
-      }
-    },
-    "Transferring files…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在传输文件…"
-          }
-        }
-      }
-    },
-    "Upload": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上传"
-          }
-        }
-      }
-    },
-    "Upload to: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上传到：%@"
-          }
-        }
-      }
-    },
-    "Terminal bell": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端响铃"
-          }
-        }
-      }
-    },
-    "Agent": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能体"
-          }
-        }
-      }
-    },
-    "Idle": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "空闲"
-          }
-        }
-      }
-    },
-    "Working": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作中"
-          }
-        }
-      }
-    },
-    "Waiting for you": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待你的确认"
-          }
-        }
-      }
-    },
-    "Finished": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
-          }
-        }
-      }
-    },
-    "Error": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "出错"
-          }
-        }
-      }
-    },
-    "Agent working": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能体工作中"
-          }
-        }
-      }
-    },
-    "Needs your attention": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你的关注"
-          }
-        }
-      }
-    },
-    "Agent reported an error": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能体报告了错误"
-          }
-        }
-      }
-    },
-    "Agent finished": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能体已完成"
-          }
-        }
-      }
-    },
-    "Notifications": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知"
-          }
-        }
-      }
-    },
-    "Agent activity, long commands, and Dock badge": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能体活动、长命令与 Dock 角标"
-          }
-        }
-      }
-    },
-    "Notify when a task finishes": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "任务完成时通知"
-          }
-        }
-      }
-    },
-    "Notify when input or confirmation is required": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要输入或确认时通知"
-          }
-        }
-      }
-    },
-    "Notify on errors": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "出错时通知"
-          }
-        }
-      }
-    },
-    "AI Agent Activity": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 智能体活动"
-          }
-        }
-      }
-    },
-    "State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状态来自 OSC 7501 程序状态协议（Claude Code、Codex、pi、Qwen Code、Goose、Kiro）以及终端通知。不会向你的工具配置中安装任何 hook。"
-          }
-        }
-      }
-    },
-    "Notify when long commands finish": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "长命令结束时通知"
-          }
-        }
-      }
-    },
-    "Minimum duration: %lld s": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最短时长：%lld 秒"
-          }
-        }
-      }
-    },
-    "Shell Commands": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shell 命令"
-          }
-        }
-      }
-    },
-    "Applies to plain shell commands. AI tools that report their own state are not notified twice.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅适用于普通 shell 命令。会自行上报状态的 AI 工具不会重复通知。"
-          }
-        }
-      }
-    },
-    "Only when the pane is not visible": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅当面板不可见时"
-          }
-        }
-      }
-    },
-    "Play a sound": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "播放提示音"
-          }
-        }
-      }
-    },
-    "Show unread count on the Dock icon": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Dock 图标上显示未读数量"
-          }
-        }
-      }
-    },
-    "Delivery": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "推送方式"
-          }
-        }
-      }
-    },
-    "Clicking a notification reveals the pane it came from.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点击通知会跳转到它来自的面板。"
-          }
-        }
-      }
-    },
-    "Exit code %lld, duration %.1f s": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "退出码 %lld，用时 %.1f 秒"
-          }
-        }
-      }
-    },
-    "Duration %.1f s": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用时 %.1f 秒"
-          }
-        }
-      }
-    },
-    "Command finished": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令已完成"
-          }
-        }
-      }
-    },
-    "%@ needs your attention": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 需要你的确认"
-          }
-        }
-      }
-    },
-    "The session daemon connection was lost.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "与会话守护进程的连接已断开。"
-          }
-        }
-      }
-    },
-    "Quit and Terminate All": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "退出并终止全部"
-          }
-        }
-      }
-    },
-    "Sessions": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会话"
-          }
-        }
-      }
-    },
-    "Background sessions and the session daemon": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台会话与会话守护进程"
-          }
-        }
-      }
-    },
-    "Keep terminals running when Treemux quits": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Treemux 退出时保持终端运行"
-          }
-        }
-      }
-    },
-    "Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端进程由一个小型后台服务（treemux-server）持有。退出、崩溃或升级 Treemux 都不会中断它们；面板会在下次启动时重新附着。关闭后由 Treemux 直接持有每个进程。"
-          }
-        }
-      }
-    },
-    "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "退出 Treemux 后终端继续运行，下次启动时回到各自的面板中。关闭后，退出时会终止所有终端。若只想一次性结束全部会话，请按住 Option 键并在应用菜单中选择“退出并终止全部”。"
-          }
-        }
-      }
-    },
-    "Background service exits after %lld idle minutes": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台服务空闲 %lld 分钟后退出"
-          }
-        }
-      }
-    },
-    "Replay log limit: %lld MiB per session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回放日志上限：每个会话 %lld MiB"
-          }
-        }
-      }
-    },
-    "Service": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务"
-          }
-        }
-      }
-    },
-    "Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "空闲指没有运行中的会话且没有已连接的窗口。回放日志是面板重新附着时重放的输出内容。"
-          }
-        }
-      }
-    },
-    "Service Status": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务状态"
-          }
-        }
-      }
-    },
-    "Agent Activity": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能体活动"
-          }
-        }
-      }
-    },
-    "Nothing needs your attention": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时没有需要你关注的内容"
-          }
-        }
-      }
-    },
-    "Reveal this pane": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "定位到此面板"
-          }
-        }
-      }
-    },
-    "Never": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从不"
-          }
-        }
-      }
-    },
-    "Keep sessions on “%@” alive with tmux?": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 tmux 保持「%@」上的会话？"
-          }
-        }
-      }
-    },
-    "Reconnecting to session…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在重新连接会话…"
-          }
-        }
-      }
-    },
-    "Reconnecting to session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在重新连接会话"
-          }
-        }
-      }
-    },
-    "The connection to this session was lost.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "与此会话的连接已丢失。"
-          }
-        }
-      }
-    },
-    "This server has no Treemux Server. tmux can keep remote sessions alive across network changes, sleep and restarts. Installing Treemux Server gives you reconnect from the same place, screen replay and AI status as well.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此服务器没有 Treemux Server。tmux 可以让远程会话在断网、休眠和重启后继续；安装 Treemux Server 还能获得原地重连、屏幕回放和 AI 状态等完整能力。"
-          }
-        }
-      }
-    },
-    "Use tmux": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 tmux"
-          }
-        }
-      }
-    },
-    "Install Treemux Server…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装 Treemux Server…"
-          }
-        }
-      }
-    },
-    "Don’t keep sessions": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不保持会话"
-          }
-        }
-      }
-    },
-    "No Treemux Server or tmux on %@. Sessions on this server won’t survive disconnects.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 上没有 Treemux Server 也没有 tmux，此服务器上的会话在断开后无法保留。"
-          }
-        }
-      }
-    },
-    "Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Treemux Server 让远程终端持续运行，并支持原地重连、屏幕回放和 AI 状态显示。"
-          }
-        }
-      }
-    },
-    "Keep remote sessions alive": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保持远程会话"
-          }
-        }
-      }
-    },
-    "Ask once per server about tmux": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每台服务器询问一次是否使用 tmux"
-          }
-        }
-      }
-    },
-    "Always use tmux when available": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有 tmux 时总是使用"
-          }
-        }
-      }
-    },
-    "SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务器上安装了 Treemux Server 时 SSH 面板会自动使用它（原地重连、屏幕回放、AI 状态）；只有 tmux 的服务器使用 Treemux 自己管理的 tmux 会话（-L treemux，忽略你的 tmux 配置）；两者都没有的服务器使用普通 ssh。"
-          }
-        }
-      }
-    },
-    "The session daemon helper is not available.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会话守护进程 helper 不可用。"
-          }
-        }
-      }
-    },
-    "Treemux Server installed": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Treemux Server 已安装"
-          }
-        }
-      }
-    },
-    "Could not install Treemux Server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法安装 Treemux Server"
-          }
-        }
-      }
-    },
-    "Add a server with +": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点击 + 添加服务器"
-          }
-        }
-      }
-    },
-    "Choose a file in the sidebar tree to open it here.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在左侧文件树中选择一个文件以在此打开。"
-          }
-        }
-      }
-    },
-    "Choose a local folder": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择本地文件夹"
-          }
-        }
-      }
-    },
-    "Cursor style": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "光标样式"
-          }
-        }
-      }
-    },
-    "Default shell": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认 Shell"
-          }
-        }
-      }
-    },
-    "Disabled": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已停用"
-          }
-        }
-      }
-    },
-    "Enable code completion in the editor": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启用编辑器中的代码补全"
-          }
-        }
-      }
-    },
-    "File tree density": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件树密度"
-          }
-        }
-      }
-    },
-    "On startup": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动时"
-          }
-        }
-      }
-    },
-    "Pause rendering of hidden terminals": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂停渲染隐藏的终端"
-          }
-        }
-      }
-    },
-    "Remote Path": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "远程路径"
-          }
-        }
-      }
-    },
-    "Reopen panes on next launch": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下次启动时恢复窗格"
-          }
-        }
-      }
-    },
-    "Show default terminal (~)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示默认终端 (~)"
-          }
-        }
-      }
-    },
-    "Unsaved Changes": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未保存的修改"
           }
         }
       }

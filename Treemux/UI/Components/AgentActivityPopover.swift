@@ -47,11 +47,25 @@ struct AgentActivityPopover: View {
         return coordinator.entries()
     }
 
+    private var attentionEntries: [AgentActivityCoordinator.Entry] {
+        entries.filter { $0.status?.state == .blocked || $0.status?.state == .error || $0.bellPending }
+    }
+
+    private var workingEntries: [AgentActivityCoordinator.Entry] {
+        entries.filter { $0.status?.state == .working && !$0.bellPending }
+    }
+
+    private var recentEntries: [AgentActivityCoordinator.Entry] {
+        let prioritized = Set(attentionEntries.map(\.id) + workingEntries.map(\.id))
+        return entries.filter { !prioritized.contains($0.id) }
+    }
+
     var body: some View {
         let items = entries
+        let attention = attentionEntries
+        let working = workingEntries
+        let recent = recentEntries
         VStack(alignment: .leading, spacing: 0) {
-            // Header (spec §4.1): 16 top / 12 bottom, 13pt semibold title,
-            // badge-count for the number of entries.
             HStack {
                 Text("Agent Activity")
                     .font(DesignFonts.sectionTitle)
@@ -59,42 +73,81 @@ struct AgentActivityPopover: View {
                 Spacer()
                 Text("\(items.count)")
                     .font(DesignFonts.dataMicro)
+                    .monospacedDigit()
                     .foregroundStyle(theme.textSecondary)
-                    .frame(height: 14)
-                    .padding(.horizontal, Spacing.p4)
+                    .frame(height: 16)
+                    .padding(.horizontal, Spacing.p8)
                     .background(
                         theme.controlColor,
-                        in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                        in: Capsule()
                     )
             }
-            .padding(.horizontal, Spacing.p12)
+            .padding(.horizontal, Spacing.p16)
             .padding(.top, Spacing.p16)
             .padding(.bottom, Spacing.p12)
             .hairline(.bottom)
+
             if items.isEmpty {
-                Text("Nothing needs your attention")
-                    .font(DesignFonts.caption)
-                    .foregroundStyle(theme.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Spacing.p12)
+                VStack(spacing: Spacing.p8) {
+                    Image(systemName: "bell.slash")
+                        .font(DesignFonts.glyph(18))
+                        .foregroundStyle(theme.textMuted)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            theme.controlColor,
+                            in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        )
+                    Text("Nothing needs your attention")
+                        .font(DesignFonts.callout)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Spacing.p24)
+                .padding(.horizontal, Spacing.p16)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Spacing.p2) {
-                        ForEach(items) { entry in
-                            AgentActivityRow(entry: entry) { onReveal(entry.paneID) }
+                    LazyVStack(alignment: .leading, spacing: Spacing.p4) {
+                        if !attention.isEmpty {
+                            sectionHeader("Needs Attention", color: theme.warningColor)
+                            ForEach(attention) { entry in
+                                AgentActivityRow(entry: entry) { onReveal(entry.paneID) }
+                            }
+                        }
+                        if !working.isEmpty {
+                            sectionHeader("Working", color: theme.accentColor)
+                            ForEach(working) { entry in
+                                AgentActivityRow(entry: entry) { onReveal(entry.paneID) }
+                            }
+                        }
+                        if !recent.isEmpty {
+                            sectionHeader("Recent", color: theme.textSecondary)
+                            ForEach(recent) { entry in
+                                AgentActivityRow(entry: entry) { onReveal(entry.paneID) }
+                            }
                         }
                     }
-                    .padding(.vertical, Spacing.p4)
+                    .padding(Spacing.p8)
                 }
                 .frame(maxHeight: 400)
             }
         }
-        .frame(width: 340)
-        // Popovers are `raised` surfaces (spec §2.2), not pane chrome. The
-        // presentation background repaints the system arrow/ring too, which
-        // would otherwise keep the material color and show a seam in dark.
-        .background(theme.raisedColor)
-        .presentationBackground(theme.raisedColor)
+        .frame(width: 348)
+        .background(theme.elevatedColor)
+        .presentationBackground(theme.elevatedColor)
+    }
+
+    private func sectionHeader(_ title: LocalizedStringKey, color: Color) -> some View {
+        HStack(spacing: Spacing.p4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5, height: 5)
+            Text(title)
+                .font(DesignFonts.chromeStrong)
+                .foregroundStyle(theme.textSecondary)
+        }
+        .padding(.horizontal, Spacing.p8)
+        .padding(.top, Spacing.p8)
+        .padding(.bottom, Spacing.p2)
     }
 }
 
@@ -117,7 +170,7 @@ private struct AgentActivityRow: View {
                         .font(DesignFonts.glyph(14))
                         .foregroundStyle(theme.textMuted)
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.p2) {
                     Text(entry.title)
                         .font(DesignFonts.callout.weight(.medium))
                         .foregroundStyle(theme.textPrimary)
@@ -128,19 +181,15 @@ private struct AgentActivityRow: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                // Trailing status indicator: static by design (2026-05 decision,
-                // no pulse); only the hover layer below animates.
                 if let status = entry.status {
-                    AgentStatusGlyph(status: status, size: 11)
+                    AgentStatusGlyph(status: status, size: 12)
                 }
             }
-            .padding(.horizontal, Spacing.p12)
+            .padding(.horizontal, Spacing.p8)
             .padding(.vertical, Spacing.p8)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .background(
-                // Always-rendered hover layer; only its opacity animates so
-                // status glyph changes inside the row stay unanimated.
-                RoundedRectangle(cornerRadius: Radius.md)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .fill(theme.hoverColor)
                     .opacity(isHovered ? 1 : 0)
                     .animation(Motion.hoverAnimation(isHovered), value: isHovered)

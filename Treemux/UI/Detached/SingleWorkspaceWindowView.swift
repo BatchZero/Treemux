@@ -155,16 +155,18 @@ struct SingleWorkspaceWindowView: View {
         activity: SidebarIconActivityIndicator,
         indent: CGFloat = 0
     ) -> some View {
-        SidebarNodeRow(
+        let selected = (localSelection ?? workspace.id) == id
+        return SidebarNodeRow(
             node: node,
             store: store,
             theme: theme,
-            isSelected: (localSelection ?? workspace.id) == id,
+            isSelected: selected,
             activityIndicator: activity,
             icon: SidebarNodeRow.icon(for: node, store: store),
             isCurrentWorktree: node.worktree.map { currentWorktreePath == $0.path.path } ?? false
         )
         .padding(.leading, indent)
+        .detachedSidebarRowSurface(isSelected: selected, theme: theme)
         .contentShape(Rectangle())
         .onTapGesture {
             localSelection = id

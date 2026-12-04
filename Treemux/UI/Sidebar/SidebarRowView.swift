@@ -23,13 +23,19 @@ final class SidebarRowView: NSTableRowView {
         var fill: NSColor
         /// Hover overlay (5%); only shown while the row is not selected.
         var hover: NSColor
-        /// Selection shadow; the light skin only (dark separates by tone).
+        /// Subtle border around selection face (gives dark-mode cards crisp depth).
+        var selectionBorder: NSColor
+        /// Top specular bevel color on the selected row face.
+        var topHighlight: NSColor
+        /// Selection shadow; the light skin only (dark separates by tone + bevel).
         var shadow: (color: NSColor, radius: CGFloat, offset: CGFloat)?
 
         static func from(_ theme: ThemeManager) -> Palette {
             Palette(
                 fill: NSColor(theme.raisedColor),
                 hover: NSColor(theme.hoverColor),
+                selectionBorder: NSColor(theme.isDarkAppearance ? theme.borderStrongColor.opacity(0.65) : theme.hairlineColor),
+                topHighlight: NSColor(theme.innerHighlightColor),
                 shadow: theme.isDarkAppearance
                     ? nil
                     : (NSColor(Shadow.selection.color), Shadow.selection.radius, Shadow.selection.y)
@@ -37,14 +43,26 @@ final class SidebarRowView: NSTableRowView {
         }
 
         static func == (lhs: Palette, rhs: Palette) -> Bool {
-            lhs.fill == rhs.fill && lhs.hover == rhs.hover && lhs.shadow?.color == rhs.shadow?.color
-                && lhs.shadow?.radius == rhs.shadow?.radius && lhs.shadow?.offset == rhs.shadow?.offset
+            lhs.fill == rhs.fill
+                && lhs.hover == rhs.hover
+                && lhs.selectionBorder == rhs.selectionBorder
+                && lhs.topHighlight == rhs.topHighlight
+                && lhs.shadow?.color == rhs.shadow?.color
+                && lhs.shadow?.radius == rhs.shadow?.radius
+                && lhs.shadow?.offset == rhs.shadow?.offset
         }
     }
 
     private let hoverLayer = CALayer()
     private let selectionLayer = CALayer()
-    private var palette = Palette(fill: .clear, hover: .clear, shadow: nil)
+    private let topHighlightLayer = CAGradientLayer()
+    private var palette = Palette(
+        fill: .clear,
+        hover: .clear,
+        selectionBorder: .clear,
+        topHighlight: .clear,
+        shadow: nil
+    )
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
@@ -60,6 +78,13 @@ final class SidebarRowView: NSTableRowView {
             face.opacity = 0
             layer?.insertSublayer(face, at: 0)
         }
+        selectionLayer.borderWidth = 0.75
+        topHighlightLayer.cornerRadius = Radius.md
+        topHighlightLayer.cornerCurve = .continuous
+        topHighlightLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        topHighlightLayer.endPoint = CGPoint(x: 0.5, y: 0.5)
+        topHighlightLayer.opacity = 0
+        selectionLayer.addSublayer(topHighlightLayer)
         // Hover under selection: both are never visible at once, but keep a
         // deterministic z-order.
         layer?.insertSublayer(hoverLayer, at: 0)
@@ -73,6 +98,11 @@ final class SidebarRowView: NSTableRowView {
         self.palette = palette
         hoverLayer.backgroundColor = palette.hover.cgColor
         selectionLayer.backgroundColor = palette.fill.cgColor
+        selectionLayer.borderColor = palette.selectionBorder.cgColor
+        topHighlightLayer.colors = [
+            palette.topHighlight.cgColor,
+            palette.topHighlight.withAlphaComponent(0).cgColor,
+        ]
         if let shadow = palette.shadow {
             selectionLayer.shadowColor = shadow.color.cgColor
             selectionLayer.shadowOpacity = 1
@@ -130,6 +160,7 @@ final class SidebarRowView: NSTableRowView {
         CATransaction.setDisableActions(true)
         hoverLayer.frame = face
         selectionLayer.frame = face
+        topHighlightLayer.frame = CGRect(x: 0.5, y: 0.5, width: max(0, face.width - 1), height: min(1.5, face.height))
         CATransaction.commit()
         // The content cell (and its clipped SwiftUI host) is exactly as tall
         // as the face, so nothing SwiftUI paints can land above or below it.
@@ -183,6 +214,7 @@ final class SidebarRowView: NSTableRowView {
         }
         hoverLayer.opacity = showsHover ? 1 : 0
         selectionLayer.opacity = isSelected ? 1 : 0
+        topHighlightLayer.opacity = isSelected ? 1 : 0
         CATransaction.commit()
     }
 

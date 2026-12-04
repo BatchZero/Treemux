@@ -44,8 +44,9 @@ struct SidebarInfoBadge: View {
         Text(text)
             .font(DesignFonts.badgeLabel)
             .foregroundStyle(colors.text)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Spacing.p8)
             .frame(height: 16)
             .background(colors.fill, in: Capsule())
+            .overlay(Capsule().strokeBorder(colors.text.opacity(0.18), lineWidth: 0.75))
     }
 }

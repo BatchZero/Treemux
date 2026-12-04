@@ -34,23 +34,23 @@ struct SplitDivider: View {
             // Hover handle: a centered 2 × 28 capsule (thin side along the
             // divider's axis). Always rendered so only opacity fades, never scale.
             Capsule(style: .continuous)
-                .fill(theme.textSecondary.opacity(0.6))
+                .fill(theme.borderStrongColor)
                 .frame(
                     width: axis == .horizontal ? 2 : Self.handleLength,
                     height: axis == .vertical ? 2 : Self.handleLength
                 )
-                .opacity(isHovered ? 1 : 0)
+                .opacity(isHovered && dragStartFraction == nil ? 1 : 0)
                 .animation(Motion.hoverAnimation(isHovered), value: isHovered)
 
-            // While dragging: a 2pt accent line spanning the full divider.
-            if dragStartFraction != nil {
-                Rectangle()
-                    .fill(theme.accentColor)
-                    .frame(
-                        width: axis == .horizontal ? 2 : nil,
-                        height: axis == .vertical ? 2 : nil
-                    )
-            }
+            // While dragging: always-mounted 2pt accent line fading smoothly.
+            Rectangle()
+                .fill(theme.accentColor)
+                .frame(
+                    width: axis == .horizontal ? 2 : nil,
+                    height: axis == .vertical ? 2 : nil
+                )
+                .opacity(dragStartFraction != nil ? 1 : 0)
+                .animation(Motion.hover, value: dragStartFraction != nil)
         }
         .frame(
             width: axis == .horizontal ? Self.thickness : nil,

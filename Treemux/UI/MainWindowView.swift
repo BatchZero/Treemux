@@ -38,6 +38,9 @@ struct MainWindowView: View {
         }
         .navigationSplitViewStyle(.prominentDetail)
         .treemuxWindowToolbar()
+        .overlay {
+            TreemuxToastOverlay()
+        }
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet()
                 .environment(\.locale, languageManager.locale)

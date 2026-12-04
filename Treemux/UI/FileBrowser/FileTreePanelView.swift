@@ -262,7 +262,7 @@ private struct FileTreeToolbar: View {
             .padding(.vertical, Spacing.p4)
             .background(
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(isRootUploadTargeted ? theme.accentColor.opacity(0.08) : Color.clear)
+                    .fill(isRootUploadTargeted ? theme.dropTargetColor : Color.clear)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
@@ -356,31 +356,18 @@ private struct FileTreeErrorBanner: View {
         Group {
             switch controller.loadError {
             case .generic(let message):
-                // Danger banner: container fill + bottom hairline; the icon
-                // carries the semantic color, the message stays readable in
-                // `textPrimary`.
-                HStack(spacing: Spacing.p8) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(theme.dangerColor)
-                    Text(message)
-                        .font(DesignFonts.caption)
-                        .foregroundStyle(theme.textPrimary)
-                        .lineLimit(2)
-                    Spacer()
+                TreemuxInlineBanner(severity: .danger, verbatim: message) {
                     Button(LocalizedStringKey("Retry")) {
                         Task { await controller.loadRoot() }
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.treemux(.secondary, size: .compact))
                 }
-                .padding(Spacing.p8)
-                .background(theme.dangerContainerColor)
-                .hairline(.bottom)
 
             case .needsPassword(let host):
-                // Warning banner: container fill + bottom hairline.
                 VStack(alignment: .leading, spacing: Spacing.p8) {
                     HStack(spacing: Spacing.p8) {
-                        Image(systemName: "lock")
+                        Image(systemName: "lock.fill")
+                            .font(DesignFonts.glyph(12))
                             .foregroundStyle(theme.warningColor)
                         Text(String.localizedStringWithFormat(
                             String(localized: "Cannot connect to %@", bundle: L10n.bundle), host))
@@ -389,14 +376,13 @@ private struct FileTreeErrorBanner: View {
                     }
                     HStack(spacing: Spacing.p8) {
                         SecureField(LocalizedStringKey("Enter Password"), text: $password)
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
+                            .treemuxField(height: 26)
                         Button(LocalizedStringKey("Connect")) {
                             let pw = password
                             password = ""
                             Task { await controller.retryWithPassword(pw) }
                         }
-                        .controlSize(.small)
+                        .buttonStyle(.treemux(.primary, size: .regular))
                         .disabled(password.isEmpty)
                     }
                 }
@@ -474,9 +460,11 @@ private struct FileTreeRow: View, Equatable {
                     .padding(.trailing, 13)
             }
             if node.isExpandableDirectory {
-                Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
+                Image(systemName: "chevron.right")
                     .font(DesignFonts.glyph(10, weight: .semibold))
                     .foregroundStyle(theme.textMuted)
+                    .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+                    .animation(Motion.snappy, value: row.isExpanded)
                     .frame(width: 12)
             } else {
                 Spacer().frame(width: 12)
@@ -524,7 +512,7 @@ private struct FileTreeRow: View, Equatable {
                     .fill(theme.selectedColor)
                     .opacity(row.isSelected ? 1 : 0)
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(theme.accentColor.opacity(0.08))
+                    .fill(theme.dropTargetColor)
                     .opacity(isUploadTargeted ? 1 : 0)
             }
             .animation(Motion.hoverAnimation(isHovered), value: isHovered)
@@ -582,9 +570,11 @@ private struct FileTreeRow: View, Equatable {
             Divider()
             Button(LocalizedStringKey("Copy Absolute Path")) {
                 controller.copyPath(node.path, mode: .absolute)
+                TreemuxToastCenter.shared.show(String(localized: "Copied absolute path", bundle: L10n.bundle))
             }
             Button(LocalizedStringKey("Copy Relative Path")) {
                 controller.copyPath(node.path, mode: .relative)
+                TreemuxToastCenter.shared.show(String(localized: "Copied relative path", bundle: L10n.bundle))
             }
             .disabled(node.path == controller.rootPath)
         }
@@ -665,12 +655,10 @@ private struct FileTransferProgressView: View {
                 Spacer()
                 if coordinator.state == .paused {
                     Button(LocalizedStringKey("Retry"), action: retry)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(theme.accentColor)
+                        .buttonStyle(.treemux(.ghost, size: .compact))
                 }
                 Button(LocalizedStringKey("Cancel"), action: cancel)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.dangerColor)
+                    .buttonStyle(.treemux(.destructive, size: .compact))
             }
             if coordinator.pendingRetryableError != nil {
                 Text(LocalizedStringKey("The connection was interrupted. Retry when it is available."))
@@ -702,51 +690,60 @@ private struct FileTransferSummaryView: View {
     @Environment(ThemeManager.self) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.p12) {
-            Text(LocalizedStringKey("Transfer Summary"))
-                .font(DesignFonts.pageTitle)
-                .tracking(DesignFonts.pageTitleTracking)
-                .foregroundStyle(theme.textPrimary)
-            Text(String.localizedStringWithFormat(
-                String(localized: "%lld completed, %lld skipped, %lld failed, %lld cancelled", bundle: L10n.bundle),
-                Int64(summary.completedItems),
-                Int64(summary.skippedItems),
-                Int64(summary.failedItems),
-                Int64(summary.cancelledItems)
-            ))
-                .font(DesignFonts.body)
-                .foregroundStyle(theme.textSecondary)
-            if summary.cancelled {
-                Text(LocalizedStringKey("The remaining transfer was cancelled."))
+        TreemuxSheetContainer(title: "Transfer Summary") {
+            VStack(alignment: .leading, spacing: Spacing.p12) {
+                Text(String.localizedStringWithFormat(
+                    String(localized: "%lld completed, %lld skipped, %lld failed, %lld cancelled", bundle: L10n.bundle),
+                    Int64(summary.completedItems),
+                    Int64(summary.skippedItems),
+                    Int64(summary.failedItems),
+                    Int64(summary.cancelledItems)
+                ))
                     .font(DesignFonts.body)
+                    .monospacedDigit()
                     .foregroundStyle(theme.textSecondary)
-            }
-            if !summary.failures.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Spacing.p8) {
-                        ForEach(Array(summary.failures.enumerated()), id: \.offset) { _, failure in
-                            VStack(alignment: .leading, spacing: Spacing.p2) {
-                                Text(failure.sourcePath)
-                                    .font(DesignFonts.dataMeta)
-                                    .foregroundStyle(theme.textPrimary)
-                                Text(failure.message)
-                                    .font(DesignFonts.dataMicro)
-                                    .foregroundStyle(theme.dangerColor)
+
+                if summary.cancelled {
+                    Text(LocalizedStringKey("The remaining transfer was cancelled."))
+                        .font(DesignFonts.body)
+                        .foregroundStyle(theme.textSecondary)
+                }
+
+                if !summary.failures.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Spacing.p8) {
+                            ForEach(Array(summary.failures.enumerated()), id: \.offset) { _, failure in
+                                VStack(alignment: .leading, spacing: Spacing.p2) {
+                                    Text(failure.sourcePath)
+                                        .font(DesignFonts.dataMeta)
+                                        .foregroundStyle(theme.textPrimary)
+                                    Text(failure.message)
+                                        .font(DesignFonts.dataMicro)
+                                        .foregroundStyle(theme.dangerColor)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(Spacing.p8)
+                                .background(
+                                    theme.raisedColor,
+                                    in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                        .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                                )
                             }
                         }
                     }
+                    .frame(maxHeight: 220)
                 }
-                .frame(maxHeight: 220)
             }
-            HStack {
-                Spacer()
-                Button(LocalizedStringKey("Done"), action: dismiss)
-                    .keyboardShortcut(.defaultAction)
-            }
+        } footer: {
+            Spacer()
+            Button(LocalizedStringKey("Done"), action: dismiss)
+                .buttonStyle(.treemux(.primary, size: .large))
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(Spacing.p20)
         .frame(minWidth: 420)
-        .background(theme.paneBackground)
     }
 }
 

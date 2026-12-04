@@ -41,7 +41,7 @@ struct FileTreeSettings: Codable, Equatable {
     var density: TreeDensity = .comfortable
 }
 
-// MARK: - Appearance
+// MARK: - Appearance & Theme Presets
 
 /// Which of the two built-in appearances the UI uses. `.system` follows the
 /// macOS appearance; `ThemeManager` resolves it to `ThemeAppearance` at
@@ -62,6 +62,26 @@ enum AppearanceMode: String, Codable, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// Curated built-in theme palettes, each shipping a coordinated light and dark skin.
+enum ThemePreset: String, Codable, CaseIterable, Identifiable, Equatable {
+    case studio
+    case sand
+    case nordic
+    case midnight
+
+    var id: String { rawValue }
+}
+
+/// Sidebar surface treatment relative to the detail canvas.
+enum SidebarSurfaceStyle: String, Codable, CaseIterable, Identifiable, Equatable {
+    /// Subtle tinted separation between sidebar and detail workspace.
+    case tinted
+    /// Seamless blend matching the main window canvas tone.
+    case matchCanvas
+
+    var id: String { rawValue }
+}
+
 // MARK: - Application Settings
 
 /// Top-level application settings persisted as JSON.
@@ -71,6 +91,12 @@ struct AppSettings: Codable, Equatable {
     /// Built-in appearance. Light is the product default; every install before
     /// this field existed (which only had a theme id) is migrated to light too.
     var appearance: AppearanceMode = .light
+    /// Curated built-in palette family (each has light and dark skins).
+    var themePreset: ThemePreset = .studio
+    /// Sidebar surface style (tinted separation vs. matching the canvas).
+    var sidebarSurfaceStyle: SidebarSurfaceStyle = .tinted
+    /// Softly dims unfocused split panes so the active pane stands out without loud borders.
+    var dimInactivePanes: Bool = true
     var terminal: TerminalSettings = TerminalSettings()
     var startup: StartupSettings = StartupSettings()
     var ssh: SSHSettings = SSHSettings()
@@ -100,9 +126,9 @@ struct AppSettings: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case version, language, appearance, terminal, startup, ssh,
-             shortcutOverrides, defaultLocalTerminalIcon, updates, showDefaultTerminal,
-             enableCodeCompletion, fileTree, notifications, sessions
+        case version, language, appearance, themePreset, sidebarSurfaceStyle, dimInactivePanes,
+             terminal, startup, ssh, shortcutOverrides, defaultLocalTerminalIcon, updates,
+             showDefaultTerminal, enableCodeCompletion, fileTree, notifications, sessions
     }
 
     init() {}
@@ -112,6 +138,9 @@ struct AppSettings: Codable, Equatable {
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? "system"
         appearance = Self.decodeAppearance(from: decoder)
+        themePreset = try container.decodeIfPresent(ThemePreset.self, forKey: .themePreset) ?? .studio
+        sidebarSurfaceStyle = try container.decodeIfPresent(SidebarSurfaceStyle.self, forKey: .sidebarSurfaceStyle) ?? .tinted
+        dimInactivePanes = try container.decodeIfPresent(Bool.self, forKey: .dimInactivePanes) ?? true
         terminal = try container.decodeIfPresent(TerminalSettings.self, forKey: .terminal) ?? TerminalSettings()
         startup = try container.decodeIfPresent(StartupSettings.self, forKey: .startup) ?? StartupSettings()
         ssh = try container.decodeIfPresent(SSHSettings.self, forKey: .ssh) ?? SSHSettings()

@@ -15,6 +15,7 @@ final class ThemeManagerDerivedColorTests: XCTestCase {
 
     private func makeManager(_ theme: Theme) -> ThemeManager {
         ThemeManager(appearance: theme.appearance == .dark ? .dark : .light,
+                     preset: theme.preset,
                      systemAppearance: NSAppearance(named: .aqua))
     }
 

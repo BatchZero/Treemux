@@ -44,13 +44,12 @@ struct SSHServerEditSheet: View {
             }
         }
 
-        @MainActor
-        func color(_ theme: ThemeManager) -> Color {
+        var severity: TreemuxInlineBanner<EmptyView>.Severity {
             switch self {
-            case .testing: return theme.textSecondary
-            case .connected: return theme.successColor
-            case .authRequired: return theme.warningColor
-            case .unreachable: return theme.dangerColor
+            case .testing: return .info
+            case .connected: return .success
+            case .authRequired: return .warning
+            case .unreachable: return .danger
             }
         }
     }
@@ -95,21 +94,10 @@ struct SSHServerEditSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            Text(mode == .add ? LocalizedStringKey("New Server") : LocalizedStringKey("Edit Server"))
-                .font(DesignFonts.pageTitle)
-                .tracking(DesignFonts.pageTitleTracking)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Spacing.p24)
-                .padding(.top, Spacing.p20)
-                .padding(.bottom, Spacing.p12)
-
-            // Content
+        TreemuxSheetContainer(
+            title: mode == .add ? LocalizedStringKey("New Server") : LocalizedStringKey("Edit Server")
+        ) {
             VStack(alignment: .leading, spacing: Spacing.p12) {
-                // Left-aligned persistent labels paired with their fields in an
-                // aligned grid. Placeholders are demoted to in-field hints so the
-                // user always knows which field is which.
                 Grid(alignment: .leading, horizontalSpacing: Spacing.p12, verticalSpacing: Spacing.p12) {
                     GridRow {
                         fieldLabel(Text("Alias (Host)"))
@@ -127,6 +115,7 @@ struct SSHServerEditSheet: View {
                             TextField("Optional", text: $draft.user)
                                 .treemuxField()
                             Text("Port")
+                                .font(DesignFonts.callout)
                                 .foregroundStyle(theme.textSecondary)
                             TextField("22", text: $portText)
                                 .treemuxField()
@@ -140,45 +129,45 @@ struct SSHServerEditSheet: View {
                             TextField("Optional", text: $draft.identityFile)
                                 .treemuxField()
                             Button("Choose…") { chooseIdentityFile() }
-                                .buttonStyle(.ghost)
+                                .buttonStyle(.treemux(.secondary, size: .regular))
                         }
                     }
                 }
+                .padding(Spacing.p16)
+                .background(
+                    theme.raisedColor,
+                    in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                        .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                )
 
                 if let testResult {
-                    Text(testResult.text)
-                        .font(DesignFonts.callout)
-                        .foregroundStyle(testResult.color(theme))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    TreemuxInlineBanner(severity: testResult.severity, message: testResult.text, rounded: true)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if let saveError {
-                    Text(saveError)
-                        .font(DesignFonts.callout)
-                        .foregroundStyle(theme.dangerColor)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    TreemuxInlineBanner(severity: .danger, verbatim: saveError, rounded: true)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            .padding(.horizontal, Spacing.p24)
-
-            // Footer
-            HStack(spacing: Spacing.p8) {
-                Button("Test Connection") { Task { await testConnection() } }
-                    .disabled(isTesting || draft.hostName.isEmpty)
-                    .buttonStyle(.treemux(.secondary, size: .large))
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.treemux(.secondary, size: .large))
-                Button("Save") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!isValid)
-                    .buttonStyle(.treemux(.primary, size: .large))
-            }
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p16)
-            .padding(.bottom, Spacing.p20)
+            .animation(Motion.smooth, value: testResult != nil)
+            .animation(Motion.smooth, value: saveError)
+        } footer: {
+            Button("Test Connection") { Task { await testConnection() } }
+                .disabled(isTesting || draft.hostName.isEmpty)
+                .buttonStyle(.treemux(.secondary, size: .large))
+            Spacer()
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.treemux(.secondary, size: .large))
+            Button("Save") { save() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValid)
+                .buttonStyle(.treemux(.primary, size: .large))
         }
-        .frame(width: 420)
+        .frame(width: 460)
     }
 
     /// Right-aligned, secondary label for the grid's first column.

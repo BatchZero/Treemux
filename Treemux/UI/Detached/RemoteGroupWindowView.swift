@@ -50,7 +50,9 @@ struct RemoteGroupWindowView: View {
             // sets `localSelection` directly.
             List {
                 ForEach(workspaces) { ws in
+                    let isSelected = selectedWorkspace?.id == ws.id
                     row(for: ws)
+                        .detachedSidebarRowSurface(isSelected: isSelected, theme: theme)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             localSelection = ws.id
