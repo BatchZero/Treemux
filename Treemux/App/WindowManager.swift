@@ -30,6 +30,16 @@ final class WindowManager {
     /// Contexts for torn-off child windows, in creation order.
     private(set) var childContexts: [WindowContext] = []
 
+    /// True while at least one Treemux window (main or detached) is open.
+    var hasOpenWindows: Bool {
+        mainWindowContext != nil || !childContexts.isEmpty
+    }
+
+    /// Invoked whenever `hasOpenWindows` may have changed (main window launched,
+    /// brought forward, or closed), so `AppVisibilityController` can toggle the
+    /// Dock icon according to `AppSettings.appIconVisibility`.
+    @ObservationIgnored var onWindowVisibilityChanged: ((Bool) -> Void)?
+
     /// True during cascade shutdown (main window closing). Suppresses the
     /// per-node detached-state restore that normally fires when a child window
     /// closes, so teardown doesn't round-trip each ref back into the sidebar.
@@ -97,6 +107,19 @@ final class WindowManager {
         ctx.windowManager = self
         ctx.show()
         mainWindowContext = ctx
+        onWindowVisibilityChanged?(hasOpenWindows)
+    }
+
+    /// Restores the main window (and any persisted detached child windows) if
+    /// closed, or brings the existing main window to the front.
+    func showMainWindow() {
+        if let mainWindowContext {
+            mainWindowContext.bringToFront()
+            onWindowVisibilityChanged?(true)
+            return
+        }
+        launchMain()
+        restoreChildWindows()
     }
 
     /// Registers the `NSWindow.willCloseNotification` observer that drives
@@ -357,7 +380,7 @@ final class WindowManager {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Close All Windows?", bundle: L10n.bundle)
-        let format = String(localized: "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux.", bundle: L10n.bundle)
+        let format = String(localized: "%lld detached windows are still open. Closing the main window will close all windows.", bundle: L10n.bundle)
         alert.informativeText = String(format: format, Int64(childCount))
 
         let closeAll = alert.addButton(withTitle: String(localized: "Close All Windows", bundle: L10n.bundle))
@@ -369,55 +392,28 @@ final class WindowManager {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    /// Main window is closing: cascade-close every child without triggering
-    /// per-node restore, then terminate the app.
+    /// Main window is closing: persist workspace state, cascade-close every
+    /// child window without triggering per-node sidebar restore, and leave
+    /// Treemux running in the background (matching Rex's menu-bar model).
     ///
-    /// Sets `isShuttingDown` first so `closeChild(_:)` invocations (and any
-    /// NSWindowDelegate close events that route back through) skip the
-    /// detached-ref removal path. `isShuttingDown` is ALWAYS reset to `false`
-    /// before requesting termination, so that if `applicationShouldTerminate`
-    /// returns `.terminateCancel` (user clicks Cancel on the unsaved-changes
-    /// prompt) the flag is not left stuck `true` — which would break all
-    /// future detach/restore cycles.
-    ///
-    /// If termination is cancelled, the main window has already been torn down
-    /// by this cascade, leaving the user with no visible window. Recovery
-    /// happens in two places: (1) this method schedules a deferred check on
-    /// the main queue that rebuilds the main window once the terminate
-    /// sequence unwinds (the unsaved-changes alert runs on the main run loop,
-    /// so by the time the deferred block runs we know the outcome); and
-    /// (2) `AppDelegate.applicationDidBecomeActive` calls
-    /// `TreemuxApp.ensureMainWindowAfterCascadeIfNeeded()` as a belt-and-
-    /// suspenders recovery when the app next becomes active.
+    /// Sets `isShuttingDown` first so `closeChild(_:)` invocations skip the
+    /// detached-ref removal path, and always resets `isShuttingDown` to `false`
+    /// once the cascade completes so future detach/restore cycles work cleanly
+    /// when the user reopens Treemux.
     func handleMainWindowWillClose() {
+        store.saveWorkspaceState()
         isShuttingDown = true
         for ctx in childContexts {
             ctx.closeImmediately()
         }
         childContexts.removeAll()
-        // Reset BEFORE requesting termination. If the user cancels the
-        // unsaved-changes prompt the app stays alive with this flag already
-        // restored, so subsequent detach/close cycles behave correctly.
-        // The detached refs intentionally stay removed: children were torn
-        // down and the main window is gone too, so there's nothing to
-        // restore into the sidebar until the app relaunches.
         isShuttingDown = false
         mainWindowContext = nil
-        // Defer the recovery check: if NSApp.terminate is cancelled (the
-        // unsaved-changes prompt's runModal returns Cancel), the app stays
-        // alive with no main window. By the time this async block runs the
-        // modal loop has unwound, so mainWindowContext == nil reliably
-        // means "termination was cancelled" — rebuild the window.
-        DispatchQueue.main.async { [weak self] in
-            self?.recoverMainWindowIfCancelled()
-        }
-        NSApp.terminate(nil)
+        onWindowVisibilityChanged?(hasOpenWindows)
     }
 
-    /// Rebuilds the main window if the cascade tore it down but the app is
-    /// still alive (termination was cancelled). No-op when the main window is
-    /// already present or when there are still child windows (which would mean
-    /// we're mid-multi-window, not in the cancel-recovery case).
+    /// Rebuilds the main window and any persisted detached child windows when
+    /// no windows are currently open.
     func recoverMainWindowIfCancelled() {
         guard mainWindowContext == nil, childContexts.isEmpty else { return }
         launchMain()

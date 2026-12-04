@@ -335,6 +335,21 @@ private struct GeneralSettingsView: View {
                 }
             }
 
+            TreemuxSettingsSection(
+                title: "Dock & Menu Bar",
+                footer: "With Menu bar only, the Dock icon is hidden while all Treemux windows are closed. Closing the main window keeps Treemux running in the background; use Quit Treemux (⌘Q) to exit."
+            ) {
+                TreemuxSettingsRow(title: "Show app icon in", showsDivider: false) {
+                    Picker("Show app icon in", selection: $settings.appIconVisibility) {
+                        Text("Menu bar only").tag(AppIconVisibility.menuBarOnly)
+                        Text("Dock and menu bar").tag(AppIconVisibility.dockAndMenuBar)
+                        Text("Dock only").tag(AppIconVisibility.dockOnly)
+                    }
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+            }
+
             TreemuxSettingsSection(title: "Workspace & Editor") {
                 TreemuxSettingsRow(
                     title: "Show default terminal (~)",

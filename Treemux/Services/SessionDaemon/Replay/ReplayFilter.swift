@@ -85,6 +85,8 @@ struct ReplayFilter: Sendable {
     /// Byte offset of the end of the last checkpoint token in the stream fed so far.
     private(set) var lastCheckpointOffset: UInt64 = 0
     private(set) var fedBytes: UInt64 = 0
+    /// Whether the session is currently on the alternate screen (`?47`/`?1047`/`?1049`).
+    private(set) var inAlternateScreen = false
 
     init(isReplay: Bool) {
         self.isReplay = isReplay
@@ -284,6 +286,14 @@ struct ReplayFilter: Sendable {
     private mutating func record(_ checkpoint: ReplayCheckpoint) {
         lastCheckpoint = checkpoint
         lastCheckpointOffset = fedBytes
+        switch checkpoint {
+        case .alternateScreenEnter:
+            inAlternateScreen = true
+        case .alternateScreenExit:
+            inAlternateScreen = false
+        case .clearScreen, .promptStart:
+            break
+        }
     }
 
     // MARK: - Sequence introspection helpers (for the daemon)

@@ -20,6 +20,8 @@ enum DaemonPaths {
     /// exit), written by the attach clients themselves.
     static let attachLogFileName = "attach.log"
     static let serverDirectoryName = "server"
+    static let stagedBinDirectoryName = "bin"
+    static let helperFileName = "treemux-helper"
 
     /// State directory used when the helper runs standalone (`treemux-helper server`
     /// from a terminal) without an explicit `--state-dir`.
@@ -50,6 +52,29 @@ enum DaemonPaths {
 
     static func attachLogURL(stateDirectory: URL) -> URL {
         serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(attachLogFileName)
+    }
+
+    /// Directory where staged copies of `treemux-helper` live, outside the app
+    /// bundle so a background daemon is never tied to `Treemux.app` (and app
+    /// updates never replace a running binary underneath itself).
+    static func stagedBinDirectory(stateDirectory: URL) -> URL {
+        serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(stagedBinDirectoryName, isDirectory: true)
+    }
+
+    /// Versioned staged path for `treemux-helper`, e.g.
+    /// `<stateDirectory>/server/bin/0.0.30/treemux-helper`.
+    static func stagedHelperURL(stateDirectory: URL, version: String) -> URL {
+        let sanitized = sanitizedVersionComponent(version)
+        return stagedBinDirectory(stateDirectory: stateDirectory)
+            .appendingPathComponent(sanitized, isDirectory: true)
+            .appendingPathComponent(helperFileName)
+    }
+
+    static func sanitizedVersionComponent(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        let cleaned = String(raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
+        return cleaned.isEmpty ? "dev" : cleaned
     }
 
     /// Creates the server directory with owner-only permissions. Returns the

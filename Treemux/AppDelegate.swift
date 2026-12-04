@@ -5,6 +5,8 @@ import Combine
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var treemuxApp: TreemuxApp?
+    private var menuBarController: TreemuxMenuBarController?
+    private var visibilityController: AppVisibilityController?
     private var settingsCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -12,13 +14,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let app = TreemuxApp()
         app.launch()
         self.treemuxApp = app
+        configureMenuBarAndVisibility(for: app)
         buildMainMenu()
         configureUpdater(checkInBackground: true)
 
-        // Observe window close events to detect main-window closure and trigger
-        // the cascade shutdown (close all children + quit). Identification by
-        // frameAutosaveName avoids extra state — "treemux.main" is assigned in
-        // WindowContext for the main window only.
+        // Observe window close events to detect main-window closure and route
+        // it through `WindowManager.handleMainWindowWillClose` (closes children
+        // and updates Dock/menu-bar visibility while keeping Treemux running in
+        // the background). Identification by frameAutosaveName avoids extra
+        // state — "treemux.main" is assigned in WindowContext for the main
+        // window only.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(windowWillClose(_:)),
@@ -33,10 +38,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // genuine settings edits feel sluggish.
             settingsCancellable = store.settingsPublisher
                 .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
-                .sink { [weak self] _ in
+                .sink { [weak self, weak store] _ in
                     self?.buildMainMenu()
                     self?.configureUpdater(checkInBackground: false)
+                    if let visibility = store?.settings.appIconVisibility {
+                        self?.visibilityController?.setVisibility(visibility)
+                    }
                 }
+        }
+    }
+
+    private func configureMenuBarAndVisibility(for app: TreemuxApp) {
+        let menuBar = TreemuxMenuBarController(
+            actions: TreemuxMenuBarController.Actions(
+                showMainWindow: { [weak self] in
+                    self?.treemuxApp?.showMainWindow()
+                },
+                openSettings: { [weak self] in
+                    self?.openSettings()
+                },
+                checkForUpdates: { [weak self] in
+                    self?.checkForUpdates()
+                },
+                quit: {
+                    NSApp.terminate(nil)
+                },
+                quitAndTerminateAll: { [weak self] in
+                    self?.quitAndTerminateAll()
+                },
+                settingsShortcut: { [weak self] in
+                    self?.menuShortcut(for: .openSettings)
+                },
+                currentThemeManager: { [weak self] in
+                    if let existing = self?.treemuxApp?.windowManager?.mainWindowContext?.themeManager {
+                        return existing
+                    }
+                    let settings = self?.store?.settings ?? AppSettings()
+                    return ThemeManager(
+                        appearance: ThemeManager.currentAppearance ?? settings.appearance,
+                        preset: ThemeManager.currentPreset ?? settings.themePreset,
+                        sidebarSurfaceStyle: ThemeManager.currentSidebarSurfaceStyle ?? settings.sidebarSurfaceStyle,
+                        dimInactivePanes: ThemeManager.currentDimInactivePanes ?? settings.dimInactivePanes,
+                        systemAppearance: NSApp.effectiveAppearance
+                    )
+                },
+                currentLocale: { [weak self] in
+                    if let existing = self?.treemuxApp?.windowManager?.mainWindowContext?.languageManager.locale {
+                        return existing
+                    }
+                    let code = self?.store?.settings.language ?? "system"
+                    return LanguageManager.effectiveLocale(for: code)
+                },
+                hasOpenWindows: { [weak self] in
+                    self?.treemuxApp?.windowManager?.hasOpenWindows ?? false
+                }
+            )
+        )
+        self.menuBarController = menuBar
+
+        let initialVisibility = app.store?.settings.appIconVisibility ?? .menuBarOnly
+        let initialHasWindows = app.windowManager?.hasOpenWindows ?? true
+        let visibility = AppVisibilityController(
+            visibility: initialVisibility,
+            hasOpenWindows: initialHasWindows,
+            applyMenuBarVisibility: { [weak menuBar] visible in
+                menuBar?.setVisible(visible)
+            }
+        )
+        self.visibilityController = visibility
+
+        app.onBeforeShowMainWindow = { [weak visibility] in
+            visibility?.prepareForWindowPresentation()
+        }
+        app.windowManager?.onWindowVisibilityChanged = { [weak visibility] hasOpen in
+            visibility?.setHasOpenWindows(hasOpen)
         }
     }
 
@@ -44,13 +119,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         treemuxApp?.shutdown()
     }
 
-    /// Recovery hook for the cancel case in C2: if the main window was torn
-    /// down by the cascade (`handleMainWindowWillClose`) but the user then
-    /// cancelled the unsaved-changes prompt in `applicationShouldTerminate`,
-    /// the app stays alive with no visible window. On the next activation we
-    /// rebuild the main window so the user is never stranded.
-    func applicationDidBecomeActive(_ notification: Notification) {
-        treemuxApp?.ensureMainWindowAfterCascadeIfNeeded()
+    /// Reopens the main window when the user clicks the Dock icon, launches
+    /// Treemux from Spotlight/Finder, or runs `open Treemux.app` while all
+    /// windows are closed in menu-bar background mode.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag || treemuxApp?.windowManager?.mainWindowContext == nil {
+            treemuxApp?.showMainWindow()
+        }
+        return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -100,10 +176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // With multi-window support, "last window closed" fires when the final
-        // child window closes — we do NOT want that to quit the app. The main
-        // window close cascade (which does quit) is driven by
-        // `handleMainWindowWillClose` via the willCloseNotification observer.
+        // Closing all windows keeps Treemux running in the background (with
+        // its top menu bar icon, matching Rex). Quitting is always explicit
+        // via ⌘Q / "Quit Treemux".
         false
     }
 
@@ -320,6 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
+        treemuxApp?.showMainWindow()
         store?.showSettings = true
     }
 
@@ -329,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openProject() {
+        treemuxApp?.showMainWindow()
         store?.addWorkspaceFromOpenPanel()
     }
 

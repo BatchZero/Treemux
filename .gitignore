@@ -1,5 +1,6 @@
 .claude
 .agents
+AGENTS.md
 .worktrees
 build/
 DerivedData/

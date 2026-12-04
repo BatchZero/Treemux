@@ -11,12 +11,32 @@
         }
       }
     },
+    "%@ included": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置 %@"
+          }
+        }
+      }
+    },
     "%@ needs your attention": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ 需要你的确认"
+          }
+        }
+      }
+    },
+    "%@ running, %@ included": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中 %@，内置 %@"
           }
         }
       }
@@ -91,12 +111,12 @@
         }
       }
     },
-    "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux.": {
+    "%lld detached windows are still open. Closing the main window will close all windows.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仍有 %lld 个已分离窗口处于打开状态。关闭主窗口将关闭所有窗口并退出 Treemux。"
+            "value": "仍有 %lld 个已分离窗口处于打开状态。关闭主窗口将关闭所有窗口。"
           }
         }
       }
@@ -227,6 +247,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "关于 Treemux"
+          }
+        }
+      }
+    },
+    "Active sessions: %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活跃会话：%lld"
           }
         }
       }
@@ -1311,6 +1341,16 @@
         }
       }
     },
+    "Copy Version Info": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制版本信息"
+          }
+        }
+      }
+    },
     "Coral": {
       "localizations": {
         "zh-Hans": {
@@ -1637,6 +1677,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示器"
+          }
+        }
+      }
+    },
+    "Dock & Menu Bar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "程序坞与菜单栏"
+          }
+        }
+      }
+    },
+    "Dock and menu bar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "程序坞与菜单栏"
+          }
+        }
+      }
+    },
+    "Dock only": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅程序坞"
           }
         }
       }
@@ -2501,6 +2571,16 @@
         }
       }
     },
+    "Menu bar only": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅菜单栏"
+          }
+        }
+      }
+    },
     "Midnight": {
       "localizations": {
         "zh-Hans": {
@@ -3161,6 +3241,26 @@
         }
       }
     },
+    "Open Server Log": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开服务日志"
+          }
+        }
+      }
+    },
+    "Open Treemux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Treemux"
+          }
+        }
+      }
+    },
     "Open a directory as a project.": {
       "localizations": {
         "zh-Hans": {
@@ -3541,6 +3641,16 @@
         }
       }
     },
+    "Process ID: %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程 ID：%lld"
+          }
+        }
+      }
+    },
     "Project Name": {
       "localizations": {
         "zh-Hans": {
@@ -3901,6 +4011,46 @@
         }
       }
     },
+    "Restart Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启服务"
+          }
+        }
+      }
+    },
+    "Restart Server…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启服务…"
+          }
+        }
+      }
+    },
+    "Restart Treemux Server?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启 Treemux Server？"
+          }
+        }
+      }
+    },
+    "Restarting the server will terminate %lld active terminal sessions.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启服务将终止 %lld 个活跃终端会话。"
+          }
+        }
+      }
+    },
     "Restore Last Session": {
       "localizations": {
         "zh-Hans": {
@@ -3997,6 +4147,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "执行"
+          }
+        }
+      }
+    },
+    "Running": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中"
           }
         }
       }
@@ -4311,6 +4471,16 @@
         }
       }
     },
+    "Session persistence is disabled in Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在设置中关闭会话持久化"
+          }
+        }
+      }
+    },
     "Sessions": {
       "localizations": {
         "zh-Hans": {
@@ -4447,6 +4617,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部显示"
+          }
+        }
+      }
+    },
+    "Show Treemux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示 Treemux"
+          }
+        }
+      }
+    },
+    "Show app icon in": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用图标显示位置"
           }
         }
       }
@@ -4741,6 +4931,16 @@
         }
       }
     },
+    "Start Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动服务"
+          }
+        }
+      }
+    },
     "Start Shell": {
       "localizations": {
         "zh-Hans": {
@@ -4767,6 +4967,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "钢灰"
+          }
+        }
+      }
+    },
+    "Stop Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止服务"
+          }
+        }
+      }
+    },
+    "Stop Server…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止服务…"
+          }
+        }
+      }
+    },
+    "Stop Treemux Server?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止 Treemux Server？"
+          }
+        }
+      }
+    },
+    "Stopped": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止"
+          }
+        }
+      }
+    },
+    "Stopping the server will terminate %lld active terminal sessions.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止服务将终止 %lld 个活跃终端会话。"
           }
         }
       }
@@ -5251,6 +5501,26 @@
         }
       }
     },
+    "Treemux": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux"
+          }
+        }
+      }
+    },
+    "Treemux Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux Server"
+          }
+        }
+      }
+    },
     "Treemux Server installed": {
       "localizations": {
         "zh-Hans": {
@@ -5547,6 +5817,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "窗口"
+          }
+        }
+      }
+    },
+    "With Menu bar only, the Dock icon is hidden while all Treemux windows are closed. Closing the main window keeps Treemux running in the background; use Quit Treemux (⌘Q) to exit.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择「仅菜单栏」时，关闭所有窗口后将自动隐藏程序坞图标。关闭主窗口后 Treemux 会在后台继续运行；如需彻底退出，请使用「退出 Treemux (⌘Q)」。"
           }
         }
       }

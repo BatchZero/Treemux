@@ -58,6 +58,8 @@ final class DaemonSession {
 
     /// Sent before a replay that starts on truncated history (no checkpoint).
     static let clearScreenPrefix = Data("\u{1B}[H\u{1B}[2J".utf8)
+    /// Sent before a truncated replay while a full-screen TUI owns the alternate screen.
+    static let alternateScreenPrefix = Data("\u{1B}[?1049h\u{1B}[H\u{1B}[2J".utf8)
 
     let id: UUID
     let backend: DaemonSpawnBackend
@@ -265,14 +267,25 @@ final class DaemonSession {
         let now = Date()
         lock.lock()
 
-        // 1. Replay range: the latest checkpoint that is still in the ring, or
-        //    everything retained behind a clear screen. The tail the live
-        //    tokenizer has not completed yet is left to the live stream.
-        var start = checkpointFilter.lastCheckpointOffset
-        var needsClear = false
-        if start < ring.oldestOffset || start > ring.newestOffset {
-            start = ring.oldestOffset
-            needsClear = true
+        // 1. Replay range: when the ring has not wrapped (`oldestOffset == 0`),
+        //    replay from byte 0 so full-screen TUIs (btop/vim/lazygit) keep
+        //    their `ESC[?1049h` and initial full-frame draw, and shells keep
+        //    their full scrollback. Once the ring truncates, start at the
+        //    latest checkpoint still inside the ring and explicitly restore
+        //    alternate-screen / clear-screen state beforehand.
+        let inAltScreen = checkpointFilter.inAlternateScreen
+        var start: UInt64
+        var prefix: Data? = nil
+        if ring.oldestOffset == 0 {
+            start = 0
+        } else {
+            let checkpoint = checkpointFilter.lastCheckpointOffset
+            if checkpoint >= ring.oldestOffset && checkpoint <= ring.newestOffset {
+                start = checkpoint
+            } else {
+                start = ring.oldestOffset
+            }
+            prefix = inAltScreen ? Self.alternateScreenPrefix : Self.clearScreenPrefix
         }
         let pendingTail = ring.newestOffset - min(ring.newestOffset, livePendingBytesLocked())
         let end = max(start, pendingTail)
@@ -283,7 +296,7 @@ final class DaemonSession {
         //    they are not extracted again here; program status is represented
         //    by the tracker snapshot in ATTACHING; probes are never answered.
         var output = Data()
-        if needsClear { output.append(Self.clearScreenPrefix) }
+        if let prefix { output.append(prefix) }
         var replayTokenizer = ControlSequenceTokenizer()
         var replayFilter = ReplayFilter(isReplay: true)
         let consume: (ControlSequenceToken) -> Void = { token in
@@ -345,6 +358,11 @@ final class DaemonSession {
         }
         if shouldResize {
             resize(rows: rows, cols: cols)
+        } else if alive && inAltScreen && !backend.isRelay {
+            // Re-attaching at identical dimensions does not deliver SIGWINCH
+            // via TIOCSWINSZ; nudge full-screen TUIs (btop, vim, lazygit) so
+            // they perform a fresh full repaint.
+            nudgeAlternateScreenRedraw()
         }
         if !alive {
             let exited = DaemonEventMessage(type: .exited, timestamp: now, sessionID: id, exitCode: exitCode)
@@ -397,6 +415,17 @@ final class DaemonSession {
         guard masterFD >= 0 else { return }
         var size = winsize(ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0)
         _ = Platform.ioctl(masterFD, UInt(TIOCSWINSZ), &size)
+    }
+
+    private func nudgeAlternateScreenRedraw() {
+        ptyLock.lock()
+        let fd = masterFD
+        ptyLock.unlock()
+        guard fd >= 0 else { return }
+        let pgrp = tcgetpgrp(fd)
+        if pgrp > 0 {
+            _ = kill(-pgrp, SIGWINCH)
+        }
     }
 
     func updateMeta(title: String?, workingDirectory: String?) {

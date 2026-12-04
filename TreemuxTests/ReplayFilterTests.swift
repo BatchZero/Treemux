@@ -113,6 +113,7 @@ final class ReplayFilterTests: XCTestCase {
         XCTAssertEqual(filter.process(token(leave)), [.replay(leave)])
         XCTAssertEqual(filter.lastCheckpoint, .alternateScreenExit)
         XCTAssertEqual(filter.lastCheckpointOffset, 16)
+        XCTAssertFalse(filter.inAlternateScreen)
 
         // Legacy alt-screen 47 / 1047 and combined parameter lists count too.
         for sequence in ["\(esc)[?47h", "\(esc)[?1047h", "\(esc)[?1;1049h", "\(esc)[?2004;1049h"] {

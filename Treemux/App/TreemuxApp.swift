@@ -11,6 +11,10 @@ import SwiftUI
 final class TreemuxApp {
     private(set) var windowManager: WindowManager?
 
+    /// Invoked right before presenting or restoring the main window so
+    /// `AppVisibilityController` can switch back to `.regular` first.
+    var onBeforeShowMainWindow: (() -> Void)?
+
     /// The central workspace store, accessible after launch.
     var store: WorkspaceStore? { windowManager?.store }
 
@@ -20,6 +24,9 @@ final class TreemuxApp {
         let store = WorkspaceStore()
         let mgr = WindowManager(store: store)
         self.windowManager = mgr
+        AgentActivityCoordinator.shared.onEnsureMainWindowVisible = { [weak self] in
+            self?.showMainWindow()
+        }
         // Materialize the selected workspace's active-tab controller before the
         // main window's first body: views only read existing controllers
         // (creating one in `body` mutates observed state mid-update and crashes
@@ -33,6 +40,8 @@ final class TreemuxApp {
         Task { [weak store, weak mgr] in
             guard let store, let mgr else { return }
             await store.waitForInitialWorkspaceRefresh()
+            // Skip restoring children if the user already closed the main window.
+            guard mgr.mainWindowContext != nil else { return }
             mgr.restoreChildWindows()
         }
     }
@@ -43,18 +52,20 @@ final class TreemuxApp {
         windowManager?.store.flushPendingPersistence() // synchronous final write of both files
     }
 
-    /// Called when the main window is about to close. Triggers cascade shutdown
-    /// of all child windows and terminates the app.
+    /// Called when the main window is about to close. Closes any detached
+    /// child windows and leaves Treemux running in the background.
     func handleMainWindowWillClose() {
         windowManager?.handleMainWindowWillClose()
     }
 
-    /// Recovery for the cancel case (C2): if the cascade tore down the main
-    /// window but `applicationShouldTerminate` was cancelled (user clicked
-    /// Cancel on the unsaved-changes prompt), the app is left alive with no
-    /// visible window. This rebuilds the main window in that situation so the
-    /// user is never stranded. No-op when the main window is already present
-    /// (the normal multi-window case where children open/close independently).
+    /// Restores or brings the main window to the front and activates Treemux.
+    func showMainWindow() {
+        onBeforeShowMainWindow?()
+        windowManager?.showMainWindow()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Rebuilds the main window when no windows are currently open.
     func ensureMainWindowAfterCascadeIfNeeded() {
         windowManager?.recoverMainWindowIfCancelled()
     }

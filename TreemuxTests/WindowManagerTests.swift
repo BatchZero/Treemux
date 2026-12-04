@@ -843,33 +843,41 @@ final class WindowManagerTests: XCTestCase {
         XCTAssertEqual(chineseValue("Close All Windows"), "关闭所有窗口")
         XCTAssertEqual(
             chineseValue(
-                "%lld detached windows are still open. Closing the main window will close all windows and quit Treemux."
+                "%lld detached windows are still open. Closing the main window will close all windows."
             ),
-            "仍有 %lld 个已分离窗口处于打开状态。关闭主窗口将关闭所有窗口并退出 Treemux。"
+            "仍有 %lld 个已分离窗口处于打开状态。关闭主窗口将关闭所有窗口。"
         )
     }
 
-    func testHandleMainWindowWillCloseSetsShuttingDownAndClearsChildren() {
+    func testHandleMainWindowWillCloseClearsWindowsAndNotifiesBackgroundMode() {
         let store = makeStore()
         let ws = makeWorkspace()
         store.workspaces.append(ws)
         let mgr = WindowManager(store: store)
+        var visibilityEvents: [Bool] = []
+        mgr.onWindowVisibilityChanged = { visibilityEvents.append($0) }
 
-        mgr.detach(DetachedNodeRef.workspace(ws.id))
+        mgr.launchMain()
+        let ref = DetachedNodeRef.workspace(ws.id)
+        mgr.detach(ref)
+        XCTAssertTrue(mgr.hasOpenWindows)
         XCTAssertEqual(mgr.childContexts.count, 1)
-        XCTAssertFalse(mgr.isShuttingDown)
 
-        // handleMainWindowWillClose calls NSApp.terminate which would abort the
-        // test process. We verify the pre-terminate state mutations by checking
-        // isShuttingDown flips and children clear via closeChildDuringShutdown
-        // path. To avoid terminating the host, we instead assert on the flag by
-        // flipping it ourselves and calling closeChild, which is the same code
-        // path the cascade uses. Full integration is covered by app-level tests.
-        mgr.isShuttingDown = true
-        for ctx in mgr.childContexts { mgr.closeChild(ctx) }
+        mgr.handleMainWindowWillClose()
 
-        XCTAssertTrue(mgr.isShuttingDown)
+        XCTAssertFalse(mgr.isShuttingDown, "cascade must reset isShuttingDown so future detach/close cycles work")
+        XCTAssertNil(mgr.mainWindowContext)
         XCTAssertTrue(mgr.childContexts.isEmpty)
+        XCTAssertFalse(mgr.hasOpenWindows)
+        XCTAssertTrue(store.isDetached(ref), "detached refs remain persisted for the next reopen")
+        XCTAssertEqual(visibilityEvents.last, false)
+
+        // Reopening restores the main window and persisted detached child.
+        mgr.showMainWindow()
+        XCTAssertNotNil(mgr.mainWindowContext)
+        XCTAssertEqual(mgr.childContexts.count, 1)
+        XCTAssertTrue(mgr.hasOpenWindows)
+        XCTAssertEqual(visibilityEvents.last, true)
     }
 
     // MARK: - C2: isShuttingDown must reset after the cascade
