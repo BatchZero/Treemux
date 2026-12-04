@@ -84,6 +84,76 @@ enum DaemonLauncher {
         }
     }
 
+    /// Copies `treemux-helper` out of `Treemux.app/Contents/Helpers` into the
+    /// state directory (`server/bin/<version>/treemux-helper`) before spawning
+    /// the daemon. Keeping the server binary outside the app bundle ensures
+    /// macOS does not associate a running background daemon with `Treemux.app`
+    /// in the Dock after the GUI quits, and prevents app updates from replacing
+    /// a running helper underneath itself.
+    ///
+    /// Returns the staged path on success, or `bundledPath` if staging fails or
+    /// `TREEMUX_HELPER_PATH` is explicitly overridden.
+    static func stageServerHelper(
+        from bundledPath: String,
+        stateDirectory: URL,
+        version: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let override = environment["TREEMUX_HELPER_PATH"], !override.isEmpty {
+            return bundledPath
+        }
+        guard DaemonPaths.ensureServerDirectory(stateDirectory: stateDirectory) != nil else {
+            return bundledPath
+        }
+        let sourceURL = URL(fileURLWithPath: bundledPath)
+        let targetURL = DaemonPaths.stagedHelperURL(stateDirectory: stateDirectory, version: version)
+        let versionDir = targetURL.deletingLastPathComponent()
+        let fm = FileManager.default
+
+        do {
+            try fm.createDirectory(at: versionDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            if !binariesMatch(sourceURL, targetURL) {
+                let tempURL = versionDir.appendingPathComponent(".\(helperFileName).\(UUID().uuidString).tmp")
+                defer { try? fm.removeItem(at: tempURL) }
+                try fm.copyItem(at: sourceURL, to: tempURL)
+                _ = chmod(tempURL.path, 0o755)
+                // Atomic POSIX rename keeps any running daemon on its previous
+                // inode while future launches pick up the freshly staged binary.
+                if Darwin.rename(tempURL.path, targetURL.path) != 0 {
+                    return bundledPath
+                }
+            }
+            pruneOldStagedVersions(
+                in: DaemonPaths.stagedBinDirectory(stateDirectory: stateDirectory),
+                keeping: versionDir.lastPathComponent
+            )
+            return targetURL.path
+        } catch {
+            return bundledPath
+        }
+    }
+
+    private static func binariesMatch(_ lhs: URL, _ rhs: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: rhs.path),
+              let lhsAttr = try? fm.attributesOfItem(atPath: lhs.path),
+              let rhsAttr = try? fm.attributesOfItem(atPath: rhs.path),
+              let lhsSize = lhsAttr[.size] as? NSNumber,
+              let rhsSize = rhsAttr[.size] as? NSNumber,
+              lhsSize == rhsSize else {
+            return false
+        }
+        return fm.contentsEqual(atPath: lhs.path, andPath: rhs.path)
+    }
+
+    private static func pruneOldStagedVersions(in binDirectory: URL, keeping currentDirectoryName: String) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: binDirectory.path) else { return }
+        for entry in entries where entry != currentDirectoryName {
+            try? fm.removeItem(at: binDirectory.appendingPathComponent(entry))
+        }
+    }
+
     /// Spawns the daemon detached. stdout/stderr go to the server log file.
     static func spawnServer(
         stateDirectory: URL,
@@ -91,7 +161,8 @@ enum DaemonLauncher {
         logMiB: Int,
         clientVersion: String
     ) throws {
-        guard let helper = helperExecutablePath() else { throw LaunchError.helperMissing }
+        guard let bundledHelper = helperExecutablePath() else { throw LaunchError.helperMissing }
+        let helper = stageServerHelper(from: bundledHelper, stateDirectory: stateDirectory, version: clientVersion)
         guard let directory = DaemonPaths.ensureServerDirectory(stateDirectory: stateDirectory) else {
             throw LaunchError.logUnreadable
         }

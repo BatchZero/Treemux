@@ -44,10 +44,29 @@ final class SessionDaemonController {
     private(set) var configuration = Configuration()
     private(set) var isAvailable = false
     private(set) var lastError: String?
+    /// Version reported by the connected daemon (`HELLO_ACK`).
+    private(set) var serverVersion: String?
+    /// PID reported by the connected daemon (`HELLO_ACK`).
+    private(set) var serverPID: Int32?
     /// Last known daemon sessions (alive or recently exited), by session ID.
     private(set) var sessions: [UUID: SessionSummary] = [:]
     /// Daemon-managed sessions currently attached to a live pane.
     private(set) var attachedSessionIDs: Set<UUID> = []
+
+    /// Version bundled with this Treemux app.
+    var bundledVersion: String { clientVersion }
+
+    /// Path to `server.log` inside the current state directory.
+    var serverLogURL: URL { DaemonPaths.logURL(stateDirectory: stateDirectory) }
+
+    /// Number of sessions the daemon currently reports as alive.
+    var aliveSessionCount: Int { sessions.values.filter(\.alive).count }
+
+    /// True when a daemon is running and its version differs from the bundled helper.
+    var isVersionMismatch: Bool {
+        guard isAvailable, let serverVersion else { return false }
+        return serverVersion != bundledVersion
+    }
 
     var onAvailabilityChanged: (() -> Void)?
 
@@ -86,6 +105,8 @@ final class SessionDaemonController {
             client?.close()
             client = nil
             isAvailable = false
+            serverVersion = nil
+            serverPID = nil
             onAvailabilityChanged?()
         }
     }
@@ -126,7 +147,80 @@ final class SessionDaemonController {
         client?.close()
         client = nil
         isAvailable = false
+        serverVersion = nil
+        serverPID = nil
         return await ensureConnected()
+    }
+
+    /// Starts the daemon if it is not currently running and connects to it.
+    @discardableResult
+    func startServer() async -> Bool {
+        await ensureConnected(launchIfNeeded: true)
+    }
+
+    /// Asks the daemon to stop (`STOP { ifIdle }`). When `ifIdle` is false,
+    /// the daemon terminates all active sessions and exits immediately.
+    @discardableResult
+    func stopServer(ifIdle: Bool = false) async -> Bool {
+        if client == nil || client?.isConnected != true {
+            guard await ensureConnected(launchIfNeeded: false) else {
+                isAvailable = false
+                serverVersion = nil
+                serverPID = nil
+                sessions.removeAll()
+                onAvailabilityChanged?()
+                return !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory)
+            }
+        }
+        guard let currentClient = client, currentClient.isConnected else { return false }
+        let pid = currentClient.serverPID
+        var stopped = false
+        if currentClient.supports(feature: "stop-if-idle") {
+            do {
+                let payload = try DaemonMessageCoding.encode(StopMessage(ifIdle: ifIdle))
+                _ = try await currentClient.request(
+                    DaemonFrame(type: .stop, payload: payload),
+                    expecting: .pong,
+                    as: PongMessage.self
+                )
+                stopped = true
+            } catch {
+                Self.log.error("stopServer(ifIdle: \(ifIdle)) failed: \(self.describe(error))")
+                if ifIdle { return false }
+            }
+        } else if !ifIdle, let pid, pid > 0 {
+            stopped = Darwin.kill(pid, SIGTERM) == 0
+        }
+
+        if stopped || !ifIdle {
+            if !stopped, let pid, pid > 0 {
+                _ = Darwin.kill(pid, SIGTERM)
+            }
+            currentClient.close()
+            self.client = nil
+            isAvailable = false
+            serverVersion = nil
+            serverPID = nil
+            sessions.removeAll()
+            onAvailabilityChanged?()
+            // Give the daemon a short window to unlink its socket.
+            for _ in 0..<20 {
+                if !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory) {
+                    return true
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory)
+        }
+        return false
+    }
+
+    /// Stops the running daemon (if any) and starts a fresh one using the
+    /// currently bundled `treemux-helper`.
+    @discardableResult
+    func restartServer() async -> Bool {
+        _ = await stopServer(ifIdle: false)
+        return await ensureConnected(launchIfNeeded: true)
     }
 
     private func connectWithLaunch() async -> Bool {
@@ -174,6 +268,8 @@ final class SessionDaemonController {
         }
         lastError = nil
         isAvailable = true
+        serverVersion = client.serverVersion
+        serverPID = client.serverPID
         onAvailabilityChanged?()
         await refreshSessions()
         return true
@@ -184,6 +280,8 @@ final class SessionDaemonController {
         // their terminals, so `attachedSessionIDs` stays as it is. The next
         // successful LIST reconciles it against `attachedClients`.
         isAvailable = false
+        serverVersion = nil
+        serverPID = nil
         Self.log.info("daemon control connection lost")
         onAvailabilityChanged?()
     }

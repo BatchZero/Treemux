@@ -87,6 +87,12 @@ final class LanguageManager {
         L10n.setLanguage(Self.lprojName(for: code, systemLanguages: systemLanguages()))
     }
 
+    /// Side-effect-free locale lookup for callers (such as the menu bar) that
+    /// render while no `WindowContext` is open.
+    static func effectiveLocale(for code: String) -> Locale {
+        resolveLocale(code, systemLanguages: systemPreferredLanguages())
+    }
+
     private static func resolveLocale(_ code: String, systemLanguages: [String]) -> Locale {
         guard code == "system" else {
             return Locale(identifier: code)

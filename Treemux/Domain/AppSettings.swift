@@ -82,6 +82,21 @@ enum SidebarSurfaceStyle: String, Codable, CaseIterable, Identifiable, Equatable
     var id: String { rawValue }
 }
 
+/// Where Treemux displays its app icon (mirrors Rex's visibility model).
+///
+/// - `menuBarOnly`: shown in both Dock and menu bar while windows are open;
+///   automatically hides the Dock icon (`.accessory`) once all windows close,
+///   staying reachable from the macOS menu bar.
+/// - `dockAndMenuBar`: always shown in both the Dock and the menu bar.
+/// - `dockOnly`: shown in the Dock only (no menu bar status item).
+enum AppIconVisibility: String, Codable, CaseIterable, Identifiable, Equatable {
+    case menuBarOnly
+    case dockAndMenuBar
+    case dockOnly
+
+    var id: String { rawValue }
+}
+
 // MARK: - Application Settings
 
 /// Top-level application settings persisted as JSON.
@@ -120,6 +135,9 @@ struct AppSettings: Codable, Equatable {
     var notifications: NotificationSettings = NotificationSettings()
     /// Session persistence (the `treemux-server` daemon). See `SessionSettings`.
     var sessions: SessionSettings = SessionSettings()
+    /// Dock and menu bar icon visibility. Defaults to `.menuBarOnly` so closing
+    /// windows hides the Dock icon and keeps Treemux in the top menu bar.
+    var appIconVisibility: AppIconVisibility = .menuBarOnly
 
     private enum LegacyCodingKeys: String, CodingKey {
         case activeThemeID
@@ -128,7 +146,8 @@ struct AppSettings: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case version, language, appearance, themePreset, sidebarSurfaceStyle, dimInactivePanes,
              terminal, startup, ssh, shortcutOverrides, defaultLocalTerminalIcon, updates,
-             showDefaultTerminal, enableCodeCompletion, fileTree, notifications, sessions
+             showDefaultTerminal, enableCodeCompletion, fileTree, notifications, sessions,
+             appIconVisibility
     }
 
     init() {}
@@ -152,6 +171,7 @@ struct AppSettings: Codable, Equatable {
         fileTree = try container.decodeIfPresent(FileTreeSettings.self, forKey: .fileTree) ?? FileTreeSettings()
         notifications = try container.decodeIfPresent(NotificationSettings.self, forKey: .notifications) ?? NotificationSettings()
         sessions = try container.decodeIfPresent(SessionSettings.self, forKey: .sessions) ?? SessionSettings()
+        appIconVisibility = try container.decodeIfPresent(AppIconVisibility.self, forKey: .appIconVisibility) ?? .menuBarOnly
     }
 
     /// Settings written before the visual refresh carried a `activeThemeID`

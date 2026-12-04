@@ -21,6 +21,10 @@ final class AgentActivityCoordinator {
     /// Set by `WorkspaceStore.init`; used for settings and pane routing.
     weak var store: WorkspaceStore?
 
+    /// Set by `TreemuxApp.launch`; restores the main window when a user taps a
+    /// notification while all Treemux windows are closed in menu-bar mode.
+    @ObservationIgnored var onEnsureMainWindowVisible: (() -> Void)?
+
     private init() {
         UserNotificationService.shared.onActivate = { [weak self] userInfo in
             self?.handleActivation(userInfo: userInfo)
@@ -195,6 +199,7 @@ final class AgentActivityCoordinator {
         guard let raw = userInfo[NotificationRoutingKey.paneID] as? String,
               let paneID = UUID(uuidString: raw),
               let store else { return }
+        onEnsureMainWindowVisible?()
         store.revealPane(paneID)
         sessions[paneID]?.session?.markAttentionViewed()
     }

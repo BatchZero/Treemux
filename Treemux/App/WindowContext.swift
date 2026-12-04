@@ -449,6 +449,12 @@ final class WindowContext: NSObject, NSWindowDelegate {
             }
     }
 
+    /// Deminiaturizes (if needed) and brings this window to the front.
+    func bringToFront() {
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     /// Closes the window WITHOUT triggering detached-node restore side-effects.
     /// Used during cascade shutdown (a later task) so closing a detached window
     /// during teardown doesn't round-trip through the restore path.

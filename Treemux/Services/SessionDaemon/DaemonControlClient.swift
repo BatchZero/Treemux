@@ -29,7 +29,7 @@ final class DaemonControlClient: NSObject {
     enum State: Equatable {
         case idle
         case connecting
-        case ready(serverVersion: String, features: [String])
+        case ready(serverVersion: String, serverPID: Int32, features: [String])
         case failed(String)
     }
 
@@ -39,11 +39,23 @@ final class DaemonControlClient: NSObject {
         return false
     }
 
+    /// Version advertised by the running server in `HELLO_ACK`.
+    var serverVersion: String? {
+        if case .ready(let version, _, _) = state { return version }
+        return nil
+    }
+
+    /// Process identifier of the running server advertised in `HELLO_ACK`.
+    var serverPID: Int32? {
+        if case .ready(_, let pid, _) = state { return pid }
+        return nil
+    }
+
     /// Features the daemon advertised in `HELLO_ACK`; empty before the
     /// handshake (an older daemon still running after an app update lacks the
     /// newer ones, so callers gate optional frames on this).
     var features: [String] {
-        if case .ready(_, let features) = state { return features }
+        if case .ready(_, _, let features) = state { return features }
         return []
     }
 
@@ -111,7 +123,7 @@ final class DaemonControlClient: NSObject {
             state = .failed("protocol mismatch")
             throw DaemonControlError.protocolMismatch(server: ack.protocolVersion, client: DaemonProtocol.version)
         }
-        state = .ready(serverVersion: ack.serverVersion, features: ack.features)
+        state = .ready(serverVersion: ack.serverVersion, serverPID: ack.serverPID, features: ack.features)
         startReadLoop()
     }
 
