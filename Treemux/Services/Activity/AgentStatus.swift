@@ -75,15 +75,28 @@ struct AgentAttentionRequest: Equatable, Sendable, Codable {
     var kind: AgentAttentionKind
     var title: String
     var body: String?
+    /// Stable program identifier from OSC 7501 `app=` (e.g. "claude-code"),
+    /// used as a fallback tool display name when process/title identity is absent.
+    var appID: String?
+    /// Structured reason when `kind == .blocked` (permission / question / auth).
+    var blockedKind: AgentBlockedKind?
     /// Structured details for `longCommand` so the coordinator can format a
     /// localized body instead of the engine's English placeholder.
     var exitCode: Int32?
     var duration: TimeInterval?
 
-    init(kind: AgentAttentionKind, title: String, body: String? = nil, exitCode: Int32? = nil, duration: TimeInterval? = nil) {
+    init(kind: AgentAttentionKind,
+         title: String,
+         body: String? = nil,
+         appID: String? = nil,
+         blockedKind: AgentBlockedKind? = nil,
+         exitCode: Int32? = nil,
+         duration: TimeInterval? = nil) {
         self.kind = kind
         self.title = title
         self.body = body
+        self.appID = appID
+        self.blockedKind = blockedKind
         self.exitCode = exitCode
         self.duration = duration
     }

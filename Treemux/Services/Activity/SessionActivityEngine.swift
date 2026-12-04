@@ -81,9 +81,20 @@ struct SessionActivityState: Equatable, Sendable {
 
     // MARK: Derived, read-only
 
-    /// Identity of the tool in this pane: foreground process wins over title.
+    /// Identity of the tool in this pane: foreground process wins over title,
+    /// falling back to the OSC 7501 `app=` identifier when neither is available.
     var tool: AgentTool? {
-        foregroundProcess.flatMap { ProgramCatalog.identify($0) } ?? titleTool
+        foregroundProcess.flatMap { ProgramCatalog.identify($0) }
+            ?? titleTool
+            ?? status?.app.flatMap { ProgramCatalog.tool(forAppID: $0) }
+    }
+
+    /// True once a root OSC 7501 report has been observed for the current program.
+    var usesProgramStatus: Bool { hasProgramStatus }
+
+    /// True when the active status comes from an explicit source that heuristics cannot override.
+    var isStatusProtectedFromHeuristics: Bool {
+        status.map { Self.protectedSources.contains($0.source) } ?? false
     }
 
     /// `blocked` > `error` > `done` for the current status, then `done` for a
@@ -107,7 +118,7 @@ struct SessionActivityState: Equatable, Sendable {
     mutating func apply(_ event: SessionActivityEvent, at now: Date = Date()) -> [AgentAttentionRequest] {
         switch event {
         case .titleChanged(let raw):
-            titleChanged(raw, at: now)
+            return titleChanged(raw, at: now)
         case .foregroundProcessChanged(let snapshot):
             foregroundProcessChanged(snapshot)
         case .commandFinished(let exitCode, let duration):
@@ -122,9 +133,9 @@ struct SessionActivityState: Equatable, Sendable {
         case .progressReport(let report):
             progressReport(report, at: now)
         case .screenText(let lines):
-            observeHeuristic(ScreenTextHeuristics.classify(lines: lines), source: .screenHeuristic, at: now)
+            return observeHeuristic(ScreenTextHeuristics.classify(lines: lines), source: .screenHeuristic, at: now)
         case .programStatus(let report):
-            programStatus(report, at: now)
+            return programStatus(report, at: now)
         case .processExited:
             processExited()
         case .userInput:
@@ -177,23 +188,54 @@ struct SessionActivityState: Equatable, Sendable {
 
     // MARK: - Explicit signals
 
-    private mutating func programStatus(_ report: ProgramStatusReport, at now: Date) {
+    private mutating func programStatus(_ report: ProgramStatusReport, at now: Date) -> [AgentAttentionRequest] {
         // Only the root record is tracked; sub-records (e.g. Claude Code teammates) are ignored.
-        guard report.id.isEmpty else { return }
+        guard report.id.isEmpty else { return [] }
         hasProgramStatus = true
         if report.isClear {
             status = nil
-            return
+            return []
         }
-        guard let state = report.state else { return }
-        setStatus(.init(state: state,
-                        kind: report.kind,
-                        progress: report.progress,
-                        app: report.app,
-                        title: report.title,
-                        message: report.message,
-                        since: now,
-                        source: .programStatus))
+        guard let state = report.state else { return [] }
+        let previous = status
+        let record = AgentStatusRecord(
+            state: state,
+            kind: report.kind,
+            progress: report.progress,
+            app: report.app,
+            title: report.title,
+            message: report.message,
+            since: now,
+            source: .programStatus
+        )
+        setStatus(record)
+
+        guard let attentionKind = Self.attentionKind(for: state) else { return [] }
+        // Edge-trigger notifications so repeated snapshots (e.g. heartbeat or sibling sub-record updates)
+        // with identical root payload do not spam the user.
+        let isDuplicate = previous?.source == .programStatus
+            && previous?.state == record.state
+            && previous?.kind == record.kind
+            && previous?.title == record.title
+            && previous?.message == record.message
+        guard !isDuplicate else { return [] }
+
+        return [AgentAttentionRequest(
+            kind: attentionKind,
+            title: record.title ?? "",
+            body: record.message,
+            appID: record.app,
+            blockedKind: record.kind
+        )]
+    }
+
+    private static func attentionKind(for state: AgentState) -> AgentAttentionKind? {
+        switch state {
+        case .blocked: return .blocked
+        case .done: return .done
+        case .error: return .error
+        case .idle, .working: return nil
+        }
     }
 
     private mutating func progressReport(_ report: ProgressReportState, at now: Date) {
@@ -275,10 +317,10 @@ struct SessionActivityState: Equatable, Sendable {
 
     // MARK: - Identity / context / user
 
-    private mutating func titleChanged(_ raw: String, at now: Date) {
+    private mutating func titleChanged(_ raw: String, at now: Date) -> [AgentAttentionRequest] {
         let classification = TitleNormalizer.classify(raw: raw)
         titleTool = classification.tool
-        observeHeuristic(classification.state, source: .titleHeuristic, at: now)
+        return observeHeuristic(classification.state, source: .titleHeuristic, at: now)
     }
 
     private mutating func foregroundProcessChanged(_ snapshot: ForegroundProcessSnapshot?) {
@@ -318,7 +360,7 @@ struct SessionActivityState: Equatable, Sendable {
     /// least `configuration.heuristicDebounce` apart; a different observation
     /// restarts the window. Returning to idle (or "no evidence") is immediate and
     /// falls back to the other heuristic's confirmed state if there is one.
-    private mutating func observeHeuristic(_ observed: AgentState?, source: AgentStatusSource, at now: Date) {
+    private mutating func observeHeuristic(_ observed: AgentState?, source: AgentStatusSource, at now: Date) -> [AgentAttentionRequest] {
         var tracker = tracker(for: source)
         // An explicit `idle` verdict (Claude Code's `✳`, Gemini's `◇ Ready`) is
         // "no evidence": it applies immediately instead of being debounced.
@@ -327,21 +369,20 @@ struct SessionActivityState: Equatable, Sendable {
         guard let observed else {
             tracker = HeuristicTracker()
             setTracker(tracker, for: source)
-            guard status?.source == source else { return }
+            guard status?.source == source else { return [] }
             let other = self.tracker(for: otherSource(of: source))
             if let state = other.confirmed, let since = other.confirmedSince {
                 setStatus(.init(state: state, since: since, source: otherSource(of: source)))
             } else {
                 status = nil
             }
-            return
+            return []
         }
 
         if tracker.confirmed == observed {
             // Already confirmed: re-apply unless the other heuristic confirmed a
             // different state more recently.
-            applyHeuristic(observed, from: source, confirmedAt: tracker.confirmedSince ?? now, at: now)
-            return
+            return applyHeuristic(observed, from: source, confirmedAt: tracker.confirmedSince ?? now, at: now)
         }
 
         if tracker.pending == observed, let since = tracker.pendingSince, hasDebounceElapsed(since: since, now: now) {
@@ -350,25 +391,30 @@ struct SessionActivityState: Equatable, Sendable {
             tracker.pending = nil
             tracker.pendingSince = nil
             setTracker(tracker, for: source)
-            applyHeuristic(observed, from: source, confirmedAt: now, at: now)
+            return applyHeuristic(observed, from: source, confirmedAt: now, at: now)
         } else if tracker.pending != observed {
             tracker.pending = observed
             tracker.pendingSince = now
             setTracker(tracker, for: source)
         }
         // Same pending state inside the debounce window: ignored.
+        return []
     }
 
-    private mutating func applyHeuristic(_ state: AgentState, from source: AgentStatusSource, confirmedAt: Date, at now: Date) {
+    private mutating func applyHeuristic(_ state: AgentState, from source: AgentStatusSource, confirmedAt: Date, at now: Date) -> [AgentAttentionRequest] {
         if let current = status {
-            guard !Self.protectedSources.contains(current.source) else { return }
+            guard !Self.protectedSources.contains(current.source) else { return [] }
             if current.source == .titleHeuristic || current.source == .screenHeuristic {
-                if current.state == state { return }
+                if current.state == state { return [] }
                 let other = tracker(for: otherSource(of: source))
-                if let otherSince = other.confirmedSince, otherSince > confirmedAt { return }
+                if let otherSince = other.confirmedSince, otherSince > confirmedAt { return [] }
             }
         }
+        let previousState = status?.state
         setStatus(.init(state: state, since: confirmedAt, source: source))
+        // Only emit a notification when heuristics newly enter `blocked` (never for `working -> idle`).
+        guard state == .blocked, previousState != .blocked else { return [] }
+        return [AgentAttentionRequest(kind: .blocked, title: "", body: nil)]
     }
 
     private func hasDebounceElapsed(since: Date, now: Date) -> Bool {

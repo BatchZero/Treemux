@@ -74,6 +74,10 @@ final class DaemonControlClient: NSObject {
     private let clientVersion: String
     private var fd: Int32 = -1
     private var readThread: Thread?
+    private let writeQueue = DispatchQueue(label: "treemux.daemon-control.write", qos: .userInitiated)
+    private var pendingFireAndForgetWrites = 0
+    private static let maxPendingFireAndForgetWrites = 64
+    private static let sendTimeoutSeconds: Int = 5
     private var pending: PendingRequest?
     private var requestQueue: [() -> Void] = []
     private var isRequestInFlight = false
@@ -129,33 +133,56 @@ final class DaemonControlClient: NSObject {
 
     /// Closes the connection (idempotent). Never touches the daemon itself.
     func close() {
-        let current = fd
-        fd = -1
-        if current >= 0 { Darwin.close(current) }
+        closeSocketFD()
         readThread = nil
         failPending(DaemonControlError.closed)
         state = .idle
     }
 
+    /// Shuts down the descriptor immediately to unblock any pending recv/send,
+    /// then closes it on `writeQueue` so an in-flight background write can never
+    /// race with descriptor reuse.
+    private func closeSocketFD() -> Bool {
+        let current = fd
+        fd = -1
+        pendingFireAndForgetWrites = 0
+        guard current >= 0 else { return false }
+        _ = Darwin.shutdown(current, SHUT_RDWR)
+        writeQueue.async {
+            Darwin.close(current)
+        }
+        return true
+    }
+
     // MARK: - Requests
 
-    /// Sends a control frame and awaits the next non-event frame, decoded as `T`.
-    /// Requests are serialized: later callers wait for earlier ones.
     /// Sends a control frame and awaits the next frame of `expecting`.
     /// Requests are serialized: later callers wait for earlier ones.
     func request<T: Decodable>(_ frame: DaemonFrame, expecting: DaemonFrameType, as type: T.Type) async throws -> T {
         let payload: Data = try await withCheckedThrowingContinuation { continuation in
             enqueue {
-                self.sendFrame(frame) { result in
-                    switch result {
-                    case .failure(let error):
-                        continuation.resume(throwing: error)
-                    case .success:
-                        let work = DispatchWorkItem { [weak self] in
-                            self?.resolvePending(.failure(DaemonControlError.timeout))
+                let current = self.fd
+                guard current >= 0 else {
+                    continuation.resume(throwing: DaemonControlError.notConnected)
+                    self.finishRequest()
+                    return
+                }
+                // Arm `pending` before dispatching the background write so a
+                // fast reply from the daemon can never beat registration.
+                let work = DispatchWorkItem { [weak self] in
+                    self?.resolvePending(.failure(DaemonControlError.timeout))
+                }
+                self.pending = PendingRequest(continuation: continuation, timeoutWork: work, expectation: expecting)
+                DispatchQueue.main.asyncAfter(deadline: .now() + self.requestTimeout, execute: work)
+
+                let encoded = DaemonFrameCodec.encode(frame)
+                self.writeQueue.async { [weak self] in
+                    let ok = Self.sendAll(current, encoded)
+                    if !ok {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.fd == current else { return }
+                            self.handleDisconnect()
                         }
-                        self.pending = PendingRequest(continuation: continuation, timeoutWork: work, expectation: expecting)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + self.requestTimeout, execute: work)
                     }
                 }
             }
@@ -163,10 +190,26 @@ final class DaemonControlClient: NSObject {
         return try DaemonMessageCoding.decode(T.self, from: payload)
     }
 
-    /// Fire-and-forget control frame (META, PING).
+    /// Fire-and-forget control frame (META, PING). Performed on `writeQueue` so
+    /// a stalled daemon can never block the main thread.
     func send(_ frame: DaemonFrame) {
-        guard fd >= 0 else { return }
-        _ = Self.sendAll(fd, DaemonFrameCodec.encode(frame))
+        let current = fd
+        guard current >= 0 else { return }
+        guard pendingFireAndForgetWrites < Self.maxPendingFireAndForgetWrites else { return }
+        pendingFireAndForgetWrites += 1
+        let encoded = DaemonFrameCodec.encode(frame)
+        writeQueue.async { [weak self] in
+            let ok = Self.sendAll(current, encoded)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.pendingFireAndForgetWrites > 0 {
+                    self.pendingFireAndForgetWrites -= 1
+                }
+                if !ok, self.fd == current {
+                    self.handleDisconnect()
+                }
+            }
+        }
     }
 
     private func enqueue(_ body: @escaping () -> Void) {
@@ -178,20 +221,6 @@ final class DaemonControlClient: NSObject {
         guard !isRequestInFlight, pending == nil, !requestQueue.isEmpty else { return }
         isRequestInFlight = true
         requestQueue.removeFirst()()
-    }
-
-    private func sendFrame(_ frame: DaemonFrame, completion: @escaping (Result<Void, Error>) -> Void) {
-        guard fd >= 0 else {
-            completion(.failure(DaemonControlError.notConnected))
-            finishRequest()
-            return
-        }
-        if Self.sendAll(fd, DaemonFrameCodec.encode(frame)) {
-            completion(.success(()))
-        } else {
-            completion(.failure(DaemonControlError.closed))
-            finishRequest()
-        }
     }
 
     private func finishRequest() {
@@ -289,10 +318,7 @@ final class DaemonControlClient: NSObject {
     }
 
     private func handleDisconnect() {
-        let wasConnected = fd >= 0
-        let current = fd
-        fd = -1
-        if current >= 0 { Darwin.close(current) }
+        let wasConnected = closeSocketFD()
         failPending(DaemonControlError.closed)
         if wasConnected {
             state = .idle
@@ -351,6 +377,10 @@ final class DaemonControlClient: NSObject {
     nonisolated private static func openSocket(at path: String) -> Int32? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var sendTimeout = timeval(tv_sec: sendTimeoutSeconds, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout<timeval>.size))
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)

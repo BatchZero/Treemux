@@ -146,7 +146,7 @@ final class AgentActivityCoordinator {
                 NotificationRoutingKey.paneID: session.id.uuidString,
                 NotificationRoutingKey.kind: request.kind.rawIdentifier
             ]
-            let (title, body) = localizedText(for: request, tool: session.activity.tool)
+            let (title, body) = Self.localizedText(for: request, tool: session.activity.tool)
             let payload = UserNotificationService.Payload(
                 title: title,
                 body: body,
@@ -162,9 +162,12 @@ final class AgentActivityCoordinator {
     }
 
     /// Localized notification copy. Program-sent notifications (OSC 9 / 777)
-    /// keep their original text; engine-generated ones are re-formatted here
-    /// so the strings go through the catalog.
-    private func localizedText(for request: AgentAttentionRequest, tool: AgentTool?) -> (title: String, body: String) {
+    /// and OSC 7501 reports with explicit titles keep their original text;
+    /// empty titles and structured blocked reasons fall back to localized copy.
+    static func localizedText(for request: AgentAttentionRequest, tool: AgentTool?) -> (title: String, body: String) {
+        let resolvedTool = request.appID.flatMap { ProgramCatalog.tool(forAppID: $0) } ?? tool
+        let toolName = resolvedTool?.descriptor.displayName ?? String(localized: "Agent", bundle: L10n.bundle)
+
         switch request.kind {
         case .longCommand:
             let code = request.exitCode.map { Int($0) } ?? -1
@@ -174,11 +177,39 @@ final class AgentActivityCoordinator {
                 : String.localizedStringWithFormat(String(localized: "Duration %.1f s", bundle: L10n.bundle), duration)
             return (String(localized: "Command finished", bundle: L10n.bundle), body)
         case .blocked:
-            let name = tool?.descriptor.displayName ?? String(localized: "Agent", bundle: L10n.bundle)
-            return (request.title.isEmpty ? String.localizedStringWithFormat(String(localized: "%@ needs your attention", bundle: L10n.bundle), name) : request.title,
-                    request.body ?? "")
-        case .done, .error:
-            return (request.title, request.body ?? "")
+            let title = request.title.isEmpty
+                ? String.localizedStringWithFormat(String(localized: "%@ needs your attention", bundle: L10n.bundle), toolName)
+                : request.title
+            let body: String
+            if let explicit = request.body, !explicit.isEmpty {
+                body = explicit
+            } else {
+                body = localizedBlockedBody(for: request.blockedKind)
+            }
+            return (title, body)
+        case .done:
+            let title = request.title.isEmpty
+                ? String.localizedStringWithFormat(String(localized: "%@ finished", bundle: L10n.bundle), toolName)
+                : request.title
+            return (title, request.body ?? "")
+        case .error:
+            let title = request.title.isEmpty
+                ? String.localizedStringWithFormat(String(localized: "%@ encountered an error", bundle: L10n.bundle), toolName)
+                : request.title
+            return (title, request.body ?? "")
+        }
+    }
+
+    private static func localizedBlockedBody(for kind: AgentBlockedKind?) -> String {
+        switch kind {
+        case .permission:
+            return String(localized: "Permission required", bundle: L10n.bundle)
+        case .question:
+            return String(localized: "Waiting for your answer", bundle: L10n.bundle)
+        case .auth:
+            return String(localized: "Authentication required", bundle: L10n.bundle)
+        case nil:
+            return ""
         }
     }
 

@@ -599,4 +599,100 @@ final class SessionActivityEngineTests: XCTestCase {
         XCTAssertNil(b.status)
         XCTAssertNotEqual(a, b)
     }
+
+    // MARK: - OSC 7501 & heuristic notification emission
+
+    func testProgramStatusEmitsAttentionRequestsOnTransitions() {
+        var state = SessionActivityState()
+
+        // Working / idle / clear / non-root reports emit no desktop notification requests.
+        XCTAssertTrue(state.apply(.programStatus(ProgramStatusReport(state: .working, app: "codex")), at: t0).isEmpty)
+        XCTAssertTrue(state.apply(.programStatus(ProgramStatusReport(state: .idle, app: "codex")), at: at(0.1)).isEmpty)
+        XCTAssertTrue(state.apply(.programStatus(ProgramStatusReport(state: .blocked, id: "sub", kind: .permission, app: "codex")), at: at(0.2)).isEmpty)
+
+        // Transition to blocked emits a structured request.
+        let blocked = state.apply(
+            .programStatus(ProgramStatusReport(state: .blocked, kind: .permission, app: "codex", title: "Codex", message: "Approve shell command?")),
+            at: at(0.3)
+        )
+        XCTAssertEqual(blocked, [
+            AgentAttentionRequest(kind: .blocked, title: "Codex", body: "Approve shell command?", appID: "codex", blockedKind: .permission),
+        ])
+
+        // Transition to done emits a done request even with empty title/message.
+        let done = state.apply(
+            .programStatus(ProgramStatusReport(state: .done, app: "claude-code")),
+            at: at(0.4)
+        )
+        XCTAssertEqual(done, [
+            AgentAttentionRequest(kind: .done, title: "", body: nil, appID: "claude-code", blockedKind: nil),
+        ])
+
+        // Transition to error emits an error request.
+        let error = state.apply(
+            .programStatus(ProgramStatusReport(state: .error, app: "pi", message: "API rate limit")),
+            at: at(0.5)
+        )
+        XCTAssertEqual(error, [
+            AgentAttentionRequest(kind: .error, title: "", body: "API rate limit", appID: "pi", blockedKind: nil),
+        ])
+
+        XCTAssertTrue(state.apply(.programStatus(.clear), at: at(0.6)).isEmpty)
+    }
+
+    func testProgramStatusDeduplicatesIdenticalRepeatedReports() {
+        var state = SessionActivityState()
+        let first = ProgramStatusReport(state: .blocked, kind: .permission, app: "codex", message: "Run tests?")
+        XCTAssertEqual(state.apply(.programStatus(first), at: t0).count, 1)
+
+        // Identical repeat (e.g. heartbeat or sibling sub-record refresh) produces no duplicate request.
+        XCTAssertTrue(state.apply(.programStatus(first), at: at(1.0)).isEmpty)
+
+        // Same state with a different question or message triggers a fresh notification.
+        let updated = ProgramStatusReport(state: .blocked, kind: .question, app: "codex", message: "Select branch")
+        XCTAssertEqual(state.apply(.programStatus(updated), at: at(2.0)), [
+            AgentAttentionRequest(kind: .blocked, title: "", body: "Select branch", appID: "codex", blockedKind: .question),
+        ])
+    }
+
+    func testHeuristicBlockedEmitsAttentionRequestOnce() {
+        var state = SessionActivityState()
+
+        // Screen heuristic: working does not emit; debounced blocked emits once.
+        XCTAssertTrue(state.apply(.screenText(["Working (esc to interrupt)"]), at: t0).isEmpty)
+        XCTAssertTrue(state.apply(.screenText(["Working (esc to interrupt)"]), at: at(0.6)).isEmpty)
+
+        XCTAssertTrue(state.apply(.screenText(["Do you want to proceed?"]), at: at(1.0)).isEmpty)
+        let firstBlocked = state.apply(.screenText(["Do you want to proceed?"]), at: at(1.6))
+        XCTAssertEqual(firstBlocked, [AgentAttentionRequest(kind: .blocked, title: "", body: nil)])
+
+        // Repeated blocked screen reads do not re-emit.
+        XCTAssertTrue(state.apply(.screenText(["Do you want to proceed?"]), at: at(4.6)).isEmpty)
+
+        // Returning to idle never emits a done notification.
+        XCTAssertTrue(state.apply(.screenText(["plain prompt"]), at: at(5.0)).isEmpty)
+
+        // Title heuristic blocked also emits once after debounce.
+        XCTAssertTrue(state.apply(.titleChanged("[ ! ] Action Required"), at: at(6.0)).isEmpty)
+        let titleBlocked = state.apply(.titleChanged("[ ! ] Action Required"), at: at(6.6))
+        XCTAssertEqual(titleBlocked, [AgentAttentionRequest(kind: .blocked, title: "", body: nil)])
+        XCTAssertTrue(state.apply(.titleChanged("[ . ] Action Required"), at: at(7.5)).isEmpty)
+
+        // Explicit protected statuses suppress heuristic blocked notifications.
+        state.apply(.desktopNotification(title: "Claude Code", body: "Done"), at: at(8.0))
+        XCTAssertTrue(state.apply(.screenText(["Do you want to proceed?"]), at: at(9.0)).isEmpty)
+        XCTAssertTrue(state.apply(.screenText(["Do you want to proceed?"]), at: at(9.6)).isEmpty)
+    }
+
+    func testProgramStatusAppIDProvidesFallbackToolIdentity() {
+        var state = SessionActivityState()
+        state.apply(.programStatus(ProgramStatusReport(state: .working, app: "claude-code")), at: t0)
+        XCTAssertEqual(state.tool, .claudeCode)
+        XCTAssertTrue(state.usesProgramStatus)
+        XCTAssertTrue(state.isStatusProtectedFromHeuristics)
+
+        // Title identity still outranks status.app.
+        state.apply(.titleChanged("π - session - dir"), at: at(0.1))
+        XCTAssertEqual(state.tool, .pi)
+    }
 }

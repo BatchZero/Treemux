@@ -205,8 +205,8 @@ final class ShellSession: Identifiable {
             guard let self else { return }
             self.onFocus?()
             // Focus is the "user is looking at this pane" moment: refresh the
-            // visibility context immediately instead of waiting for the poll.
-            self.pollActivity(screenText: false)
+            // visibility context and foreground process immediately instead of waiting for the poll.
+            self.pollActivity(tick: 1, allowScreenText: false)
         }
         surfaceController.onStatusChange = { [weak self] status in
             guard let self, status != self.surfaceStatus else { return }
@@ -244,12 +244,22 @@ final class ShellSession: Identifiable {
     // MARK: - Activity
 
     /// Feeds one signal into the activity engine and forwards any attention
-    /// requests (notifications) to the coordinator.
+    /// requests (notifications) to the coordinator. Only bumps the coordinator's
+    /// revision when UI-visible activity metadata actually changed.
     func applyActivity(_ event: SessionActivityEvent) {
         if case .userInput = event { hasReceivedUserInput = true }
+        let previousStatus = activity.status
+        let previousTool = activity.tool
+        let previousUnread = activity.hasUnreadAttention
+        let previousBell = activity.bellPending
         let requests = activity.apply(event)
         AgentActivityCoordinator.shared.submit(requests, from: self)
-        AgentActivityCoordinator.shared.sessionActivityDidChange()
+        if activity.status != previousStatus
+            || activity.tool != previousTool
+            || activity.hasUnreadAttention != previousUnread
+            || activity.bellPending != previousBell {
+            AgentActivityCoordinator.shared.sessionActivityDidChange()
+        }
     }
 
     /// Called when the pane was revealed (notification tap): everything the
@@ -267,7 +277,7 @@ final class ShellSession: Identifiable {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, self.hasActiveProcess else { break }
                 tick &+= 1
-                self.pollActivity(screenText: tick % 2 == 0)
+                self.pollActivity(tick: tick, allowScreenText: true)
             }
         }
     }
@@ -277,26 +287,41 @@ final class ShellSession: Identifiable {
         activityPollTask = nil
     }
 
-    /// Samples the foreground process (every tick) and, for panes that look
-    /// like an agent, the viewport text (every other tick ≈ 0.5 Hz). Only
-    /// visible panes are polled so hidden tabs cost nothing.
-    private func pollActivity(screenText: Bool) {
+    /// Samples the foreground process and viewport text according to
+    /// `ActivityPollPlan`: visible panes poll at 1 Hz / 0.5 Hz, while hidden
+    /// panes poll at a low cadence (every 3 s) only when an identified agent
+    /// is running without OSC 7501 status reporting. Plain hidden shells cost nothing.
+    private func pollActivity(tick: UInt64, allowScreenText: Bool) {
         guard let ghostty = surfaceController as? TreemuxGhosttyController else { return }
         let visible = ghostty.isViewVisibleOnScreen
         let active = NSApp.isActive
         if visible != activity.isPaneVisible || active != activity.isAppActive {
             applyActivity(.contextChanged(isPaneVisible: visible, isAppActive: active))
         }
-        guard visible else { return }
-        // Daemon-managed panes learn the foreground process from the daemon's
-        // `foregroundChanged` events; only directly spawned panes poll here.
-        if daemonSessionID == nil {
+
+        let plan = ActivityPollPlan.evaluate(
+            tick: tick,
+            isVisible: visible,
+            isDaemonManaged: daemonSessionID != nil,
+            hasAgentIdentity: activity.tool != nil || activity.titleTool != nil,
+            usesProgramStatus: activity.usesProgramStatus,
+            isStatusProtected: activity.isStatusProtectedFromHeuristics
+        )
+
+        if plan.pollForegroundProcess {
             let foreground = ghostty.foregroundProcess()
             if foreground != activity.foregroundProcess {
                 applyActivity(.foregroundProcessChanged(foreground))
             }
         }
-        if screenText, activity.tool != nil || activity.titleTool != nil {
+
+        // Re-check agent identity after refreshing the foreground process so an
+        // agent that just exited back to a plain shell skips viewport reads.
+        if allowScreenText,
+           plan.pollScreenText,
+           activity.tool != nil || activity.titleTool != nil,
+           !activity.usesProgramStatus,
+           !activity.isStatusProtectedFromHeuristics {
             applyActivity(.screenText(ghostty.readViewportText(maxLines: 30)))
         }
     }
@@ -797,8 +822,10 @@ final class ShellSession: Identifiable {
         let pending = event.pending ?? false
         switch event.type {
         case .programStatus:
-            if let snapshot = event.programStatus, let root = snapshot.records.first {
+            if let root = event.programStatus?.records.first(where: { $0.id.isEmpty }) {
                 applyActivity(.programStatus(ProgramStatusReport(root: root)))
+            } else if activity.status?.source == .programStatus {
+                applyActivity(.programStatus(.clear))
             }
         case .promptStarted:
             applyActivity(.promptStarted)
@@ -1252,5 +1279,46 @@ final class ShellSession: Identifiable {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         return String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Pure scheduling policy deciding which activity probes run on each 1 Hz tick.
+///
+/// Visible panes check the foreground process every second (when not backed by
+/// the session daemon) and viewport heuristics every 2 seconds. Hidden panes
+/// stay completely idle for plain shells and OSC 7501 panes, and drop to a low
+/// 3-second cadence for non-7501 agents so background approval prompts are still
+/// caught without unnecessary CPU wakeups.
+struct ActivityPollPlan: Equatable, Sendable {
+    let pollForegroundProcess: Bool
+    let pollScreenText: Bool
+
+    static let visibleScreenInterval: UInt64 = 2
+    static let hiddenAgentInterval: UInt64 = 3
+
+    static func evaluate(
+        tick: UInt64,
+        isVisible: Bool,
+        isDaemonManaged: Bool,
+        hasAgentIdentity: Bool,
+        usesProgramStatus: Bool,
+        isStatusProtected: Bool
+    ) -> ActivityPollPlan {
+        if isVisible {
+            return ActivityPollPlan(
+                pollForegroundProcess: !isDaemonManaged,
+                pollScreenText: tick % visibleScreenInterval == 0
+                    && hasAgentIdentity
+                    && !usesProgramStatus
+                    && !isStatusProtected
+            )
+        }
+        guard hasAgentIdentity, tick % hiddenAgentInterval == 0 else {
+            return ActivityPollPlan(pollForegroundProcess: false, pollScreenText: false)
+        }
+        return ActivityPollPlan(
+            pollForegroundProcess: !isDaemonManaged,
+            pollScreenText: !usesProgramStatus && !isStatusProtected
+        )
     }
 }

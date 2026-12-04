@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ encountered an error": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 发生错误"
+          }
+        }
+      }
+    },
+    "%@ finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已完成"
+          }
+        }
+      }
+    },
     "%@ has unsaved changes.": {
       "localizations": {
         "zh-Hans": {
@@ -3711,6 +3731,16 @@
         }
       }
     },
+    "Permission required": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要权限确认"
+          }
+        }
+      }
+    },
     "Persistence": {
       "localizations": {
         "zh-Hans": {
@@ -6067,6 +6097,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待你的确认"
+          }
+        }
+      }
+    },
+    "Waiting for your answer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你的回复"
           }
         }
       }
