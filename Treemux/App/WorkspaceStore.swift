@@ -94,10 +94,13 @@ final class WorkspaceStore {
         }
     }
 
-    /// Wires every workspace model's state-persistence hook.
+    /// Wires every workspace model's state-persistence and layout preference hooks.
     func wireWorkspacePersistence() {
         for workspace in workspaces {
             workspace.persistRequest = { [weak self] in self?.saveWorkspaceState() }
+            workspace.autobalanceSplitsProvider = { [weak self] in
+                self?.settings.autobalanceSplits ?? true
+            }
         }
     }
 

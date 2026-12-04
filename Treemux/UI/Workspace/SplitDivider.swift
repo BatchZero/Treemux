@@ -3,19 +3,23 @@
 //  Treemux
 //
 
+import AppKit
 import SwiftUI
 
 /// A draggable divider between two panes in a split layout.
-/// Supports both horizontal and vertical orientations with drag-to-resize.
+/// Supports both horizontal and vertical orientations with drag-to-resize and
+/// double-click to reset to its balanced ratio.
 struct SplitDivider: View {
     @Environment(ThemeManager.self) private var theme
     let axis: SplitAxis
     let fraction: Double
     let availableLength: CGFloat
     let onUpdate: (Double) -> Void
+    var onDoubleClick: (() -> Void)? = nil
 
     @State private var dragStartFraction: Double?
     @State private var isHovered = false
+    @State private var hasPushedCursor = false
 
     /// Divider strip width. `SplitNodeBranchView` reads this same constant so the
     /// layout reservation and the drawn strip can never drift apart.
@@ -62,10 +66,23 @@ struct SplitDivider: View {
         .onHover { inside in
             isHovered = inside
             if inside {
-                (axis == .horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
-            } else {
+                if !hasPushedCursor {
+                    (axis == .horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
+                    hasPushedCursor = true
+                }
+            } else if hasPushedCursor {
                 NSCursor.pop()
+                hasPushedCursor = false
             }
+        }
+        .onDisappear {
+            if hasPushedCursor {
+                NSCursor.pop()
+                hasPushedCursor = false
+            }
+        }
+        .onTapGesture(count: 2) {
+            onDoubleClick?()
         }
         .gesture(
             // Use .global so translation is measured in screen coordinates.
@@ -73,7 +90,8 @@ struct SplitDivider: View {
             // by the parent based on the new fraction). With the default .local space,
             // each event's translation is reduced by the view's own movement, creating
             // a feedback loop that snaps the divider back and forth (jitter + lag).
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            // A 2pt minimum distance keeps double-click-to-reset crisp.
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
                 .onChanged { value in
                     let startFraction = dragStartFraction ?? fraction
                     if dragStartFraction == nil {

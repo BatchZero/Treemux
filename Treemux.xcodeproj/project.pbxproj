@@ -52,6 +52,7 @@
 		20EC0078B0CEC9B60CDA41AC /* WindowToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F740B61C237047793AB2DC4F /* WindowToolbar.swift */; };
 		235165E9C3460EF79BBAE7B5 /* GhosttyTerminalConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EC2AC842CE6D2FE0EF2575A /* GhosttyTerminalConfig.swift */; };
 		2378FC48E7C0FDF16337AE95 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22F2A407A07989DE172DA3A /* WorkspaceStore.swift */; };
+		256BE67F5BCF4172D0F13753 /* PaneDragCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8EC7CE64F1574C8B51EF904 /* PaneDragCoordinator.swift */; };
 		25AA4F13365283C776F0CC7D /* WorkspaceRefreshHygieneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3BF65D24DC0A83B6A742018 /* WorkspaceRefreshHygieneTests.swift */; };
 		264259A0E6E918DF5ACF68F9 /* FileTypeClassifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B6EF0CD7420B8D15E621ADB /* FileTypeClassifierTests.swift */; };
 		27B10F4C6C591C8E8AE0617E /* SessionPersistenceCodingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2511DACA55419DB9503E2B2F /* SessionPersistenceCodingTests.swift */; };
@@ -599,6 +600,7 @@
 		B7373B3A5DFFD10DCD0B989C /* AgentStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStatus.swift; sourceTree = "<group>"; };
 		B7B430F198F923AE9AA72EBA /* UserNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserNotificationService.swift; sourceTree = "<group>"; };
 		B8D1D61D212EB4DF71705EEB /* FileBrowserDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowserDataSource.swift; sourceTree = "<group>"; };
+		B8EC7CE64F1574C8B51EF904 /* PaneDragCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneDragCoordinator.swift; sourceTree = "<group>"; };
 		B962317687AFEC7E1E5FC75D /* Color+Hex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Color+Hex.swift"; sourceTree = "<group>"; };
 		BA1C208C2F03C2398D1F9492 /* WorkspaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModels.swift; sourceTree = "<group>"; };
 		BB01B85899C7236D215CECDD /* TreemuxGhosttyResourcePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxGhosttyResourcePaths.swift; sourceTree = "<group>"; };
@@ -1050,6 +1052,7 @@
 			children = (
 				94552969EC13B3969C829FD1 /* AgentStatusBadge.swift */,
 				383CC60F01FDAD8B71C8EF65 /* EmptyTabStateView.swift */,
+				B8EC7CE64F1574C8B51EF904 /* PaneDragCoordinator.swift */,
 				9F23062A273124B6BBE28B71 /* SplitDivider.swift */,
 				A7CF1673C70DBE89F480A010 /* SplitNodeView.swift */,
 				6387EE6929DC5193C09E16D0 /* TabBarLayout.swift */,
@@ -1599,6 +1602,7 @@
 				8D1CEE3F5DC9DCD02F0BD4F6 /* Notifications.swift in Sources */,
 				9CC625081A128EFB6A04BD6D /* OpenFileState.swift in Sources */,
 				9E3EDA87C6172DCC23C14AFE /* OpenProjectSheet.swift in Sources */,
+				256BE67F5BCF4172D0F13753 /* PaneDragCoordinator.swift in Sources */,
 				78942DBCD13BA394E9AC92CD /* PaneLayout.swift in Sources */,
 				634F5C15FC031D133DEA6DC1 /* PathFormatting.swift in Sources */,
 				925882CB39A925928FFDF286 /* PerfSignpost.swift in Sources */,

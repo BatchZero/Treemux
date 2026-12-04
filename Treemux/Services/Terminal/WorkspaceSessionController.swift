@@ -41,6 +41,17 @@ final class WorkspaceSessionController {
     /// Return `true` to keep that process alive so the close can be undone
     /// (see `ClosedPaneHistory`); the pane is then released, not terminated.
     @ObservationIgnored var holdClosingPane: ((_ paneID: UUID, _ daemonSessionID: UUID) -> Bool)?
+    /// Dynamic preference lookup for whether splits auto-balance on mutations.
+    @ObservationIgnored var autobalanceSplitsProvider: (() -> Bool)?
+    /// Local fallback used when `autobalanceSplitsProvider` is unset (e.g. unit tests).
+    @ObservationIgnored var autobalanceSplits: Bool = true
+    /// Last measured split-canvas size in points, used by `splitPaneBestFit(_:)`
+    /// and cross-tab adoption to pick the natural split axis.
+    @ObservationIgnored var lastMeasuredCanvasSize: CGSize = .zero
+
+    private var shouldAutobalanceSplits: Bool {
+        autobalanceSplitsProvider?() ?? autobalanceSplits
+    }
 
     private let workingDirectory: String
     private let sshTarget: SSHTarget?
@@ -87,6 +98,23 @@ final class WorkspaceSessionController {
         // Restore focus and zoom state
         self.focusedPaneID = focusedPaneID ?? savedLayout.paneIDs.first
         self.zoomedPaneID = zoomedPaneID
+    }
+
+    /// Creates a controller that adopts an already-running session moved out of
+    /// another tab, keeping its shell process and terminal buffer untouched.
+    init(
+        workingDirectory: String,
+        sshTarget: SSHTarget? = nil,
+        adoptingSession session: ShellSession,
+        paneID: UUID
+    ) {
+        self.workingDirectory = workingDirectory
+        self.sshTarget = sshTarget
+        self.layout = .pane(PaneLeaf(paneID: paneID))
+        self.focusedPaneID = paneID
+        configure(session, paneID: paneID)
+        sessions[paneID] = session
+        updateSessionFocusStates()
     }
 
     // MARK: - Session management
@@ -163,12 +191,34 @@ final class WorkspaceSessionController {
     func splitPane(_ paneID: UUID, axis: SplitAxis, placement: PaneSplitPlacement = .after) {
         let newPaneID = UUID()
         if layout.split(paneID: paneID, axis: axis, newPaneID: newPaneID, placement: placement) {
+            if shouldAutobalanceSplits {
+                layout.autobalance(respectingManual: true)
+            }
             // The new pane is rendered in the next update pass; its session must
             // already exist by then (see the type-level invariant).
             sessions[newPaneID] = makeSession(for: newPaneID)
+            zoomedPaneID = nil
             focusedPaneID = newPaneID
         }
         onPaneStateChanged?()
+    }
+
+    /// Splits the given pane along its longer dimension (horizontal when wider
+    /// than tall, vertical when taller than wide).
+    func splitPaneBestFit(_ paneID: UUID, paneSize: CGSize? = nil) {
+        let resolvedSize = paneSize ?? measuredSize(for: paneID)
+        let axis = resolvedSize.map(SessionLayoutNode.bestFitAxis(for:)) ?? .horizontal
+        splitPane(paneID, axis: axis, placement: .after)
+    }
+
+    /// Returns the measured frame size for `paneID` using the last recorded
+    /// canvas dimensions, or nil if no canvas size has been recorded yet.
+    func measuredSize(for paneID: UUID) -> CGSize? {
+        guard lastMeasuredCanvasSize.width > 0, lastMeasuredCanvasSize.height > 0 else {
+            return nil
+        }
+        let bounds = CGRect(origin: .zero, size: lastMeasuredCanvasSize)
+        return PaneLayoutGeometry.paneFrames(for: layout, in: bounds)[paneID]?.size
     }
 
     // MARK: - Pane closing
@@ -194,6 +244,9 @@ final class WorkspaceSessionController {
         }
         sessions.removeValue(forKey: paneID)
         layout.removePane(paneID)
+        if shouldAutobalanceSplits {
+            layout.autobalance(respectingManual: true)
+        }
 
         if focusedPaneID == paneID {
             focusedPaneID = layout.paneIDs.first
@@ -203,6 +256,25 @@ final class WorkspaceSessionController {
         }
         onPaneStateChanged?()
         return false
+    }
+
+    /// Closes every pane in this tab except `keptPaneID`.
+    func closeOtherPanes(keeping keptPaneID: UUID) {
+        let otherIDs = layout.paneIDs.filter { $0 != keptPaneID }
+        guard !otherIDs.isEmpty else { return }
+        for paneID in otherIDs {
+            if let session = sessions[paneID], let daemonSessionID = session.daemonSessionID,
+               holdClosingPane?(paneID, daemonSessionID) == true {
+                session.release()
+            } else {
+                sessions[paneID]?.terminate()
+            }
+            sessions.removeValue(forKey: paneID)
+            layout.removePane(paneID)
+        }
+        zoomedPaneID = nil
+        focusedPaneID = keptPaneID
+        onPaneStateChanged?()
     }
 
     // MARK: - Focus navigation
@@ -252,10 +324,19 @@ final class WorkspaceSessionController {
     // MARK: - Layout manipulation
 
     /// Updates the fraction of a split divider.
-    func updateSplitFraction(splitID: UUID, fraction: Double) {
-        if layout.updateFraction(splitID: splitID, fraction: fraction) {
+    func updateSplitFraction(splitID: UUID, fraction: Double, markManual: Bool = true) {
+        if layout.updateFraction(splitID: splitID, fraction: fraction, markManual: markManual) {
             onPaneStateChanged?()
         }
+    }
+
+    /// Resets a manually dragged split divider back to its balanced ratio.
+    func resetSplitFraction(splitID: UUID) {
+        guard layout.resetSplitFraction(splitID: splitID) else { return }
+        if shouldAutobalanceSplits {
+            layout.autobalance(respectingManual: true)
+        }
+        onPaneStateChanged?()
     }
 
     /// Moves or swaps an existing pane without recreating its shell session.
@@ -272,12 +353,94 @@ final class WorkspaceSessionController {
         ) else {
             return false
         }
+        if dropZone != .center, shouldAutobalanceSplits {
+            layout.autobalance(respectingManual: true)
+        }
+        zoomedPaneID = nil
         focusedPaneID = paneID
         onPaneStateChanged?()
         return true
     }
 
-    /// Equalizes all split fractions.
+    /// Moves an existing pane to a full-width or full-height edge at the root of
+    /// the layout tree without recreating its shell session.
+    @discardableResult
+    func rearrangePane(_ paneID: UUID, toRootEdge edge: PaneRootEdge) -> Bool {
+        guard layout.rearrangePane(paneID, toRootEdge: edge) else {
+            return false
+        }
+        if shouldAutobalanceSplits {
+            layout.autobalance(respectingManual: true)
+        }
+        zoomedPaneID = nil
+        focusedPaneID = paneID
+        onPaneStateChanged?()
+        return true
+    }
+
+    /// Removes a live pane from this controller without terminating its session,
+    /// so it can be moved cleanly to another tab.
+    func extractPane(_ paneID: UUID) -> (session: ShellSession, wasLastPane: Bool)? {
+        guard layout.paneIDs.contains(paneID), let session = sessions.removeValue(forKey: paneID) else {
+            return nil
+        }
+
+        if layout.paneIDs.count <= 1 {
+            zoomedPaneID = nil
+            focusedPaneID = nil
+            return (session, true)
+        }
+
+        layout.removePane(paneID)
+        if shouldAutobalanceSplits {
+            layout.autobalance(respectingManual: true)
+        }
+        if focusedPaneID == paneID {
+            focusedPaneID = layout.paneIDs.first
+        }
+        if zoomedPaneID == paneID {
+            zoomedPaneID = nil
+        }
+        onPaneStateChanged?()
+        return (session, false)
+    }
+
+    /// Adopts an existing live session into this tab's layout without spawning
+    /// a new shell process.
+    @discardableResult
+    func adoptPane(
+        _ session: ShellSession,
+        paneID: UUID,
+        relativeTo targetPaneID: UUID? = nil,
+        axis: SplitAxis? = nil,
+        placement: PaneSplitPlacement = .after
+    ) -> Bool {
+        guard let anchorID = targetPaneID ?? focusedPaneID ?? layout.firstPaneID else {
+            return false
+        }
+        let resolvedAxis = axis
+            ?? measuredSize(for: anchorID).map(SessionLayoutNode.bestFitAxis(for:))
+            ?? .horizontal
+        guard layout.split(
+            paneID: anchorID,
+            axis: resolvedAxis,
+            newPaneID: paneID,
+            placement: placement
+        ) else {
+            return false
+        }
+        if shouldAutobalanceSplits {
+            layout.autobalance(respectingManual: true)
+        }
+        configure(session, paneID: paneID)
+        sessions[paneID] = session
+        zoomedPaneID = nil
+        focusedPaneID = paneID
+        onPaneStateChanged?()
+        return true
+    }
+
+    /// Equalizes all split fractions and clears manual divider overrides.
     func equalizeSplits() {
         layout.equalizeSplits()
         onPaneStateChanged?()

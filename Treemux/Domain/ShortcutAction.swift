@@ -42,6 +42,12 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
     case previousTab
     case splitHorizontal
     case splitVertical
+    case splitBestFit
+    case splitLeft
+    case splitUp
+    case balanceSplits
+    case movePaneToNewTab
+    case closeOtherPanes
     case closePane
     case focusNextPane
     case focusPreviousPane
@@ -59,7 +65,8 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
             return .general
         case .newTab, .newFileBrowserTab, .closeTab, .nextTab, .previousTab:
             return .tabs
-        case .splitHorizontal, .splitVertical, .closePane,
+        case .splitHorizontal, .splitVertical, .splitBestFit, .splitLeft, .splitUp,
+             .balanceSplits, .movePaneToNewTab, .closeOtherPanes, .closePane,
              .focusNextPane, .focusPreviousPane, .zoomPane, .reopenClosedPane:
             return .panes
         case .terminalFontSizeIncrease,
@@ -82,6 +89,12 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .previousTab: return "Previous Tab"
         case .splitHorizontal: return "Split Down"
         case .splitVertical: return "Split Right"
+        case .splitBestFit: return "Split Best Fit"
+        case .splitLeft: return "Split Left"
+        case .splitUp: return "Split Up"
+        case .balanceSplits: return "Balance Splits"
+        case .movePaneToNewTab: return "Move Pane to New Tab"
+        case .closeOtherPanes: return "Close Other Panes"
         case .closePane: return "Close Pane"
         case .focusNextPane: return "Next Pane"
         case .focusPreviousPane: return "Previous Pane"
@@ -106,6 +119,12 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .previousTab: return "Switch to the previous tab."
         case .splitHorizontal: return "Split the focused pane downward."
         case .splitVertical: return "Split the focused pane to the right."
+        case .splitBestFit: return "Automatically split the focused pane along its longer edge."
+        case .splitLeft: return "Split the focused pane to the left."
+        case .splitUp: return "Split the focused pane upward."
+        case .balanceSplits: return "Evenly resize all panes in the current tab."
+        case .movePaneToNewTab: return "Detach the focused pane into its own terminal tab."
+        case .closeOtherPanes: return "Close every pane in the current tab except the focused one."
         case .closePane: return "Close the focused pane."
         case .focusNextPane: return "Move focus to the next pane."
         case .focusPreviousPane: return "Move focus to the previous pane."
@@ -141,6 +160,10 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
             return StoredShortcut(key: "d", command: true, shift: false, option: false, control: false)
         case .splitVertical:
             return StoredShortcut(key: "d", command: true, shift: true, option: false, control: false)
+        case .splitBestFit:
+            return StoredShortcut(key: "d", command: true, shift: false, option: true, control: false)
+        case .splitLeft, .splitUp, .balanceSplits, .movePaneToNewTab, .closeOtherPanes:
+            return nil
         case .closePane:
             return StoredShortcut(key: "w", command: true, shift: false, option: false, control: false)
         case .focusNextPane:

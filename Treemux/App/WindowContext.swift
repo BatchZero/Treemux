@@ -186,6 +186,37 @@ final class WindowCommandContext {
                 guard let focused = controller.focusedPaneID else { return }
                 controller.splitPane(focused, axis: .horizontal)
             }
+        case .splitBestFit:
+            return performWithSessionController { controller in
+                guard let focused = controller.focusedPaneID else { return }
+                controller.splitPaneBestFit(focused)
+            }
+        case .splitLeft:
+            return performWithSessionController { controller in
+                guard let focused = controller.focusedPaneID else { return }
+                controller.splitPane(focused, axis: .horizontal, placement: .before)
+            }
+        case .splitUp:
+            return performWithSessionController { controller in
+                guard let focused = controller.focusedPaneID else { return }
+                controller.splitPane(focused, axis: .vertical, placement: .before)
+            }
+        case .balanceSplits:
+            return performWithSessionController { controller in
+                controller.equalizeSplits()
+            }
+        case .movePaneToNewTab:
+            return performInSelectedWorktree { workspace in
+                guard let tabID = workspace.activeTabID,
+                      let controller = workspace.existingSessionController,
+                      let focused = controller.focusedPaneID else { return }
+                _ = workspace.movePaneToNewTab(paneID: focused, fromTabID: tabID)
+            }
+        case .closeOtherPanes:
+            return performWithSessionController { controller in
+                guard let focused = controller.focusedPaneID else { return }
+                controller.closeOtherPanes(keeping: focused)
+            }
         case .closePane:
             return performWithSessionController { controller in
                 guard let focused = controller.focusedPaneID else { return }

@@ -217,6 +217,13 @@ struct CommandPaletteView: View {
                 action: { commandContext.perform(.previousTab) }
             ),
             PaletteCommand(
+                title: "Split Best Fit",
+                subtitle: "Automatically split along the longer edge",
+                icon: "rectangle.split.2x2",
+                shortcut: "⌥⌘D",
+                action: { commandContext.perform(.splitBestFit) }
+            ),
+            PaletteCommand(
                 title: "Split Down",
                 subtitle: nil, icon: "rectangle.split.1x2",
                 shortcut: "⌘D",
@@ -227,6 +234,39 @@ struct CommandPaletteView: View {
                 subtitle: nil, icon: "rectangle.split.2x1",
                 shortcut: "⌘⇧D",
                 action: { commandContext.perform(.splitVertical) }
+            ),
+            PaletteCommand(
+                title: "Split Left",
+                subtitle: nil, icon: "rectangle.lefthalf.inset.filled",
+                shortcut: nil,
+                action: { commandContext.perform(.splitLeft) }
+            ),
+            PaletteCommand(
+                title: "Split Up",
+                subtitle: nil, icon: "rectangle.tophalf.inset.filled",
+                shortcut: nil,
+                action: { commandContext.perform(.splitUp) }
+            ),
+            PaletteCommand(
+                title: "Balance Splits",
+                subtitle: "Evenly distribute all panes in the current tab",
+                icon: "equal.square",
+                shortcut: nil,
+                action: { commandContext.perform(.balanceSplits) }
+            ),
+            PaletteCommand(
+                title: "Move Pane to New Tab",
+                subtitle: "Detach the focused pane into its own tab",
+                icon: "arrow.up.right.square",
+                shortcut: nil,
+                action: { commandContext.perform(.movePaneToNewTab) }
+            ),
+            PaletteCommand(
+                title: "Close Other Panes",
+                subtitle: "Keep only the focused pane in this tab",
+                icon: "rectangle.inset.filled",
+                shortcut: nil,
+                action: { commandContext.perform(.closeOtherPanes) }
             ),
             PaletteCommand(
                 title: "Close Pane",

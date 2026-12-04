@@ -507,6 +507,19 @@ private struct TerminalSettingsView: View {
                 .padding(.vertical, Spacing.p12)
             }
 
+            TreemuxSettingsSection(title: "Splits") {
+                TreemuxSettingsRow(
+                    title: "Autobalance splits",
+                    subtitle: "Evenly resize panes when opening or closing splits while preserving dividers you drag.",
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: $settings.autobalanceSplits)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
+
             TreemuxSettingsSection(title: "Performance") {
                 TreemuxSettingsRow(
                     title: "Pause rendering of hidden terminals",

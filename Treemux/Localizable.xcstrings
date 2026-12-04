@@ -581,6 +581,16 @@
         }
       }
     },
+    "Autobalance splits": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动均分分屏"
+          }
+        }
+      }
+    },
     "Automatic Updates": {
       "localizations": {
         "zh-Hans": {
@@ -607,6 +617,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动下载更新"
+          }
+        }
+      }
+    },
+    "Automatically split along the longer edge": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动沿较长边方向分屏"
+          }
+        }
+      }
+    },
+    "Automatically split the focused pane along its longer edge.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根据当前窗格宽高比自动沿较长边方向分屏。"
           }
         }
       }
@@ -667,6 +697,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份失败：%@"
+          }
+        }
+      }
+    },
+    "Balance Splits": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "均分所有窗格"
           }
         }
       }
@@ -1101,6 +1141,16 @@
         }
       }
     },
+    "Close Other Panes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭其他窗格"
+          }
+        }
+      }
+    },
     "Close Other Tabs": {
       "localizations": {
         "zh-Hans": {
@@ -1127,6 +1177,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭标签页"
+          }
+        }
+      }
+    },
+    "Close every pane in the current tab except the focused one.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭当前标签页中除聚焦窗格之外的所有窗格。"
           }
         }
       }
@@ -1631,6 +1691,26 @@
         }
       }
     },
+    "Detach the focused pane into its own tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前聚焦窗格拆分为独立标签页"
+          }
+        }
+      }
+    },
+    "Detach the focused pane into its own terminal tab.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前聚焦窗格拆分为独立的终端标签页。"
+          }
+        }
+      }
+    },
     "Dim unfocused split panes": {
       "localizations": {
         "zh-Hans": {
@@ -1891,6 +1971,36 @@
         }
       }
     },
+    "Evenly distribute all panes in the current tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前标签页中的所有窗格均匀分配尺寸"
+          }
+        }
+      }
+    },
+    "Evenly resize all panes in the current tab.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前标签页中的所有窗格均分尺寸。"
+          }
+        }
+      }
+    },
+    "Evenly resize panes when opening or closing splits while preserving dividers you drag.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增或关闭分屏时自动均分同轴窗格，并保留你手动拖过的分割线比例。"
+          }
+        }
+      }
+    },
     "Exit code %lld, duration %.1f s": {
       "localizations": {
         "zh-Hans": {
@@ -2017,6 +2127,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "森林绿"
+          }
+        }
+      }
+    },
+    "Full Bottom": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全宽底部分屏"
+          }
+        }
+      }
+    },
+    "Full Left": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全高左侧分屏"
+          }
+        }
+      }
+    },
+    "Full Right": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全高右侧分屏"
+          }
+        }
+      }
+    },
+    "Full Top": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全宽顶部分屏"
           }
         }
       }
@@ -2277,6 +2427,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "鸢尾紫"
+          }
+        }
+      }
+    },
+    "Keep only the focused pane in this tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在当前标签页中仅保留聚焦窗格"
           }
         }
       }
@@ -2581,6 +2741,16 @@
         }
       }
     },
+    "Merge into Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并到标签页"
+          }
+        }
+      }
+    },
     "Midnight": {
       "localizations": {
         "zh-Hans": {
@@ -2657,6 +2827,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "修改时间："
+          }
+        }
+      }
+    },
+    "Move Pane to New Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将窗格移到新标签页"
+          }
+        }
+      }
+    },
+    "Move Pane to Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将窗格移到标签页"
           }
         }
       }
@@ -4061,6 +4251,16 @@
         }
       }
     },
+    "Restore Pane Size": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复窗格尺寸"
+          }
+        }
+      }
+    },
     "Restore terminal font size to the default offset.": {
       "localizations": {
         "zh-Hans": {
@@ -4841,6 +5041,26 @@
         }
       }
     },
+    "Split Best Fit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能方向分屏"
+          }
+        }
+      }
+    },
+    "Split Bottom": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "底部分屏"
+          }
+        }
+      }
+    },
     "Split Down": {
       "localizations": {
         "zh-Hans": {
@@ -4871,6 +5091,16 @@
         }
       }
     },
+    "Split Left": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向左分屏"
+          }
+        }
+      }
+    },
     "Split Right": {
       "localizations": {
         "zh-Hans": {
@@ -4887,6 +5117,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "向右分屏 (⌘⇧D)"
+          }
+        }
+      }
+    },
+    "Split Top": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顶部分屏"
+          }
+        }
+      }
+    },
+    "Split Up": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向上分屏"
           }
         }
       }
@@ -4911,12 +5161,42 @@
         }
       }
     },
+    "Split the focused pane to the left.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前聚焦窗格向左分屏。"
+          }
+        }
+      }
+    },
     "Split the focused pane to the right.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "将当前窗格向右分屏。"
+          }
+        }
+      }
+    },
+    "Split the focused pane upward.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前聚焦窗格向上分屏。"
+          }
+        }
+      }
+    },
+    "Splits": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏"
           }
         }
       }
@@ -5047,6 +5327,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "补全建议来自当前缓冲区中已出现的单词。暂不支持基于 LSP 的补全。"
+          }
+        }
+      }
+    },
+    "Swap": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交换位置"
           }
         }
       }

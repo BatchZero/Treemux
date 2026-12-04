@@ -313,14 +313,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Pane menu
         let paneMenu = NSMenu(title: String(localized: "Pane", bundle: L10n.bundle))
-        let splitHItem = NSMenuItem(title: String(localized: "Split Horizontal", bundle: L10n.bundle), action: #selector(splitHorizontal), keyEquivalent: "")
+        let splitBestFitItem = NSMenuItem(title: String(localized: "Split Best Fit", bundle: L10n.bundle), action: #selector(splitBestFit), keyEquivalent: "")
+        splitBestFitItem.target = self
+        applyShortcut(.splitBestFit, to: splitBestFitItem)
+        paneMenu.addItem(splitBestFitItem)
+        let splitHItem = NSMenuItem(title: String(localized: "Split Down", bundle: L10n.bundle), action: #selector(splitHorizontal), keyEquivalent: "")
         splitHItem.target = self
         applyShortcut(.splitHorizontal, to: splitHItem)
         paneMenu.addItem(splitHItem)
-        let splitVItem = NSMenuItem(title: String(localized: "Split Vertical", bundle: L10n.bundle), action: #selector(splitVertical), keyEquivalent: "")
+        let splitVItem = NSMenuItem(title: String(localized: "Split Right", bundle: L10n.bundle), action: #selector(splitVertical), keyEquivalent: "")
         splitVItem.target = self
         applyShortcut(.splitVertical, to: splitVItem)
         paneMenu.addItem(splitVItem)
+        let splitLeftItem = NSMenuItem(title: String(localized: "Split Left", bundle: L10n.bundle), action: #selector(splitLeft), keyEquivalent: "")
+        splitLeftItem.target = self
+        applyShortcut(.splitLeft, to: splitLeftItem)
+        paneMenu.addItem(splitLeftItem)
+        let splitUpItem = NSMenuItem(title: String(localized: "Split Up", bundle: L10n.bundle), action: #selector(splitUp), keyEquivalent: "")
+        splitUpItem.target = self
+        applyShortcut(.splitUp, to: splitUpItem)
+        paneMenu.addItem(splitUpItem)
+        paneMenu.addItem(.separator())
+        let balanceSplitsItem = NSMenuItem(title: String(localized: "Balance Splits", bundle: L10n.bundle), action: #selector(balanceSplits), keyEquivalent: "")
+        balanceSplitsItem.target = self
+        applyShortcut(.balanceSplits, to: balanceSplitsItem)
+        paneMenu.addItem(balanceSplitsItem)
+        let movePaneToNewTabItem = NSMenuItem(title: String(localized: "Move Pane to New Tab", bundle: L10n.bundle), action: #selector(movePaneToNewTab), keyEquivalent: "")
+        movePaneToNewTabItem.target = self
+        applyShortcut(.movePaneToNewTab, to: movePaneToNewTabItem)
+        paneMenu.addItem(movePaneToNewTabItem)
         paneMenu.addItem(.separator())
         let nextPaneItem = NSMenuItem(title: String(localized: "Next Pane", bundle: L10n.bundle), action: #selector(focusNextPane), keyEquivalent: "")
         nextPaneItem.target = self
@@ -335,6 +356,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         zoomItem.target = self
         applyShortcut(.zoomPane, to: zoomItem)
         paneMenu.addItem(zoomItem)
+        let closeOtherPanesItem = NSMenuItem(title: String(localized: "Close Other Panes", bundle: L10n.bundle), action: #selector(closeOtherPanes), keyEquivalent: "")
+        closeOtherPanesItem.target = self
+        applyShortcut(.closeOtherPanes, to: closeOtherPanesItem)
+        paneMenu.addItem(closeOtherPanesItem)
         paneMenu.addItem(.separator())
         let reopenItem = NSMenuItem(title: String(localized: "Reopen Closed Pane", bundle: L10n.bundle), action: #selector(reopenClosedPane), keyEquivalent: "")
         reopenItem.target = self
@@ -430,6 +455,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func splitVertical() {
         windowCommandContext?.perform(.splitVertical)
+    }
+
+    @objc private func splitBestFit() {
+        windowCommandContext?.perform(.splitBestFit)
+    }
+
+    @objc private func splitLeft() {
+        windowCommandContext?.perform(.splitLeft)
+    }
+
+    @objc private func splitUp() {
+        windowCommandContext?.perform(.splitUp)
+    }
+
+    @objc private func balanceSplits() {
+        windowCommandContext?.perform(.balanceSplits)
+    }
+
+    @objc private func movePaneToNewTab() {
+        windowCommandContext?.perform(.movePaneToNewTab)
+    }
+
+    @objc private func closeOtherPanes() {
+        windowCommandContext?.perform(.closeOtherPanes)
     }
 
     @objc private func focusNextPane() {
