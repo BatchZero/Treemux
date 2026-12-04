@@ -173,4 +173,98 @@ final class AgentNotificationAndPollingTests: XCTestCase {
             ActivityPollPlan(pollForegroundProcess: true, pollScreenText: false)
         )
     }
+
+    // MARK: - Daemon cold-start retry
+
+    @MainActor
+    func testRetryConnectSucceedsAfterTransientFailures() async throws {
+        var attempts = 0
+        try await SessionDaemonController.retryConnect(maxAttempts: 5, retryIntervalNanoseconds: 1_000_000) {
+            attempts += 1
+            if attempts < 3 {
+                throw DaemonControlError.closed
+            }
+        }
+        XCTAssertEqual(attempts, 3)
+    }
+
+    @MainActor
+    func testRetryConnectFailsImmediatelyOnProtocolMismatch() async {
+        var attempts = 0
+        do {
+            try await SessionDaemonController.retryConnect(maxAttempts: 5, retryIntervalNanoseconds: 1_000_000) {
+                attempts += 1
+                throw DaemonControlError.protocolMismatch(server: 99, client: 1)
+            }
+            XCTFail("Expected protocolMismatch error")
+        } catch DaemonControlError.protocolMismatch(let server, let client) {
+            XCTAssertEqual(server, 99)
+            XCTAssertEqual(client, 1)
+            XCTAssertEqual(attempts, 1)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    @MainActor
+    func testRetryConnectThrowsLastErrorWhenBudgetExhausted() async {
+        var attempts = 0
+        do {
+            try await SessionDaemonController.retryConnect(maxAttempts: 3, retryIntervalNanoseconds: 1_000_000) {
+                attempts += 1
+                throw DaemonControlError.timeout
+            }
+            XCTFail("Expected timeout error")
+        } catch DaemonControlError.timeout {
+            XCTAssertEqual(attempts, 3)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    // MARK: - Restored controller session count (no leaked initial pane)
+
+    @MainActor
+    func testRestoredControllerDoesNotLeakExtraInitialPane() {
+        let paneA = UUID()
+        let paneB = UUID()
+        let layout: SessionLayoutNode = .split(
+            PaneSplitNode(
+                id: UUID(),
+                axis: .horizontal,
+                fraction: 0.5,
+                first: .pane(PaneLeaf(paneID: paneA)),
+                second: .pane(PaneLeaf(paneID: paneB))
+            )
+        )
+        let backend: SessionBackendConfiguration = .defaultBackend(for: nil)
+        let snapshots = [
+            PaneSnapshot(id: paneA, backend: backend, workingDirectory: "/tmp"),
+            PaneSnapshot(id: paneB, backend: backend, workingDirectory: "/tmp")
+        ]
+        let controller = WorkspaceSessionController(
+            workingDirectory: "/tmp",
+            savedLayout: layout,
+            paneSnapshots: snapshots,
+            focusedPaneID: paneA,
+            zoomedPaneID: nil
+        )
+        XCTAssertEqual(Set(controller.sessions.keys), Set([paneA, paneB]))
+        XCTAssertEqual(controller.sessions.count, 2)
+        controller.terminateAll()
+    }
+
+    // MARK: - Notification settings defaults
+
+    func testNotificationSettingsDefaultsEnableSoundAndAnyEnabled() {
+        var settings = NotificationSettings()
+        XCTAssertTrue(settings.playSound)
+        XCTAssertTrue(settings.anyEnabled)
+
+        settings.notifyOnDone = false
+        settings.notifyOnBlocked = false
+        settings.notifyOnError = false
+        settings.notifyLongCommands = false
+        XCTAssertFalse(settings.anyEnabled)
+    }
 }

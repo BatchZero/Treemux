@@ -55,6 +55,12 @@ final class AgentActivityCoordinator {
         sessionActivityDidChange()
     }
 
+    /// Clears the per-pane notification cooldown once the user interacts with
+    /// or acknowledges the pane, so the next agent turn can alert promptly.
+    func resetRateLimit(for paneID: UUID) {
+        lastNotificationAt.removeValue(forKey: paneID)
+    }
+
     // MARK: - Activity list
 
     /// One row of the Activity view.

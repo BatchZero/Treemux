@@ -85,6 +85,11 @@ struct WorkspaceTabBarView: View {
     private var trackColor: Color { theme.isDarkAppearance ? theme.hoverColor : theme.selectedColor }
 
     var body: some View {
+        // Subscribe to session lifecycle and agent activity revisions so tab
+        // dots and tool icons refresh even though `WorkspaceModel.tabControllers`
+        // is `@ObservationIgnored`.
+        let _ = workspace.sessionActivityRevision
+        let _ = AgentActivityCoordinator.shared.activityRevision
         HStack(spacing: 0) {
             tabStrip
 

@@ -214,11 +214,16 @@ struct NotificationSettings: Codable, Equatable {
     /// Only notify when the pane is not visible or the app is not frontmost.
     var onlyWhenNotVisible: Bool = true
     /// Play a sound with each notification.
-    var playSound: Bool = false
+    var playSound: Bool = true
     /// Show the number of unviewed attention items on the Dock icon.
     var dockBadge: Bool = true
     /// Rate limit per pane: at most one notification per this many seconds.
     var perPaneRateLimit: Double = 60
+
+    /// True when at least one notification trigger is enabled.
+    var anyEnabled: Bool {
+        notifyOnDone || notifyOnBlocked || notifyOnError || notifyLongCommands
+    }
 
     /// Clamps user-editable values into sane ranges.
     func clamped() -> NotificationSettings {

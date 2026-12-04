@@ -247,7 +247,10 @@ final class ShellSession: Identifiable {
     /// requests (notifications) to the coordinator. Only bumps the coordinator's
     /// revision when UI-visible activity metadata actually changed.
     func applyActivity(_ event: SessionActivityEvent) {
-        if case .userInput = event { hasReceivedUserInput = true }
+        if case .userInput = event {
+            hasReceivedUserInput = true
+            AgentActivityCoordinator.shared.resetRateLimit(for: id)
+        }
         let previousStatus = activity.status
         let previousTool = activity.tool
         let previousUnread = activity.hasUnreadAttention
@@ -266,6 +269,7 @@ final class ShellSession: Identifiable {
     /// user is now looking at counts as seen.
     func markAttentionViewed() {
         activity.markViewed(at: Date())
+        AgentActivityCoordinator.shared.resetRateLimit(for: id)
         AgentActivityCoordinator.shared.sessionActivityDidChange()
     }
 
@@ -730,6 +734,14 @@ final class ShellSession: Identifiable {
     func adoptDaemonSession(_ sessionID: UUID) {
         daemonSessionID = sessionID
         SessionDaemonController.shared.attachPane(self, to: sessionID)
+        // Hydrate any live OSC 7501 status already recorded by the daemon
+        // (e.g. when re-attaching to a session that ran while the GUI was
+        // closed) without re-firing historical OS notifications.
+        if activity.status == nil,
+           let root = SessionDaemonController.shared.sessions[sessionID]?.programStatus?.records.first(where: { $0.id.isEmpty }) {
+            _ = activity.apply(.programStatus(ProgramStatusReport(root: root)))
+            AgentActivityCoordinator.shared.sessionActivityDidChange()
+        }
     }
 
     /// Set by `restart()`: the existing surface must be destroyed and recreated.

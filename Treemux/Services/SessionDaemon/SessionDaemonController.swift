@@ -256,10 +256,12 @@ final class SessionDaemonController {
                 onAvailabilityChanged?()
                 return false
             }
-            // The daemon needs a moment to bind its socket.
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            // Poll briefly until the freshly spawned daemon binds its socket.
+            // Cold starts (staging + first launch) can take longer than 250 ms.
             do {
-                try await client.connect()
+                try await Self.retryConnect {
+                    try await client.connect()
+                }
             } catch {
                 lastError = "The session daemon did not answer: \(describe(error))"
                 client.close()
@@ -276,6 +278,32 @@ final class SessionDaemonController {
         onAvailabilityChanged?()
         await refreshSessions()
         return true
+    }
+
+    /// Retries `connect` until the newly spawned daemon accepts connections or
+    /// the retry budget expires. Protocol mismatches fail immediately.
+    static func retryConnect(
+        maxAttempts: Int = 60,
+        retryIntervalNanoseconds: UInt64 = 50_000_000,
+        connect: () async throws -> Void
+    ) async throws {
+        let attempts = max(1, maxAttempts)
+        var lastError: Error = DaemonControlError.closed
+        for attempt in 0..<attempts {
+            do {
+                try await connect()
+                return
+            } catch {
+                if case DaemonControlError.protocolMismatch = error {
+                    throw error
+                }
+                lastError = error
+                if attempt + 1 < attempts {
+                    try? await Task.sleep(nanoseconds: retryIntervalNanoseconds)
+                }
+            }
+        }
+        throw lastError
     }
 
     func handleControlDisconnect() {
