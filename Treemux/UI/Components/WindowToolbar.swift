@@ -17,22 +17,25 @@ enum WindowChromeSpace {
 ///
 /// Vertical geometry (windowed mode):
 /// - Top outer margin: `Spacing.p8` (8pt) — matches bottom & side stage insets.
-/// - Top chrome control & tab height: `24pt` (y = 8...32pt, center y = 20pt).
-/// - Traffic lights are vertically centered on the same y = 20pt axis.
+/// - Top chrome icon height: `24pt` (y = 8...32pt, center y = 20pt, matching traffic lights).
+/// - Integrated tab height: `27pt` (y = 8...35pt) => exact `8pt` gap to the `y = 43pt` stage top.
 /// - Sidebar top bar = 34pt (+ AppKit outline's 9pt top inset => first card top at y = 43pt).
-/// - Detail top bar = 35pt (+ 8pt top stage padding => pane/file stage top at y = 43pt).
+/// - Detail top bar = 39pt (+ 4pt top stage padding => pane/file stage top at y = 43pt).
 enum WindowChromeMetrics {
     /// Outer breathing inset at the top edge, matching the 8pt bottom/side stage margins.
     static let topOuterInset: CGFloat = Spacing.p8
 
-    /// Shared height for top-bar chrome buttons and integrated tabs.
+    /// Shared height for top-bar chrome buttons.
     static let chromeControlHeight: CGFloat = 24
 
-    /// Target vertical center for traffic lights, sidebar controls, and tabs (`8 + 24/2 = 20pt`).
+    /// Height for integrated titlebar tabs (`8pt top + 27pt tab + 8pt gap = 43pt stage top`).
+    static let tabHeight: CGFloat = 27
+
+    /// Target vertical center for traffic lights and sidebar controls (`8 + 24/2 = 20pt`).
     static let defaultTrafficLightCenterY: CGFloat = topOuterInset + chromeControlHeight / 2
 
-    /// Detail top bar height (`35pt + 8pt stage top inset = 43pt`).
-    static let detailTopBarHeight: CGFloat = 35
+    /// Detail top bar height (`39pt + 4pt stage top inset = 43pt`, leaving clean room for tab shadows).
+    static let detailTopBarHeight: CGFloat = 39
 
     /// Sidebar top bar height (`34pt + 9pt NSOutlineView top inset = 43pt`).
     static let sidebarTopBarHeight: CGFloat = 34
