@@ -112,6 +112,25 @@ struct SpawnMessage: Codable, Equatable, Sendable {
     var binding: DaemonSessionBinding?
     var rows: UInt16
     var cols: UInt16
+    /// Optional previous ghost session ID superseded by this spawn so the
+    /// daemon can discard the consumed ghost record immediately.
+    var replacesSessionID: UUID?
+
+    init(
+        sessionID: UUID? = nil,
+        backend: DaemonSpawnBackend,
+        binding: DaemonSessionBinding? = nil,
+        rows: UInt16,
+        cols: UInt16,
+        replacesSessionID: UUID? = nil
+    ) {
+        self.sessionID = sessionID
+        self.backend = backend
+        self.binding = binding
+        self.rows = rows
+        self.cols = cols
+        self.replacesSessionID = replacesSessionID
+    }
 }
 
 /// `SPAWNED` — reply to `SPAWN`.
@@ -240,10 +259,22 @@ struct SessionSummary: Codable, Equatable, Identifiable, Sendable {
 
 /// A verified program-resume command recorded for a session.
 struct DaemonResumeRecord: Codable, Equatable, Hashable, Sendable {
+    static let sourceOSC7577 = "osc7577"
+    static let sourceDetect = "detect"
+
     var argv: [String]
     var workingDirectory: String?
-    /// Program identifier from the trust rule (`pi`, `claude`, …).
+    /// Program identifier from the trust or detect rule (`pi`, `claude`, `lazygit`, …).
     var app: String?
+    /// Origin of this resume record (`"osc7577"` or `"detect"`). Absent in legacy records.
+    var source: String?
+
+    init(argv: [String], workingDirectory: String?, app: String?, source: String? = nil) {
+        self.argv = argv
+        self.workingDirectory = workingDirectory
+        self.app = app
+        self.source = source
+    }
 }
 
 /// `SESSIONS` — reply to `LIST`.

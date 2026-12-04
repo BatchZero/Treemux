@@ -124,6 +124,116 @@ enum Platform {
         #endif
     }
 
+    /// Returns whether `pid` belongs to the current user (real and effective UID match),
+    /// rejecting setuid / privilege-escalated processes such as `sudo`.
+    static func processMatchesCurrentUser(pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        let currentUID = getuid()
+        #if canImport(Darwin)
+        var info = proc_bsdinfo()
+        let expected = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, expected) == expected else { return false }
+        return info.pbi_uid == currentUID && info.pbi_ruid == currentUID
+        #else
+        guard let status = try? String(contentsOfFile: "/proc/\(pid)/status", encoding: .utf8) else { return false }
+        for line in status.split(separator: "\n") where line.hasPrefix("Uid:") {
+            let parts = line.dropFirst(4).split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard parts.count >= 2,
+                  let realUID = uid_t(parts[0]),
+                  let effectiveUID = uid_t(parts[1]) else {
+                return false
+            }
+            return realUID == currentUID && effectiveUID == currentUID
+        }
+        return false
+        #endif
+    }
+
+    /// Command-line argument vector (`argv`) of `pid`, never reading environment variables.
+    static func processArguments(pid: pid_t) -> [String]? {
+        guard pid > 0 else { return nil }
+        #if canImport(Darwin)
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+            return nil
+        }
+        // Cap allocation to guard against pathological kernel responses.
+        guard size <= 1 << 20 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+            return nil
+        }
+        let argc: Int32 = buffer.withUnsafeBytes { raw in
+            raw.loadUnaligned(as: Int32.self)
+        }
+        guard argc > 0, argc <= 256 else { return nil }
+
+        // Layout of KERN_PROCARGS2: [Int32 argc][exec_path\0][padding \0...][argv[0]\0]...[argv[argc-1]\0][envp...]
+        var index = MemoryLayout<Int32>.size
+        // Skip exec_path.
+        while index < size && buffer[index] != 0 { index += 1 }
+        // Skip trailing NUL padding between exec_path and argv[0].
+        while index < size && buffer[index] == 0 { index += 1 }
+
+        var arguments: [String] = []
+        arguments.reserveCapacity(Int(argc))
+        for _ in 0..<Int(argc) {
+            guard index < size else { break }
+            let start = index
+            while index < size && buffer[index] != 0 { index += 1 }
+            let slice = buffer[start..<index]
+            arguments.append(String(decoding: slice, as: UTF8.self))
+            index += 1 // Skip NUL terminator
+        }
+        return arguments.isEmpty ? nil : arguments
+        #else
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/cmdline")), !data.isEmpty else {
+            return nil
+        }
+        var arguments: [String] = []
+        var start = data.startIndex
+        for idx in data.indices {
+            if data[idx] == 0 {
+                if idx > start {
+                    arguments.append(String(decoding: data[start..<idx], as: UTF8.self))
+                } else if !arguments.isEmpty {
+                    // Empty middle argument (rare)
+                    arguments.append("")
+                }
+                start = data.index(after: idx)
+            }
+        }
+        if start < data.endIndex {
+            arguments.append(String(decoding: data[start..<data.endIndex], as: UTF8.self))
+        }
+        return arguments.isEmpty ? nil : arguments
+        #endif
+    }
+
+    /// Current working directory of `pid`.
+    static func processWorkingDirectory(pid: pid_t) -> String? {
+        guard pid > 0 else { return nil }
+        #if canImport(Darwin)
+        var info = proc_vnodepathinfo()
+        let expected = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, expected) == expected else { return nil }
+        let path = withUnsafePointer(to: &info.pvi_cdir.vip_path) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                String(cString: $0)
+            }
+        }
+        return path.isEmpty ? nil : path
+        #else
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let length = readlink("/proc/\(pid)/cwd", &buffer, buffer.count - 1)
+        guard length > 0 else { return nil }
+        buffer[length] = 0
+        let path = String(cString: buffer)
+        return path.isEmpty ? nil : path
+        #endif
+    }
+
     /// uid of the process at the other end of a connected Unix socket.
     static func peerUID(fd: Int32) -> uid_t? {
         #if canImport(Darwin)

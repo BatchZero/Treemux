@@ -299,6 +299,147 @@ final class ProgramResumeTests: XCTestCase {
         XCTAssertEqual(ProgramResumeTrust.token(length: 22).count, 22)
         XCTAssertEqual(Set((0..<50).map { _ in ProgramResumeTrust.token() }).count, 50, "tokens are random")
     }
+
+    // MARK: - ResumeRulesConfig & ProcessDetectEvaluator
+
+    func testResumeRulesConfigMergeOverrideAndDisable() throws {
+        var config = ResumeRulesConfig.default
+        XCTAssertEqual(config.effectiveTrustRules().map(\.program), ["claude", "codex", "opencode", "pi"])
+
+        // Disable one built-in rule and override another + add a custom program.
+        config.disabledPrograms = ["codex"]
+        let claudeOverride = ResumeTrustRule(
+            program: "claude",
+            allowedSubcommands: ["--resume"],
+            dropFlags: ["--verbose"],
+            refuseFlags: ["--print"],
+            allowedDirectories: ["/Users/demo/code"]
+        )
+        let customAgent = ResumeTrustRule(
+            program: "aider",
+            allowedSubcommands: ["--restore-chat-history"],
+            dropFlags: [],
+            refuseFlags: ["--yes-always"],
+            allowedDirectories: nil
+        )
+        config.trustRules = [claudeOverride, customAgent]
+
+        let effective = config.effectiveTrustRules()
+        XCTAssertEqual(effective.map(\.program), ["claude", "opencode", "pi", "aider"])
+        XCTAssertEqual(effective.first { $0.program == "claude" }?.allowedDirectories, ["/Users/demo/code"])
+
+        // Turning off built-ins keeps only user-defined custom rules.
+        config.useBuiltInRules = false
+        XCTAssertEqual(config.effectiveTrustRules().map(\.program), ["claude", "aider"])
+
+        // Round-trip coding.
+        let encoded = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(ResumeRulesConfig.self, from: encoded)
+        XCTAssertEqual(decoded, config)
+    }
+
+    func testProcessDetectObservedArgvAndCustomCommand() {
+        let nvimRule = ProcessDetectPreset.nvim.makeRule()
+        let lazygitRule = ProcessDetectPreset.lazygit.makeRule()
+
+        // Observed argv accepted.
+        let okNvim = ProcessDetectEvaluator.evaluate(
+            observedArgv: ["/opt/homebrew/bin/nvim", "README.md"],
+            processCWD: "/Users/demo/repo",
+            rules: [nvimRule]
+        )
+        XCTAssertEqual(okNvim, .accepted(argv: ["/opt/homebrew/bin/nvim", "README.md"], cwd: "/Users/demo/repo"))
+
+        // Refused flag blocks resumption.
+        let badNvim = ProcessDetectEvaluator.evaluate(
+            observedArgv: ["nvim", "-c", "q!", "README.md"],
+            processCWD: "/Users/demo/repo",
+            rules: [nvimRule]
+        )
+        XCTAssertEqual(badNvim, .rejected(reason: "refused flag -c"))
+
+        // Custom command template ignores noisy observed flags and runs clean template.
+        let okLazygit = ProcessDetectEvaluator.evaluate(
+            observedArgv: ["/opt/homebrew/bin/lazygit", "--debug"],
+            processCWD: "/Users/demo/repo",
+            rules: [lazygitRule]
+        )
+        XCTAssertEqual(okLazygit, .accepted(argv: ["lazygit"], cwd: "/Users/demo/repo"))
+
+        // Drop flags (including value-taking flags) are stripped on observedArgv.
+        let customObserved = ProcessDetectRule(
+            program: "mytool",
+            mode: .observedArgv,
+            requiredArguments: ["watch"],
+            dropFlags: ["--log-level", "--verbose"],
+            refuseFlags: ["--force"],
+            allowedDirectories: ["/Users/demo/repo"]
+        )
+        let okTool = ProcessDetectEvaluator.evaluate(
+            observedArgv: ["mytool", "watch", "--log-level", "debug", "--verbose", "target"],
+            processCWD: "/Users/demo/repo/sub",
+            rules: [customObserved]
+        )
+        XCTAssertEqual(okTool, .accepted(argv: ["mytool", "watch", "target"], cwd: "/Users/demo/repo/sub"))
+
+        // Required arguments mismatch.
+        let mismatch = ProcessDetectEvaluator.evaluate(
+            observedArgv: ["mytool", "run"],
+            processCWD: "/Users/demo/repo",
+            rules: [customObserved]
+        )
+        XCTAssertEqual(mismatch, .rejected(reason: "required arguments mismatch"))
+
+        // Directory restriction mismatch.
+        let outsideDir = ProcessDetectEvaluator.evaluate(
+            observedArgv: ["mytool", "watch"],
+            processCWD: "/tmp",
+            rules: [customObserved]
+        )
+        XCTAssertEqual(outsideDir, .rejected(reason: "directory not allowed"))
+    }
+
+    func testProcessDetectRejectsForbiddenProgramsAndRelativePaths() {
+        for forbidden in ["sudo", "su", "rm", "zsh", "bash"] {
+            let rule = ProcessDetectRule(program: forbidden, mode: .observedArgv)
+            let decision = ProcessDetectEvaluator.evaluate(
+                observedArgv: [forbidden, "arg"],
+                processCWD: "/tmp",
+                rules: [rule]
+            )
+            XCTAssertEqual(decision, .rejected(reason: "forbidden program \(forbidden)"))
+        }
+
+        let relativeRule = ProcessDetectRule(program: "mytool", mode: .observedArgv)
+        XCTAssertEqual(
+            ProcessDetectEvaluator.evaluate(observedArgv: ["./mytool"], processCWD: "/tmp", rules: [relativeRule]),
+            .rejected(reason: "relative executable path")
+        )
+    }
+
+    func testResumeRulesStoreHotReload() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("treemux-rules-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ResumeRulesStore(stateDirectory: dir)
+        XCTAssertEqual(store.load(), .default)
+
+        var updated = ResumeRulesConfig.default
+        updated.disabledPrograms = ["pi"]
+        updated.detectRules = [ProcessDetectPreset.btop.makeRule()]
+        try store.save(updated)
+
+        // Fresh store sees saved data.
+        let reader = ResumeRulesStore(stateDirectory: dir)
+        XCTAssertEqual(reader.load(), updated)
+
+        // External write triggers mtime/size reload on existing store instance.
+        var external = updated
+        external.detectRules.append(ProcessDetectPreset.lazygit.makeRule())
+        try ResumeRulesStore(stateDirectory: dir).save(external)
+        XCTAssertEqual(reader.load(), external)
+    }
 }
 
 private extension ProgramResumeTrust.Decision {

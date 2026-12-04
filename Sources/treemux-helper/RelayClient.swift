@@ -129,7 +129,7 @@ private final class RelayRunner {
         do {
             try RelaySupport.ensureServer(stateDirectory: options.stateDirectory, socketPath: options.socketPath)
             try connect()
-            try handshake(client: "attach")
+            try handshake(client: "attach", forwardToStdout: false)
             try attachOrSpawn()
         } catch {
             RelayClient.stderr("treemux-helper attach --relay: \(error)")
@@ -157,7 +157,7 @@ private final class RelayRunner {
         guard connected else { throw DaemonControlError.closed }
     }
 
-    private func handshake(client: String) throws {
+    private func handshake(client: String, forwardToStdout: Bool = false) throws {
         let hello = try DaemonMessageCoding.encode(HelloMessage(
             protocolVersion: DaemonProtocol.version,
             clientVersion: BundleHelperVersion.string,
@@ -169,7 +169,7 @@ private final class RelayRunner {
         let deadline = Date().addingTimeInterval(5)
         var buffer = Data()
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer) {
+            for frame in try readFrames(into: &buffer, forwardToStdout: forwardToStdout).frames {
                 switch frame.type {
                 case .helloAck:
                     return
@@ -187,31 +187,50 @@ private final class RelayRunner {
         options.spawn.flatMap { Data(base64Encoded: $0) }
     }
 
-    /// Sends ATTACH. With `--spawn`, an unknown session is created first — on
-    /// a fresh connection, because the server closes an attach connection after
-    /// replying `session_gone`.
+    /// Sends ATTACH. With `--spawn`, an unknown / ghost session is created first
+    /// on a fresh control connection: if the remote server holds a verified
+    /// resume record for `options.sessionID` (e.g. after a remote reboot), the
+    /// agent is resumed in place under the same session ID; otherwise the
+    /// `--spawn` fallback backend is launched.
     private func attachOrSpawn() throws {
         try sendAttach()
         guard let payload = spawnPayload else { return }
         var buffer = Data()
+        var bufferedRaw = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer) {
+            let chunk = try readFrames(into: &buffer, forwardToStdout: false)
+            bufferedRaw.append(chunk.raw)
+            for frame in chunk.frames {
                 switch frame.type {
                 case .error:
                     let message = try DaemonMessageCoding.decode(ErrorMessage.self, from: frame.payload)
                     guard message.code == "session_gone" || message.code == "unknown_session" else {
+                        try writeAll(bufferedRaw)
                         throw DaemonControlError.serverError(code: message.code, message: message.message)
                     }
-                    DaemonLog.info("relay: session \(options.sessionID) unknown on this server; spawning")
-                    // SPAWN needs a control-kind connection; then a fresh attach.
+                    DaemonLog.info("relay: session \(options.sessionID) not alive on remote server; checking resume / spawning")
+                    // SPAWN / LIST need a control-kind connection; then a fresh attach.
                     try reconnect(client: "cli")
-                    try spawnRemote(payload)
+                    if let resume = fetchRemoteResume() {
+                        do {
+                            try spawnRemoteResume(resume, fallbackPayload: payload)
+                        } catch {
+                            DaemonLog.info("relay: remote resume spawn failed (\(error)); falling back to --spawn")
+                            try reconnect(client: "cli")
+                            try spawnRemote(payload)
+                        }
+                    } else {
+                        try spawnRemote(payload)
+                    }
                     try reconnect(client: "attach")
                     try sendAttach()
                     try waitForAttaching()
                     return
                 case .attaching:
+                    // Fast path: remote session is alive. Forward the entire
+                    // buffered chunk (ATTACHING plus any trailing replay bytes).
+                    try writeAll(bufferedRaw)
                     attached = true
                     return
                 default:
@@ -234,7 +253,31 @@ private final class RelayRunner {
         _ = Sys.close(socketFD)
         decoder = DaemonFrameCodec.Decoder()
         try connect()
-        try handshake(client: client)
+        try handshake(client: client, forwardToStdout: false)
+    }
+
+    /// Queries `LIST` on the current control connection for a persisted resume
+    /// record belonging to `options.sessionID` (e.g. a ghost left by a remote reboot).
+    private func fetchRemoteResume() -> DaemonResumeRecord? {
+        guard let payload = try? DaemonMessageCoding.encode(ListMessage()),
+              (try? send(DaemonFrame(type: .list, payload: payload))) != nil else {
+            return nil
+        }
+        var buffer = Data()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            guard let chunk = try? readFrames(into: &buffer, forwardToStdout: false) else { return nil }
+            for frame in chunk.frames {
+                if frame.type == .sessions,
+                   let list = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
+                    return list.sessions.first(where: { $0.sessionID == options.sessionID })?.resume
+                }
+                if frame.type == .error {
+                    return nil
+                }
+            }
+        }
+        return nil
     }
 
     /// Waits for the ATTACHING reply of the pending ATTACH (forwarded raw).
@@ -242,7 +285,7 @@ private final class RelayRunner {
         var buffer = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer) {
+            for frame in try readFrames(into: &buffer, forwardToStdout: true).frames {
                 switch frame.type {
                 case .attaching:
                     attached = true
@@ -255,6 +298,37 @@ private final class RelayRunner {
             }
         }
         throw DaemonControlError.timeout
+    }
+
+    private func spawnRemoteResume(_ resume: DaemonResumeRecord, fallbackPayload: Data) throws {
+        guard let executable = resume.argv.first, !executable.isEmpty else {
+            throw DaemonControlError.serverError(code: "bad_resume", message: "empty resume argv")
+        }
+        let fallbackBackend = try? JSONDecoder().decode(DaemonSpawnBackend.self, from: fallbackPayload)
+        var environment = ProcessInfo.processInfo.environment
+        for key in ["TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"] {
+            environment.removeValue(forKey: key)
+        }
+        if let extraEnv = fallbackBackend?.environment {
+            for (k, v) in extraEnv { environment[k] = v }
+        }
+        let program = resume.app ?? URL(fileURLWithPath: executable).lastPathComponent
+        let backend = DaemonSpawnBackend(
+            executable: executable,
+            arguments: Array(resume.argv.dropFirst()),
+            environment: environment,
+            workingDirectory: resume.workingDirectory ?? fallbackBackend?.workingDirectory,
+            displayName: program
+        )
+        let message = SpawnMessage(
+            sessionID: options.sessionID,
+            backend: backend,
+            binding: nil,
+            rows: RelaySupport.defaultRows,
+            cols: RelaySupport.defaultCols,
+            replacesSessionID: options.sessionID
+        )
+        try sendSpawnAndAwaitReply(message, description: "resumed \(executable)")
     }
 
     private func spawnRemote(_ payload: Data) throws {
@@ -273,16 +347,21 @@ private final class RelayRunner {
             backend: backend,
             binding: nil,
             rows: RelaySupport.defaultRows,
-            cols: RelaySupport.defaultCols
+            cols: RelaySupport.defaultCols,
+            replacesSessionID: options.sessionID
         )
+        try sendSpawnAndAwaitReply(message, description: backend.executable)
+    }
+
+    private func sendSpawnAndAwaitReply(_ message: SpawnMessage, description: String) throws {
         try send(DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(message)))
         var buffer = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer) {
+            for frame in try readFrames(into: &buffer, forwardToStdout: false).frames {
                 switch frame.type {
                 case .spawned:
-                    DaemonLog.info("relay: spawned session \(options.sessionID) (\(backend.executable))")
+                    DaemonLog.info("relay: spawned session \(options.sessionID) (\(description))")
                     return
                 case .error:
                     throw try serverError(frame)
@@ -299,17 +378,19 @@ private final class RelayRunner {
         return .serverError(code: message.code, message: message.message)
     }
 
-    /// One recv → raw bytes to stdout (the frame stream is forwarded verbatim)
-    /// and a decoded copy for observation.
-    private func readFrames(into buffer: inout Data) throws -> [DaemonFrame] {
+    /// One recv → optional raw forward to stdout plus a decoded copy for observation.
+    private func readFrames(into buffer: inout Data, forwardToStdout: Bool = true) throws -> (frames: [DaemonFrame], raw: Data) {
         var chunk = [UInt8](repeating: 0, count: 65_536)
         let n = recv(socketFD, &chunk, chunk.count, 0)
         guard n > 0 else { throw DaemonControlError.closed }
-        try writeAll(Data(chunk[0..<n]))
-        buffer.append(contentsOf: chunk[0..<n])
+        let raw = Data(chunk[0..<n])
+        if forwardToStdout {
+            try writeAll(raw)
+        }
+        buffer.append(raw)
         let frames = try decoder.feed(buffer)
         buffer.removeAll(keepingCapacity: true)
-        return frames
+        return (frames, raw)
     }
 
     private func send(_ frame: DaemonFrame) throws {

@@ -281,6 +281,39 @@
         }
       }
     },
+    "Add Preset": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加预设"
+          }
+        }
+      }
+    },
+    "Add Resume Rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加恢复规则"
+          }
+        }
+      }
+    },
+    "Add Rule…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加规则…"
+          }
+        }
+      }
+    },
     "Add a server with +": {
       "localizations": {
         "zh-Hans": {
@@ -417,6 +450,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许终端修改剪贴板？"
+          }
+        }
+      }
+    },
+    "Allowed directories (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许的目录（可选）"
+          }
+        }
+      }
+    },
+    "Allowed directories must be absolute paths starting with /.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许的目录必须是以 / 开头的绝对路径。"
+          }
+        }
+      }
+    },
+    "Allowed subcommands": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许的子命令"
+          }
+        }
+      }
+    },
+    "Allows Claude, Codex, OpenCode, and pi to resume their conversations via OSC 7577.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 Claude、Codex、OpenCode 和 pi 通过 OSC 7577 恢复之前的对话。"
           }
         }
       }
@@ -911,6 +988,17 @@
         }
       }
     },
+    "Built-in": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置"
+          }
+        }
+      }
+    },
     "CPU": {
       "localizations": {
         "zh-Hans": {
@@ -1251,6 +1339,50 @@
         }
       }
     },
+    "Comma-separated (leave empty to allow bare program without subcommand)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用逗号分隔（留空表示允许不带子命令直接运行）"
+          }
+        }
+      }
+    },
+    "Comma-separated absolute directory paths; leave empty to allow any directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "逗号分隔的绝对目录路径；留空表示不限制目录"
+          }
+        }
+      }
+    },
+    "Comma-separated flags stripped before resuming, e.g. --verbose, --debug": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复前自动剔除的标志（逗号分隔），例如 --verbose, --debug"
+          }
+        }
+      }
+    },
+    "Comma-separated flags that block resumption, e.g. -c, --cmd": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命中后阻止恢复的标志（逗号分隔），例如 -c, --cmd"
+          }
+        }
+      }
+    },
     "Command Palette": {
       "localizations": {
         "zh-Hans": {
@@ -1281,6 +1413,17 @@
         }
       }
     },
+    "Command to run": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要执行的命令"
+          }
+        }
+      }
+    },
     "Compact": {
       "localizations": {
         "zh-Hans": {
@@ -1297,6 +1440,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "指南针"
+          }
+        }
+      }
+    },
+    "Configure how Treemux safely restores a program after a daemon or system restart.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置 Treemux 在后台服务或系统重启后安全恢复程序的方式。"
           }
         }
       }
@@ -1541,6 +1695,17 @@
         }
       }
     },
+    "Custom command executable must be a basename or an absolute path.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义命令的可执行文件必须是程序名或绝对路径。"
+          }
+        }
+      }
+    },
     "Customize Sidebar Icon": {
       "localizations": {
         "zh-Hans": {
@@ -1567,6 +1732,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义键盘快捷键"
+          }
+        }
+      }
+    },
+    "Customized": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自定义"
           }
         }
       }
@@ -1731,6 +1907,17 @@
         }
       }
     },
+    "Detect": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程检测"
+          }
+        }
+      }
+    },
     "Dim unfocused split panes": {
       "localizations": {
         "zh-Hans": {
@@ -1891,6 +2078,17 @@
         }
       }
     },
+    "Drop flags (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剔除的参数标志（可选）"
+          }
+        }
+      }
+    },
     "Duration %.1f s": {
       "localizations": {
         "zh-Hans": {
@@ -1931,6 +2129,17 @@
         }
       }
     },
+    "Edit Resume Rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑恢复规则"
+          }
+        }
+      }
+    },
     "Edit Server": {
       "localizations": {
         "zh-Hans": {
@@ -1947,6 +2156,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "空目录"
+          }
+        }
+      }
+    },
+    "Enable built-in AI agent resume rules": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用内置 AI Agent 恢复规则"
           }
         }
       }
@@ -1977,6 +2197,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入密码"
+          }
+        }
+      }
+    },
+    "Enter a valid executable basename without path separators.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入有效的可执行文件名，不能包含路径分隔符。"
           }
         }
       }
@@ -2017,6 +2248,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "新增或关闭分屏时自动均分同轴窗格，并保留你手动拖过的分割线比例。"
+          }
+        }
+      }
+    },
+    "Executable basename, e.g. lazygit or claude": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可执行文件名，例如 lazygit 或 claude"
           }
         }
       }
@@ -2107,6 +2349,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已完成"
+          }
+        }
+      }
+    },
+    "Fixed command": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定命令"
           }
         }
       }
@@ -3371,6 +3624,39 @@
         }
       }
     },
+    "OSC 7577": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OSC 7577"
+          }
+        }
+      }
+    },
+    "OSC 7577 Trust": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OSC 7577 信任规则"
+          }
+        }
+      }
+    },
+    "Observed command": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按实际命令恢复"
+          }
+        }
+      }
+    },
     "Olive": {
       "localizations": {
         "zh-Hans": {
@@ -3417,6 +3703,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "仍然打开"
+          }
+        }
+      }
+    },
+    "Open Config File…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开配置文件…"
           }
         }
       }
@@ -3861,12 +4158,56 @@
         }
       }
     },
+    "Process Detect": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程检测规则"
+          }
+        }
+      }
+    },
     "Process ID: %lld": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "进程 ID：%lld"
+          }
+        }
+      }
+    },
+    "Program Resume": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "程序恢复"
+          }
+        }
+      }
+    },
+    "Program name": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "程序名称"
+          }
+        }
+      }
+    },
+    "Programs supporting OSC 7577 or matching an opt-in detection rule are automatically restored after a daemon or system restart. Changes take effect immediately without restarting the background service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持 OSC 7577 或命中已启用进程检测规则的程序，将在后台服务或系统重启后自动恢复。修改立即生效，无需重启后台服务。"
           }
         }
       }
@@ -4061,6 +4402,17 @@
         }
       }
     },
+    "Refuse flags (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拒绝的参数标志（可选）"
+          }
+        }
+      }
+    },
     "Reinstall": {
       "localizations": {
         "zh-Hans": {
@@ -4201,6 +4553,17 @@
         }
       }
     },
+    "Required leading arguments (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必需的前置参数（可选）"
+          }
+        }
+      }
+    },
     "Reset": {
       "localizations": {
         "zh-Hans": {
@@ -4297,6 +4660,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "将终端字号恢复为默认。"
+          }
+        }
+      }
+    },
+    "Resume strategy": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复策略"
           }
         }
       }
@@ -4801,6 +5175,17 @@
         }
       }
     },
+    "Shells and privileged or destructive commands cannot be added as detect rules.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shell、提权或破坏性命令不能添加为进程检测规则。"
+          }
+        }
+      }
+    },
     "Shield": {
       "localizations": {
         "zh-Hans": {
@@ -5037,6 +5422,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "源码"
+          }
+        }
+      }
+    },
+    "Space-separated arguments that must match the observed invocation": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用空格分隔的参数，实际运行命令必须以这些参数开头"
+          }
+        }
+      }
+    },
+    "Space-separated command executed in the original working directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用空格分隔的命令，将在原工作目录中执行"
           }
         }
       }
@@ -6247,6 +6654,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前"
+          }
+        }
+      }
+    },
+    "e.g. --resume": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如 --resume"
+          }
+        }
+      }
+    },
+    "e.g. lazygit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如 lazygit"
           }
         }
       }

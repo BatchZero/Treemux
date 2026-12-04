@@ -338,20 +338,20 @@ enum ProgramResumeTrust {
         return String(chars)
     }
 
-    // MARK: Private helpers
+    // MARK: Shared helpers
 
-    private static func containsControlCharacters(_ text: String) -> Bool {
+    static func containsControlCharacters(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             scalar.value < 0x20 || scalar.value == 0x7F || (0x80...0x9F).contains(scalar.value)
         }
     }
 
-    private static func basename(_ path: String) -> String {
+    static func basename(_ path: String) -> String {
         path.split(separator: "/").last.map(String.init) ?? ""
     }
 
     /// Arguments up to `--` that look like flags.
-    private static func flagArguments<S: Sequence>(_ arguments: S) -> [String] where S.Element == String {
+    static func flagArguments<S: Sequence>(_ arguments: S) -> [String] where S.Element == String {
         var result: [String] = []
         for argument in arguments {
             if argument == "--" { break }
@@ -361,7 +361,7 @@ enum ProgramResumeTrust {
     }
 
     /// `--flag=value` → `--flag`; `-abc` → `-abc`; `--` / positional → `nil`.
-    private static func flagName(_ argument: String) -> String? {
+    static func flagName(_ argument: String) -> String? {
         guard argument.hasPrefix("-"), argument.count >= 2, argument != "--" else { return nil }
         if let equals = argument.firstIndex(of: "=") {
             return String(argument[..<equals])
@@ -369,7 +369,7 @@ enum ProgramResumeTrust {
         return argument
     }
 
-    private static func matchesFlag(_ argument: String, entry: String) -> Bool {
+    static func matchesFlag(_ argument: String, entry: String) -> Bool {
         if entry.contains("=") { return argument == entry }
         return argument == entry || argument.hasPrefix(entry + "=")
     }

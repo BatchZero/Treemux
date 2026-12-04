@@ -88,4 +88,32 @@ final class RemoteRelayTests: XCTestCase {
         XCTAssertEqual(event.state, "connecting")
     }
 
+    func testSpawnMessageReplacesSessionIDAndResumeSourceAreBackwardCompatible() throws {
+        let id = UUID()
+        let oldID = UUID()
+        let backend = DaemonSpawnBackend(executable: "/bin/zsh", arguments: ["-l"], environment: [:], workingDirectory: "/tmp", displayName: "zsh")
+        let spawn = SpawnMessage(sessionID: id, backend: backend, binding: nil, rows: 24, cols: 80, replacesSessionID: oldID)
+        let data = try DaemonMessageCoding.encode(spawn)
+        let decoded = try DaemonMessageCoding.decode(SpawnMessage.self, from: data)
+        XCTAssertEqual(decoded.sessionID, id)
+        XCTAssertEqual(decoded.replacesSessionID, oldID)
+
+        // Legacy SpawnMessage without replacesSessionID still decodes cleanly.
+        let legacySpawnJSON = #"{"backend":{"arguments":["-l"],"displayName":"zsh","environment":{},"executable":"/bin/zsh"},"cols":80,"rows":24}"#.data(using: .utf8)!
+        let legacySpawn = try DaemonMessageCoding.decode(SpawnMessage.self, from: legacySpawnJSON)
+        XCTAssertNil(legacySpawn.sessionID)
+        XCTAssertNil(legacySpawn.replacesSessionID)
+
+        // DaemonResumeRecord with source and legacy record without source.
+        let resume = DaemonResumeRecord(argv: ["lazygit"], workingDirectory: "/tmp", app: "lazygit", source: DaemonResumeRecord.sourceDetect)
+        let resumeData = try DaemonMessageCoding.encode(resume)
+        let decodedResume = try DaemonMessageCoding.decode(DaemonResumeRecord.self, from: resumeData)
+        XCTAssertEqual(decodedResume.source, DaemonResumeRecord.sourceDetect)
+
+        let legacyResumeJSON = #"{"app":"pi","argv":["pi","--session","abc"],"workingDirectory":"/tmp"}"#.data(using: .utf8)!
+        let legacyResume = try DaemonMessageCoding.decode(DaemonResumeRecord.self, from: legacyResumeJSON)
+        XCTAssertNil(legacyResume.source)
+        XCTAssertEqual(legacyResume.argv, ["pi", "--session", "abc"])
+    }
+
 }
