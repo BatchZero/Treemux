@@ -15,6 +15,7 @@ enum DaemonPaths {
     static let socketFileName = "treemux.sock"
     static let lockFileName = "treemux.lock"
     static let registryFileName = "sessions.json"
+    static let resumeRulesFileName = "resume-rules.json"
     static let logFileName = "server.log"
     /// Exit reasons of `treemux-helper attach` processes (one line per start /
     /// exit), written by the attach clients themselves.
@@ -44,6 +45,12 @@ enum DaemonPaths {
 
     static func registryURL(stateDirectory: URL) -> URL {
         serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(registryFileName)
+    }
+
+    /// User-configurable program-resume rules shared by the GUI and the daemon
+    /// (`<stateDirectory>/resume-rules.json`).
+    static func resumeRulesURL(stateDirectory: URL) -> URL {
+        stateDirectory.appendingPathComponent(resumeRulesFileName)
     }
 
     static func logURL(stateDirectory: URL) -> URL {

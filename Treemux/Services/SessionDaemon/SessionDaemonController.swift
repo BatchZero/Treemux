@@ -59,6 +59,9 @@ final class SessionDaemonController {
     /// Path to `server.log` inside the current state directory.
     var serverLogURL: URL { DaemonPaths.logURL(stateDirectory: stateDirectory) }
 
+    /// Path to `resume-rules.json` shared with the local daemon.
+    var resumeRulesURL: URL { DaemonPaths.resumeRulesURL(stateDirectory: stateDirectory) }
+
     /// Number of sessions the daemon currently reports as alive.
     var aliveSessionCount: Int { sessions.values.filter(\.alive).count }
 
@@ -307,15 +310,18 @@ final class SessionDaemonController {
         backend: DaemonSpawnBackend,
         binding: DaemonSessionBinding?,
         rows: Int,
-        cols: Int
+        cols: Int,
+        sessionID: UUID? = nil,
+        replacesSessionID: UUID? = nil
     ) async throws -> UUID {
         guard let client, client.isConnected else { throw DaemonControlError.notConnected }
         let message = SpawnMessage(
-            sessionID: nil,
+            sessionID: sessionID,
             backend: backend,
             binding: binding,
             rows: UInt16(clamping: max(rows, 2)),
-            cols: UInt16(clamping: max(cols, 2))
+            cols: UInt16(clamping: max(cols, 2)),
+            replacesSessionID: replacesSessionID
         )
         let spawned: SpawnedMessage = try await client.request(
             DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(message)),
@@ -334,7 +340,8 @@ final class SessionDaemonController {
         binding: DaemonSessionBinding?,
         rows: Int,
         cols: Int,
-        fallbackDisplayName: String
+        fallbackDisplayName: String,
+        replacesSessionID: UUID? = nil
     ) async throws -> UUID {
         guard let executable = resume.argv.first else { throw DaemonControlError.notConnected }
         let program = resume.app ?? URL(fileURLWithPath: executable).lastPathComponent
@@ -346,7 +353,13 @@ final class SessionDaemonController {
             displayName: program
         )
         _ = fallbackDisplayName
-        return try await spawn(backend: backend, binding: binding, rows: rows, cols: cols)
+        return try await spawn(
+            backend: backend,
+            binding: binding,
+            rows: rows,
+            cols: cols,
+            replacesSessionID: replacesSessionID
+        )
     }
 
     /// Terminates a session. Re-establishes the control connection first so a

@@ -586,6 +586,8 @@ private struct SessionSettingsView: View {
                     }
                 }
 
+                ResumeRulesSettingsSection(rulesURL: SessionDaemonController.shared.resumeRulesURL)
+
                 TreemuxSettingsSection(
                     title: "Service",
                     footer: "Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches."

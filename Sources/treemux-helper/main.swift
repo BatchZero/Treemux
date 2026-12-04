@@ -114,7 +114,7 @@ final class HelperCLI {
     private static let valueOptions: Set<String> = [
         "state-dir", "app-version", "socket", "idle-minutes", "log-mib",
         "exec", "arg", "env", "cwd", "rows", "cols", "name", "backend-json",
-        "session", "count", "timeout", "state", "spawn", "binaries-dir",
+        "session", "replaces", "count", "timeout", "state", "spawn", "binaries-dir",
     ]
     private static let flagOptions: Set<String> = ["debug", "help", "version", "newline", "relay", "if-idle"]
 
@@ -520,7 +520,8 @@ final class HelperCLI {
                 backend: backend,
                 binding: nil,
                 rows: UInt16(clamping: max(1, parsed.int("rows") ?? 24)),
-                cols: UInt16(clamping: max(1, parsed.int("cols") ?? 80))
+                cols: UInt16(clamping: max(1, parsed.int("cols") ?? 80)),
+                replacesSessionID: parsed.value("replaces").flatMap(UUID.init(uuidString:))
             )
             let frame = try client.request(DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(message)), expecting: [.spawned])
             let spawned = try DaemonMessageCoding.decode(SpawnedMessage.self, from: frame.payload)

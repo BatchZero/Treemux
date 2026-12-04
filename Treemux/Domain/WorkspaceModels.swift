@@ -1022,6 +1022,16 @@ final class WorkspaceModel: Identifiable {
             ctrl.terminateAll(keepingAlive: keepingAlive)
             tabControllers[path]?.removeValue(forKey: tabID)
             sessionActivityRevision += 1
+        } else {
+            // Unopened lazy tab: discard any persisted ghost resume records referenced by its snapshot.
+            let staleIDs = tabs[index].panes.compactMap(\.sessionID)
+            if !staleIDs.isEmpty {
+                Task {
+                    for id in staleIDs {
+                        await SessionDaemonController.shared.kill(id)
+                    }
+                }
+            }
         }
         // File browser controllers don't have terminal sessions to terminate;
         // just drop the reference so the next open re-creates fresh state.

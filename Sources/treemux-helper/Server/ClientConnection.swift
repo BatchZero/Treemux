@@ -430,7 +430,8 @@ final class ClientConnection {
                 binding: message.binding,
                 rows: message.rows,
                 cols: message.cols,
-                id: message.sessionID
+                id: message.sessionID,
+                replacesSessionID: message.replacesSessionID
             )
             send(DaemonFrame(type: .spawned, payload: encoded(SpawnedMessage(sessionID: session.id, pid: session.pid))))
         } catch {
@@ -460,6 +461,10 @@ final class ClientConnection {
             return badFrame("undecodable KILL")
         }
         guard let session = server.registry.session(id: message.sessionID) else {
+            if server.registry.discardGhost(id: message.sessionID) {
+                send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+                return .continue
+            }
             sendError(code: "unknown_session", message: "no session \(message.sessionID)")
             return .continue
         }

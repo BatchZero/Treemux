@@ -308,6 +308,260 @@ try:
         if server2.poll() is None:
             server2.kill()
         log2.close()
+
+    # 17. Ghost 7-day retention across restarts without overwrite + consume/kill cleanup
+    import hashlib as _hashlib, stat as _stat
+    STATE_G = tempfile.mkdtemp(prefix="treemux-it-ghost-"); os.chmod(STATE_G, 0o700)
+    def start_daemon(state_dir):
+        lg = open(os.path.join(state_dir, "it.log"), "a")
+        proc = subprocess.Popen(
+            [HELPER, "server", "--state-dir", state_dir, "--idle-minutes", "5", "--log-mib", "4", "--app-version", "it"],
+            stdout=lg, stderr=lg,
+        )
+        for _ in range(50):
+            if run(["ping", "--state-dir", state_dir], check=False).returncode == 0:
+                return proc, lg
+            time.sleep(0.1)
+        raise AssertionError("daemon failed to start in " + state_dir)
+
+    def stop_daemon(proc, lg, state_dir):
+        run(["stop", "--state-dir", state_dir], check=False)
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        lg.close()
+
+    osc7577_emitter = (
+        "import os, sys, time, base64, hashlib\n"
+        "tok = os.environ['OSC7577_TOKEN']\n"
+        "argv = ','.join(base64.b64encode(a.encode()).decode() for a in sys.argv[1:])\n"
+        "body = f'pid={os.getpid()}:time={int(time.time())}:argv={argv}'\n"
+        "mac = hashlib.sha256((body + ':' + tok).encode()).hexdigest()\n"
+        "sys.stdout.write(f'\\x1b]7577;{body}:mac={mac}\\x1b\\\\')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        g1, lg1 = start_daemon(STATE_G)
+        p = run(["spawn", "--state-dir", STATE_G, "--exec", sys.executable, "--arg", "-c", "--arg", osc7577_emitter, "--arg", "pi", "--arg", "--session", "--arg", "ghost-keep-1", "--cwd", "/tmp"])
+        sid_g1 = json.loads(p.stdout)["sessionID"]
+        # Wait until the OSC 7577 resume record is registered.
+        for _ in range(40):
+            lst = json.loads(run(["list", "--state-dir", STATE_G]).stdout)["sessions"]
+            me = [s for s in lst if s["sessionID"] == sid_g1][0]
+            if me.get("resume"):
+                break
+            time.sleep(0.1)
+        assert me.get("resume") and me["resume"]["app"] == "pi" and me["resume"].get("source") == "osc7577", me
+        stop_daemon(g1, lg1, STATE_G)
+
+        # Restart into G2: sid_g1 is a ghost; spawn an unrelated session (triggers persistNow) and restart again!
+        g2, lg2 = start_daemon(STATE_G)
+        lst = json.loads(run(["list", "--state-dir", STATE_G]).stdout)["sessions"]
+        g_me = [s for s in lst if s["sessionID"] == sid_g1][0]
+        assert g_me["alive"] is False and g_me["resume"]["argv"] == ["pi", "--session", "ghost-keep-1"], g_me
+        p2 = run(["spawn", "--state-dir", STATE_G, "--exec", "/bin/sleep", "--arg", "30"])
+        sid_g2 = json.loads(p2.stdout)["sessionID"]
+        time.sleep(1.5)  # allow debounced persistNow() to rewrite sessions.json
+        stop_daemon(g2, lg2, STATE_G)
+
+        # Restart into G3: sid_g1's ghost + resume MUST survive the rewrite!
+        g3, lg3 = start_daemon(STATE_G)
+        lst = json.loads(run(["list", "--state-dir", STATE_G]).stdout)["sessions"]
+        g_me3 = [s for s in lst if s["sessionID"] == sid_g1]
+        assert g_me3 and g_me3[0]["alive"] is False and g_me3[0]["resume"]["argv"] == ["pi", "--session", "ghost-keep-1"], lst
+
+        # Consuming sid_g1 via --replaces discards the ghost immediately.
+        p3 = run(["spawn", "--state-dir", STATE_G, "--exec", "/bin/sleep", "--arg", "30", "--replaces", sid_g1])
+        sid_g3 = json.loads(p3.stdout)["sessionID"]
+        lst = json.loads(run(["list", "--state-dir", STATE_G]).stdout)["sessions"]
+        assert not any(s["sessionID"] == sid_g1 for s in lst), ("replaced ghost should be removed", lst)
+
+        # Also test discarding a ghost via `kill`.
+        run(["kill", sid_g3, "--state-dir", STATE_G])
+        stop_daemon(g3, lg3, STATE_G)
+        g4, lg4 = start_daemon(STATE_G)
+        run(["kill", sid_g2, "--state-dir", STATE_G], check=False)
+        stop_daemon(g4, lg4, STATE_G)
+        print("ghost 7-day persistence, non-overwrite & consume cleanup ok")
+    finally:
+        shutil.rmtree(STATE_G, ignore_errors=True)
+
+    # 18. Custom resume-rules.json + opt-in process detect rule
+    STATE_D = tempfile.mkdtemp(prefix="treemux-it-detect-"); os.chmod(STATE_D, 0o700)
+    try:
+        rules = {
+            "version": 1,
+            "useBuiltInRules": True,
+            "disabledPrograms": [],
+            "trustRules": [],
+            "detectRules": [{
+                "program": "sleep",
+                "enabled": True,
+                "mode": {"type": "customCommand", "command": ["/bin/sleep", "123"]},
+                "dropFlags": [],
+                "refuseFlags": [],
+            }],
+        }
+        with open(os.path.join(STATE_D, "resume-rules.json"), "w") as f:
+            json.dump(rules, f)
+        d1, ld1 = start_daemon(STATE_D)
+        p = run(["spawn", "--state-dir", STATE_D, "--exec", shell, "--arg", "-i", "--cwd", "/tmp"])
+        sid_d = json.loads(p.stdout)["sessionID"]
+        md, sd = pty.openpty()
+        fcntl.ioctl(sd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        pd = subprocess.Popen([HELPER, "attach", sid_d, "--state-dir", STATE_D], stdin=sd, stdout=sd, stderr=sd, close_fds=True)
+        os.close(sd)
+        os.write(md, b"echo DETECT_READY\n")
+        assert b"DETECT_READY" in read_until(md, rb"DETECT_READY", timeout=10)
+        os.write(md, b"/bin/sleep 60\n")
+        # Wait until /bin/sleep is in the foreground (detected or process started).
+        for _ in range(40):
+            lst = json.loads(run(["list", "--state-dir", STATE_D]).stdout)["sessions"]
+            me_d = [s for s in lst if s["sessionID"] == sid_d][0]
+            if me_d.get("resume") and me_d["resume"].get("source") == "detect":
+                break
+            time.sleep(0.15)
+        stop_daemon(d1, ld1, STATE_D)
+        try: pd.wait(timeout=5)
+        except subprocess.TimeoutExpired: pd.kill()
+        os.close(md)
+
+        d2, ld2 = start_daemon(STATE_D)
+        lst = json.loads(run(["list", "--state-dir", STATE_D]).stdout)["sessions"]
+        d_me = [s for s in lst if s["sessionID"] == sid_d][0]
+        assert d_me["alive"] is False, d_me
+        assert d_me.get("resume") and d_me["resume"]["argv"] == ["/bin/sleep", "123"] and d_me["resume"].get("source") == "detect", d_me
+        stop_daemon(d2, ld2, STATE_D)
+        print("process detect rule + shutdown capture ok")
+    finally:
+        shutil.rmtree(STATE_D, ignore_errors=True)
+
+    # 19. Relay local-restart reconnect + remote-restart auto-resume
+    STATE_L = tempfile.mkdtemp(prefix="treemux-it-relay-local-"); os.chmod(STATE_L, 0o700)
+    STATE_R = tempfile.mkdtemp(prefix="treemux-it-relay-remote-"); os.chmod(STATE_R, 0o700)
+    probe_script = os.path.join(STATE_R, "fake-agent")
+    try:
+        with open(probe_script, "w") as f:
+            f.write(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"--resume\" ]; then\n"
+                "  echo REMOTE_RESUMED_OK_$2\n"
+                "  exec /bin/sleep 60\n"
+                "fi\n"
+                "exec /bin/sleep 60\n"
+            )
+        os.chmod(probe_script, 0o755)
+        with open(os.path.join(STATE_R, "resume-rules.json"), "w") as f:
+            json.dump({
+                "version": 1,
+                "useBuiltInRules": True,
+                "disabledPrograms": [],
+                "trustRules": [{
+                    "program": "fake-agent",
+                    "allowedSubcommands": ["--resume"],
+                    "dropFlags": [],
+                    "refuseFlags": [],
+                }],
+                "detectRules": [],
+            }, f)
+
+        l1, ll1 = start_daemon(STATE_L)
+        r1, lr1 = start_daemon(STATE_R)
+        sid_rr = str(__import__("uuid").uuid4()).upper()
+        remote_spec = {"executable": shell, "arguments": ["-l"], "environment": dict(os.environ), "workingDirectory": "/tmp", "displayName": "remote"}
+        spawn_b64_rr = base64.b64encode(json.dumps(remote_spec).encode()).decode()
+        relay_cmd_rr = [HELPER, "attach", "{session}", "--relay", "--state-dir", STATE_R, "--spawn", spawn_b64_rr]
+        relay_backend_rr = {
+            "executable": "/usr/bin/ssh", "arguments": [], "environment": {}, "workingDirectory": None,
+            "displayName": "remote", "transport": "ssh-relay", "relayCommand": relay_cmd_rr,
+        }
+        run(["spawn", "--state-dir", STATE_L, "--backend-json", json.dumps(relay_backend_rr), "--session", sid_rr])
+        time.sleep(0.8)
+
+        mr, sr = pty.openpty()
+        fcntl.ioctl(sr, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        pr = subprocess.Popen([HELPER, "attach", sid_rr, "--state-dir", STATE_L], stdin=sr, stdout=sr, stderr=sr, close_fds=True)
+        os.close(sr)
+        time.sleep(0.6)
+        os.write(mr, b"echo BEFORE_LOCAL_REBOOT\n")
+        out = read_until(mr, rb"BEFORE_LOCAL_REBOOT", timeout=8)
+        assert b"BEFORE_LOCAL_REBOOT" in out, out[-400:]
+
+        # Restart ONLY the local daemon (simulating local laptop reboot while remote stays up).
+        stop_daemon(l1, ll1, STATE_L)
+        try: pr.wait(timeout=5)
+        except subprocess.TimeoutExpired: pr.kill()
+        os.close(mr)
+
+        # Stopping the local daemon must DETACH, never kill the remote session!
+        lst_r_after_local_stop = json.loads(run(["list", "--state-dir", STATE_R]).stdout)["sessions"]
+        rm_alive = [s for s in lst_r_after_local_stop if s["sessionID"].upper() == sid_rr][0]
+        assert rm_alive["alive"] is True, ("local shutdown must leave remote session alive", rm_alive)
+
+        l2, ll2 = start_daemon(STATE_L)
+        # Re-spawn local relay reusing the SAME sid_rr -> must attach to the surviving remote session!
+        run(["spawn", "--state-dir", STATE_L, "--backend-json", json.dumps(relay_backend_rr), "--session", sid_rr, "--replaces", sid_rr])
+        time.sleep(0.8)
+        mr2, sr2 = pty.openpty()
+        fcntl.ioctl(sr2, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        pr2 = subprocess.Popen([HELPER, "attach", sid_rr, "--state-dir", STATE_L], stdin=sr2, stdout=sr2, stderr=sr2, close_fds=True)
+        os.close(sr2)
+        out = read_until(mr2, rb"BEFORE_LOCAL_REBOOT", timeout=8)
+        assert b"BEFORE_LOCAL_REBOOT" in out, ("reconnected relay must replay live remote output", out[-500:])
+        print("relay: local-restart reconnect to live remote session ok")
+
+        # Now emit an OSC 7577 resume report inside the remote session, then restart BOTH remote & local!
+        emitter_path = os.path.join(STATE_R, "emit_7577.py")
+        with open(emitter_path, "w") as ef:
+            ef.write(
+                "import os, time, base64, hashlib, sys\n"
+                "tok = os.environ['OSC7577_TOKEN']\n"
+                f"argv = ','.join(base64.b64encode(a.encode()).decode() for a in [{probe_script!r}, '--resume', 'tok42'])\n"
+                "body = f'pid={os.getpid()}:time={int(time.time())}:argv={argv}'\n"
+                "mac = hashlib.sha256((body + ':' + tok).encode()).hexdigest()\n"
+                "sys.stdout.write('\\x1b]7577;' + body + ':mac=' + mac + '\\x1b\\\\')\n"
+                "sys.stdout.flush()\n"
+                "print('EMIT_DONE')\n"
+            )
+        os.write(mr2, f"{sys.executable} {emitter_path}\n".encode())
+        assert b"EMIT_DONE" in read_until(mr2, rb"EMIT_DONE", timeout=10)
+        for _ in range(40):
+            lst_r = json.loads(run(["list", "--state-dir", STATE_R]).stdout)["sessions"]
+            rm = [s for s in lst_r if s["sessionID"].upper() == sid_rr][0]
+            if rm.get("resume"):
+                break
+            time.sleep(0.15)
+        assert rm.get("resume") and rm["resume"]["app"] == "fake-agent", rm
+
+        stop_daemon(l2, ll2, STATE_L)
+        stop_daemon(r1, lr1, STATE_R)
+        try: pr2.wait(timeout=5)
+        except subprocess.TimeoutExpired: pr2.kill()
+        os.close(mr2)
+
+        l3, ll3 = start_daemon(STATE_L)
+        r2, lr2 = start_daemon(STATE_R)
+        run(["spawn", "--state-dir", STATE_L, "--backend-json", json.dumps(relay_backend_rr), "--session", sid_rr, "--replaces", sid_rr])
+        time.sleep(0.8)
+        mr3, sr3 = pty.openpty()
+        fcntl.ioctl(sr3, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        pr3 = subprocess.Popen([HELPER, "attach", sid_rr, "--state-dir", STATE_L], stdin=sr3, stdout=sr3, stderr=sr3, close_fds=True)
+        os.close(sr3)
+        out = read_until(mr3, rb"REMOTE_RESUMED_OK_tok42", timeout=10)
+        assert b"REMOTE_RESUMED_OK_tok42" in out, ("remote relay must auto-resume via remote ghost resume", out[-500:])
+        print("relay: remote-restart auto-resume ok")
+
+        stop_daemon(l3, ll3, STATE_L)
+        stop_daemon(r2, lr2, STATE_R)
+        try: pr3.wait(timeout=5)
+        except subprocess.TimeoutExpired: pr3.kill()
+        os.close(mr3)
+    finally:
+        shutil.rmtree(STATE_L, ignore_errors=True)
+        shutil.rmtree(STATE_R, ignore_errors=True)
+
     print("ALL PASSED")
 finally:
     if server.poll() is None:

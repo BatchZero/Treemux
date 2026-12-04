@@ -403,28 +403,47 @@ final class ShellSession: Identifiable {
                self.attachToDaemonSession(sessionID, baseEnvironment: baseEnv) {
                 return
             }
-            if ready, let sessionID,
-               let resume = daemon.sessions[sessionID]?.resume,
-               let id = try? await daemon.spawnResume(
-                    resume,
-                    environment: directLaunch.environment,
-                    binding: self.daemonBindingProvider?(),
-                    rows: self.rows,
-                    cols: self.cols,
-                    fallbackDisplayName: directLaunch.command.displayName
-               ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
-                // The agent resumed itself (OSC 7577) in place of the shell.
-                return
-            }
             if ready {
                 let spec = self.daemonBackend(for: directLaunch, launchBackend: launchBackend)
-                if let id = try? await daemon.spawn(
-                    backend: spec,
-                    binding: self.daemonBindingProvider?(),
-                    rows: self.rows,
-                    cols: self.cols
-                ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
-                    return
+                if spec.isRelay {
+                    // Remote Treemux Server owns the real PTY: preserve the previous
+                    // `sessionID` across local reboots so the relay re-attaches to
+                    // the live remote session (or triggers remote resume if the
+                    // remote host also rebooted).
+                    if let id = try? await daemon.spawn(
+                        backend: spec,
+                        binding: self.daemonBindingProvider?(),
+                        rows: self.rows,
+                        cols: self.cols,
+                        sessionID: sessionID,
+                        replacesSessionID: sessionID
+                    ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                        return
+                    }
+                } else {
+                    if let sessionID,
+                       let resume = daemon.sessions[sessionID]?.resume,
+                       let id = try? await daemon.spawnResume(
+                            resume,
+                            environment: directLaunch.environment,
+                            binding: self.daemonBindingProvider?(),
+                            rows: self.rows,
+                            cols: self.cols,
+                            fallbackDisplayName: directLaunch.command.displayName,
+                            replacesSessionID: sessionID
+                       ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                        // The program resumed itself (OSC 7577 or detect rule) in place of the shell.
+                        return
+                    }
+                    if let id = try? await daemon.spawn(
+                        backend: spec,
+                        binding: self.daemonBindingProvider?(),
+                        rows: self.rows,
+                        cols: self.cols,
+                        replacesSessionID: sessionID
+                    ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                        return
+                    }
                 }
             }
             // Daemon unavailable or failed to spawn: run directly.

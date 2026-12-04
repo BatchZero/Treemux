@@ -19,7 +19,8 @@ import Musl
 import Foundation
 
 /// Persisted form of a session. Alive or not, every known session has one so
-/// the next daemon generation (and the GUI through `LIST`) can say "gone" by id.
+/// the next daemon generation (and the GUI through `LIST`) can say "gone" by id
+/// and recover agent / detected resume commands across restarts.
 struct SessionRecord: Codable, Equatable, Sendable {
     var sessionID: UUID
     var backend: DaemonSpawnBackend
@@ -29,19 +30,49 @@ struct SessionRecord: Codable, Equatable, Sendable {
     var workingDirectory: String?
     var programStatus: ProgramStatusSnapshot?
     var resume: DaemonResumeRecord?
+    /// Timestamp when this session first died / became a ghost. Preserved across
+    /// daemon restarts so resume ghosts expire accurately instead of resetting
+    /// their retention window on every reboot. Absent in legacy records.
+    var deadAt: Date?
+
+    init(
+        sessionID: UUID,
+        backend: DaemonSpawnBackend,
+        binding: DaemonSessionBinding?,
+        createdAt: Date,
+        title: String?,
+        workingDirectory: String?,
+        programStatus: ProgramStatusSnapshot?,
+        resume: DaemonResumeRecord?,
+        deadAt: Date? = nil
+    ) {
+        self.sessionID = sessionID
+        self.backend = backend
+        self.binding = binding
+        self.createdAt = createdAt
+        self.title = title
+        self.workingDirectory = workingDirectory
+        self.programStatus = programStatus
+        self.resume = resume
+        self.deadAt = deadAt
+    }
 }
 
 final class SessionRegistry {
 
-    /// How long dead sessions stay listed (and replayable) after they exited.
+    /// How long plain dead sessions (and ghosts without a resume record) stay listed.
     static let deadRetention: TimeInterval = 3600
+    /// How long ghosts carrying a verified resume record stay persisted across restarts
+    /// until consumed by a restored pane or explicitly discarded (7 days).
+    static let ghostResumeRetention: TimeInterval = 7 * 24 * 3600
     static let persistDebounce: TimeInterval = 1.0
     /// Upper bound on how long a continuously changing registry stays unwritten.
     static let maxDirtyAge: TimeInterval = 10
 
     private struct Ghost {
+        var record: SessionRecord
         var summary: SessionSummary
-        var loadedAt: Date
+        var deadAt: Date
     }
 
     struct SessionEntry {
@@ -52,6 +83,7 @@ final class SessionRegistry {
 
     let stateDirectory: URL
     let registryURL: URL
+    let rulesStore: ResumeRulesStore
     private let logMiB: Int
     /// Invoked (without any lock held) whenever the set or state of sessions changed.
     var onSessionsChanged: () -> Void
@@ -74,36 +106,82 @@ final class SessionRegistry {
     init(stateDirectory: URL, logMiB: Int, onSessionsChanged: @escaping () -> Void) {
         self.stateDirectory = stateDirectory
         self.registryURL = DaemonPaths.registryURL(stateDirectory: stateDirectory)
+        self.rulesStore = ResumeRulesStore(stateDirectory: stateDirectory)
         self.logMiB = logMiB
         self.onSessionsChanged = onSessionsChanged
         let now = Date()
         let records = Self.loadRecords(from: registryURL)
-        for record in records {
-            ghosts[record.sessionID] = Ghost(summary: Self.ghostSummary(from: record), loadedAt: now)
+        var loadedCount = 0
+        var expiredCount = 0
+        for var record in records {
+            let deadTimestamp = record.deadAt ?? now
+            record.deadAt = deadTimestamp
+            let retention = Self.retentionWindow(for: record)
+            if now.timeIntervalSince(deadTimestamp) >= retention {
+                expiredCount += 1
+                continue
+            }
+            ghosts[record.sessionID] = Ghost(
+                record: record,
+                summary: Self.ghostSummary(from: record),
+                deadAt: deadTimestamp
+            )
+            loadedCount += 1
         }
-        if !records.isEmpty {
-            DaemonLog.info("registry: \(records.count) session(s) from the previous daemon generation are gone")
+        if loadedCount > 0 || expiredCount > 0 {
+            DaemonLog.info("registry: loaded \(loadedCount) ghost session(s) from the previous daemon generation (\(expiredCount) expired)")
         }
+    }
+
+    private static func retentionWindow(for record: SessionRecord) -> TimeInterval {
+        record.resume != nil ? ghostResumeRetention : deadRetention
     }
 
     // MARK: - Sessions
 
     /// Spawns a session. A caller-chosen id that belongs to an alive session is
     /// returned as-is (retries of a lost reply are idempotent); otherwise the
-    /// old entry with that id is replaced.
-    func create(backend: DaemonSpawnBackend, binding: DaemonSessionBinding?, rows: UInt16, cols: UInt16, id: UUID? = nil) throws -> DaemonSession {
+    /// old entry with that id is replaced. Any consumed ghost (`replacesSessionID`
+    /// or matching `binding`) is discarded immediately.
+    func create(
+        backend: DaemonSpawnBackend,
+        binding: DaemonSessionBinding?,
+        rows: UInt16,
+        cols: UInt16,
+        id: UUID? = nil,
+        replacesSessionID: UUID? = nil
+    ) throws -> DaemonSession {
         if let requested = id, let existing = session(id: requested), existing.isAlive {
             return existing
         }
+        lock.lock()
         if let requested = id {
-            lock.lock()
             sessions.removeValue(forKey: requested)
             deadSince.removeValue(forKey: requested)
             ghosts.removeValue(forKey: requested)
-            lock.unlock()
         }
+        if let replaced = replacesSessionID {
+            ghosts.removeValue(forKey: replaced)
+        }
+        if let binding {
+            let supersededByBinding = ghosts.filter { $0.value.record.binding == binding }.map(\.key)
+            for staleID in supersededByBinding {
+                ghosts.removeValue(forKey: staleID)
+            }
+        }
+        lock.unlock()
+
         let sessionID = id ?? UUID()
-        let session = try DaemonSession(id: sessionID, backend: backend, binding: binding, rows: rows, cols: cols, logMiB: logMiB, stateDirectory: stateDirectory)
+        let session = try DaemonSession(
+            id: sessionID,
+            backend: backend,
+            binding: binding,
+            rows: rows,
+            cols: cols,
+            logMiB: logMiB,
+            stateDirectory: stateDirectory,
+            rulesStore: rulesStore
+        )
         session.start(hooks: makeHooks())
         lock.lock()
         sessions[sessionID] = session
@@ -112,6 +190,30 @@ final class SessionRegistry {
         markDirty()
         onSessionsChanged()
         return session
+    }
+
+    /// Removes a persisted ghost session by ID (e.g. when a user closes an
+    /// unopened tab or explicitly discards a dead session). Returns true if a
+    /// ghost was removed.
+    @discardableResult
+    func discardGhost(id: UUID) -> Bool {
+        lock.lock()
+        let removed = ghosts.removeValue(forKey: id) != nil
+        lock.unlock()
+        if removed {
+            DaemonLog.debug("registry: discarded ghost session \(id)")
+            markDirty()
+            onSessionsChanged()
+        }
+        return removed
+    }
+
+    /// Refreshes detected foreground resume records across every alive session
+    /// right before persisting on daemon shutdown.
+    func refreshDetectedResumeBeforeShutdown() {
+        for entry in entries() where entry.session.isAlive {
+            entry.session.refreshDetectedResumeNow()
+        }
     }
 
     private func makeHooks() -> DaemonSession.Hooks {
@@ -162,11 +264,13 @@ final class SessionRegistry {
         return result.sorted { $0.lastActivityAt > $1.lastActivityAt }
     }
 
-    /// Drops dead sessions and ghosts past the retention window.
+    /// Drops dead sessions and ghosts past their respective retention windows.
     func detachExpiredDeadSessions(now: Date) {
         lock.lock()
         let expiredSessions = deadSince.filter { now.timeIntervalSince($0.value) >= Self.deadRetention }.map { $0.key }
-        let expiredGhosts = ghosts.filter { now.timeIntervalSince($0.value.loadedAt) >= Self.deadRetention }.map { $0.key }
+        let expiredGhosts = ghosts.filter { (_, ghost) in
+            now.timeIntervalSince(ghost.deadAt) >= Self.retentionWindow(for: ghost.record)
+        }.map { $0.key }
         guard !expiredSessions.isEmpty || !expiredGhosts.isEmpty else {
             lock.unlock()
             return
@@ -184,10 +288,15 @@ final class SessionRegistry {
         onSessionsChanged()
     }
 
-    /// SIGHUP + SIGKILL every alive session (shutdown path).
+    /// SIGHUP + SIGKILL every alive local session on shutdown; relay sessions
+    /// are detached only so remote sessions survive a local daemon stop / reboot.
     func terminateAll() {
         for entry in entries() where entry.session.isAlive {
-            entry.session.terminate()
+            if entry.session.backend.isRelay {
+                entry.session.detachRelayForShutdown()
+            } else {
+                entry.session.terminate()
+            }
         }
     }
 
@@ -224,9 +333,11 @@ final class SessionRegistry {
         if dirty { persistNow() }
     }
 
-    /// Writes the registry synchronously.
+    /// Writes the registry synchronously. Retains unexpired ghosts that still
+    /// carry a verified resume record so opening one tab (or an idle daemon
+    /// exit / consecutive restart) never wipes resume metadata for unopened tabs.
     ///
-    /// Lock order: `writeLock` -> `lock` (briefly in `entries()`) ->
+    /// Lock order: `writeLock` -> `lock` (briefly in `entries()` and ghost scan) ->
     /// `DaemonSession.lock` (briefly in `record`) -> `persistLock` (briefly).
     /// `persistLock` is never held while locking any session, eliminating the
     /// AB-BA cycle with `DaemonSession.lock -> markDirty()`.
@@ -238,7 +349,24 @@ final class SessionRegistry {
         let capturedGeneration = persistGeneration
         persistLock.unlock()
 
-        let records = entries().map { $0.session.record }
+        let now = Date()
+        let currentEntries = entries()
+        var records: [SessionRecord] = currentEntries.map { entry in
+            var record = entry.session.record
+            if let died = entry.deadSince {
+                record.deadAt = died
+            }
+            return record
+        }
+        let currentIDs = Set(currentEntries.map(\.id))
+        lock.lock()
+        let retainedGhosts = ghosts.values.filter { ghost in
+            !currentIDs.contains(ghost.record.sessionID)
+                && ghost.record.resume != nil
+                && now.timeIntervalSince(ghost.deadAt) < Self.retentionWindow(for: ghost.record)
+        }.map(\.record)
+        lock.unlock()
+        records.append(contentsOf: retainedGhosts)
         writeRecords(records)
 
         persistLock.lock()

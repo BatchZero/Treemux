@@ -77,8 +77,14 @@ final class DaemonSession {
     private(set) var lastActivityAt: Date
     private(set) var programStatusTracker = ProgramStatusTracker()
     private(set) var latestResumeReport: ProgramResumeReport?
-    /// Trust-evaluated resume command derived from `latestResumeReport`.
-    private(set) var resumeRecord: DaemonResumeRecord?
+    /// Trust-evaluated OSC 7577 resume command (highest priority).
+    private(set) var oscResumeRecord: DaemonResumeRecord?
+    /// Opt-in process-detected resume command (fallback when `oscResumeRecord == nil`).
+    private(set) var detectedResumeRecord: DaemonResumeRecord?
+    /// Effective resume command exposed in `summary` / `record`.
+    var resumeRecord: DaemonResumeRecord? { oscResumeRecord ?? detectedResumeRecord }
+    /// Shared hot-reloading store for `<stateDirectory>/resume-rules.json`.
+    private let rulesStore: ResumeRulesStore
     /// Foreground process group last observed on the PTY (`tcgetpgrp`).
     private var lastForegroundPID: pid_t = 0
     private(set) var exitedAt: Date?
@@ -135,8 +141,18 @@ final class DaemonSession {
     // MARK: - Init
 
     /// Spawns the process immediately; call `start(hooks:)` to begin reading.
-    init(id: UUID, backend: DaemonSpawnBackend, binding: DaemonSessionBinding?, rows: UInt16, cols: UInt16, logMiB: Int, stateDirectory: URL) throws {
+    init(
+        id: UUID,
+        backend: DaemonSpawnBackend,
+        binding: DaemonSessionBinding?,
+        rows: UInt16,
+        cols: UInt16,
+        logMiB: Int,
+        stateDirectory: URL,
+        rulesStore: ResumeRulesStore? = nil
+    ) throws {
         self.relayLogURL = DaemonPaths.serverDirectory(stateDirectory: stateDirectory).appendingPathComponent("relay-\(id.uuidString).log")
+        self.rulesStore = rulesStore ?? ResumeRulesStore(stateDirectory: stateDirectory)
         self.id = id
         self.backend = backend
         self.bindingValue = binding
@@ -475,6 +491,18 @@ final class DaemonSession {
                 self.markExited(code: code)
             }
         }
+    }
+
+    /// Shutdown path for relay sessions: detaches the local ssh relay without
+    /// sending KILL to the remote server so remote sessions survive a local
+    /// daemon stop or machine reboot.
+    func detachRelayForShutdown() {
+        guard isAlive, backend.isRelay else { return }
+        lock.lock()
+        terminateRequested = true
+        lock.unlock()
+        DaemonLog.info("session \(id): detaching relay for local shutdown (remote session stays alive)")
+        currentRelay()?.closeStdin()
     }
 
     // MARK: - Reader thread
@@ -847,6 +875,7 @@ final class DaemonSession {
         var metaChanged = false
         var pendingBroadcasts: [DaemonEventMessage] = []
         var fgEvent: DaemonEventMessage?
+        var changedForegroundPID: pid_t?
         lock.lock()
         if alive {
             ring.append(data)
@@ -856,12 +885,20 @@ final class DaemonSession {
                 if processLive(token, at: now, broadcasts: &pendingBroadcasts) { metaChanged = true }
             }
             flushOutputBufferLocked()
-            fgEvent = observeForegroundLocked()
+            if let observed = observeForegroundLocked() {
+                fgEvent = observed.event
+                changedForegroundPID = observed.pgid
+            }
         }
         let hook = hooks
         lock.unlock()
-        // All external hooks must be invoked strictly outside `lock` to prevent
-        // AB-BA deadlocks with `SessionRegistry` locks.
+        // All external hooks and kernel process queries must run strictly outside
+        // `lock` to prevent AB-BA deadlocks with `SessionRegistry` locks.
+        if let pgid = changedForegroundPID {
+            if updateDetectedResume(forForegroundPID: pgid) {
+                metaChanged = true
+            }
+        }
         if metaChanged { hook?.onMetaChanged(self) }
         for event in pendingBroadcasts { hook?.broadcastEvent(event, nil) }
         if let fgEvent { hook?.broadcastEvent(fgEvent, nil) }
@@ -870,17 +907,87 @@ final class DaemonSession {
     /// `tcgetpgrp` on the PTY master: the process group currently in the
     /// foreground. Emits a `foregroundChanged` event whenever it changes, so
     /// the GUI identifies the running program without polling.
-    private func observeForegroundLocked() -> DaemonEventMessage? {
+    private func observeForegroundLocked() -> (event: DaemonEventMessage, pgid: pid_t)? {
         guard !backend.isRelay, masterFDForForeground >= 0 else { return nil }
         let pgid = tcgetpgrp(masterFDForForeground)
         guard pgid > 0, pgid != lastForegroundPID else { return nil }
         lastForegroundPID = pgid
-        var name: String?
-        name = Platform.processName(pid: pgid)
-        return DaemonEventMessage(
+        let name = Platform.processName(pid: pgid)
+        let event = DaemonEventMessage(
             type: .foregroundChanged, timestamp: Date(), sessionID: id,
             foregroundPID: pgid, foregroundName: name
         )
+        return (event, pgid)
+    }
+
+    /// Re-samples the current foreground process right before daemon shutdown
+    /// so freshly started programs (or newly saved rules) are captured in
+    /// `sessions.json` even without subsequent PTY output.
+    func refreshDetectedResumeNow() {
+        guard !backend.isRelay, isAlive else { return }
+        let fd = masterFDForForeground
+        guard fd >= 0 else { return }
+        let pgid = tcgetpgrp(fd)
+        guard pgid > 0 else { return }
+        _ = updateDetectedResume(forForegroundPID: pgid)
+    }
+
+    /// Evaluates opt-in process-detection rules against `pgid` (outside `lock`
+    /// while querying kernel/procfs). OSC 7577 always takes precedence.
+    /// Returns true if `detectedResumeRecord` changed.
+    private func updateDetectedResume(forForegroundPID pgid: pid_t) -> Bool {
+        guard !backend.isRelay else { return false }
+        lock.lock()
+        let hasOSCResume = oscResumeRecord != nil
+        let sessionCWD = workingDirectory ?? backend.workingDirectory ?? "/"
+        let currentDetected = detectedResumeRecord
+        lock.unlock()
+
+        if hasOSCResume { return false }
+
+        // Returned to the shell itself: clear any previously detected program
+        // so exited programs are not falsely resurrected after reboot.
+        if pgid == pid {
+            guard currentDetected != nil else { return false }
+            lock.lock()
+            detectedResumeRecord = nil
+            lock.unlock()
+            return true
+        }
+
+        let detectRules = rulesStore.load().effectiveDetectRules()
+        guard !detectRules.isEmpty else {
+            guard currentDetected != nil else { return false }
+            lock.lock()
+            detectedResumeRecord = nil
+            lock.unlock()
+            return true
+        }
+
+        var nextRecord: DaemonResumeRecord? = nil
+        if Platform.processMatchesCurrentUser(pid: pgid),
+           let argv = Platform.processArguments(pid: pgid) {
+            let processCWD = Platform.processWorkingDirectory(pid: pgid) ?? sessionCWD
+            if case .accepted(let sanitizedArgv, let cwd) = ProcessDetectEvaluator.evaluate(
+                observedArgv: argv,
+                processCWD: processCWD,
+                rules: detectRules
+            ) {
+                let program = ProgramResumeTrust.basename(sanitizedArgv[0])
+                nextRecord = DaemonResumeRecord(
+                    argv: sanitizedArgv,
+                    workingDirectory: cwd,
+                    app: program.isEmpty ? nil : program,
+                    source: DaemonResumeRecord.sourceDetect
+                )
+            }
+        }
+
+        lock.lock()
+        let changed = detectedResumeRecord != nextRecord
+        detectedResumeRecord = nextRecord
+        lock.unlock()
+        return changed
     }
 
     /// Live decisions for one token. Returns `true` when title / cwd / resume changed.
@@ -1071,17 +1178,23 @@ final class DaemonSession {
         }
         lastResumeTimeByPID[report.pid] = report.time
         latestResumeReport = report.isClear ? nil : report
-        resumeRecord = nil
+        oscResumeRecord = nil
         if !report.isClear {
-            // Trust model (research report B.2 / Rex): whitelist + flag
-            // filtering + directory restriction on top of the MAC check.
+            // Trust model (research report B.2 / Rex): configurable whitelist +
+            // flag filtering + directory restriction on top of the MAC check.
             let processCWD = workingDirectory ?? backend.workingDirectory ?? "/"
-            switch ProgramResumeTrust.evaluate(report, rules: ProgramResumeTrust.builtIn, processCWD: processCWD) {
+            let rules = rulesStore.load().effectiveTrustRules()
+            switch ProgramResumeTrust.evaluate(report, rules: rules, processCWD: processCWD) {
             case .accepted(let argv, let cwd):
                 let program = report.argv.first.map { path -> String in
                     String(path.split(separator: "/").last ?? Substring(path))
                 }
-                resumeRecord = DaemonResumeRecord(argv: argv, workingDirectory: cwd, app: program)
+                oscResumeRecord = DaemonResumeRecord(
+                    argv: argv,
+                    workingDirectory: cwd,
+                    app: program,
+                    source: DaemonResumeRecord.sourceOSC7577
+                )
             case .rejected(let reason):
                 DaemonLog.info("session \(id): resume report rejected by trust rules: \(reason)")
             }

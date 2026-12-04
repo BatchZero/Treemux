@@ -48,7 +48,7 @@ final class DaemonServer {
         var appVersion: String = "dev"
     }
 
-    static let features = ["program-status", "program-resume", "replay-v1", "stop-if-idle"]
+    static let features = ["program-status", "program-resume", "custom-resume-rules", "replay-v1", "stop-if-idle"]
     static let tickInterval: TimeInterval = 30
     /// SESSIONS broadcasts are coalesced and slightly deferred so a request's
     /// reply frame (SPAWNED / SESSIONS / PONG) is always enqueued first.
@@ -359,6 +359,7 @@ final class DaemonServer {
         let currentClients = clients
         stateLock.unlock()
         DaemonLog.info("server exiting: \(reason)")
+        registry.refreshDetectedResumeBeforeShutdown()
         registry.persistNow()
         registry.terminateAll()
         if listenFD >= 0 {
