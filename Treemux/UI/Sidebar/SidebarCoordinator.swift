@@ -380,10 +380,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 return
             }
             let isSelected = selectedRows.contains(row)
-            cell.apply(
-                content: makeCellContent(for: node, isSelected: isSelected),
-                selectionBackground: isSelected ? theme?.raisedColor : nil
-            )
+            cell.apply(content: makeCellContent(for: node, isSelected: isSelected))
         }
     }
 
@@ -896,10 +893,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         let row = outlineView.row(forItem: node)
         let isSelected = row >= 0 && outlineView.selectedRowIndexes.contains(row)
-        cell.apply(
-            content: makeCellContent(for: node, isSelected: isSelected),
-            selectionBackground: isSelected ? theme?.raisedColor : nil
-        )
+        cell.apply(content: makeCellContent(for: node, isSelected: isSelected))
         return cell
     }
 

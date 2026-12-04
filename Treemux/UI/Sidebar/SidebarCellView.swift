@@ -7,20 +7,13 @@ import SwiftUI
 
 /// Hosts a SwiftUI sidebar row inside an NSTableCellView via NSHostingView.
 ///
-/// The row view (`SidebarRowView`) draws the selection and hover faces at
-/// full row width; this cell only carries content and must never show a
-/// background of its own. That is harder than it sounds: an `NSHostingView`
-/// inside a selected `NSTableRowView` paints the platform list-row selection
-/// capsule itself (gray when the row is not emphasized, accent blue when it
-/// is), on macOS 26 regardless of `selectionHighlightStyle`, `.listRowBackground`
-/// and the row view's own drawing, and — if the host is unclipped — a few
-/// points outside its own frame.
-///
-/// So the host is sized to exactly the face (the row inset 2pt vertically by
-/// the row view) and clipped to it: whatever SwiftUI paints stays inside the
-/// face, and a selected row's content carries an opaque background in the
-/// face color so the capsule underneath is invisible. Unselected rows stay
-/// clear for the hover face.
+/// The row view (`SidebarRowView`) draws the full-width selection and hover
+/// faces (including rounded corners, hairline border, top highlight, and
+/// shadow) and suppresses AppKit's lazy `.selection` `NSVisualEffectView`.
+/// This cell must stay completely transparent: painting an opaque fill inside
+/// the inset cell bounds would overwrite the row face's border and top
+/// highlight and create a visible double-layer rectangle inside the selection
+/// card.
 final class SidebarCellView: NSTableCellView {
     private var hostingView: NSHostingView<AnyView>?
 
@@ -34,17 +27,16 @@ final class SidebarCellView: NSTableCellView {
         focusRingType = .none
     }
 
-    /// Wraps row content for table hosting (see the type comment).
-    private static func hosted(_ content: AnyView, selectionBackground: Color?) -> AnyView {
+    /// Wraps row content for table hosting so SwiftUI draws no row background.
+    private static func hosted(_ content: AnyView) -> AnyView {
         AnyView(
             content
                 .listRowBackground(Color.clear)
-                .background(selectionBackground ?? Color.clear)
         )
     }
 
-    func apply(content: AnyView, selectionBackground: Color? = nil) {
-        let content = Self.hosted(content, selectionBackground: selectionBackground)
+    func apply(content: AnyView) {
+        let content = Self.hosted(content)
         if let hostingView {
             hostingView.rootView = content
         } else {
