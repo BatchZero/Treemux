@@ -56,16 +56,49 @@ struct ParsedCSI: Equatable, Sendable {
     var final: UInt8
 
     /// Parameters split on `;`; empty parameters are `nil`, defaults are not applied.
+    /// Parses ASCII decimal digits directly without per-slice String allocations.
     var numbers: [Int?] {
         guard !parameters.isEmpty else { return [] }
-        return parameters.split(separator: 0x3B, omittingEmptySubsequences: false).map { slice in
-            Int(String(decoding: slice, as: UTF8.self))
+        var result: [Int?] = []
+        var value = 0
+        var hasDigits = false
+        var invalid = false
+        for byte in parameters {
+            if byte == 0x3B { // ';'
+                result.append((hasDigits && !invalid) ? value : nil)
+                value = 0
+                hasDigits = false
+                invalid = false
+            } else if byte >= 0x30 && byte <= 0x39 {
+                let digit = Int(byte - 0x30)
+                if value <= (Int.max - digit) / 10 {
+                    value = value * 10 + digit
+                } else {
+                    invalid = true
+                }
+                hasDigits = true
+            } else {
+                invalid = true
+            }
         }
+        result.append((hasDigits && !invalid) ? value : nil)
+        return result
     }
 
     /// First numeric parameter (`nil` when absent or empty).
     var firstNumber: Int? {
-        numbers.first.flatMap { $0 }
+        guard !parameters.isEmpty else { return nil }
+        var value = 0
+        var hasDigits = false
+        for byte in parameters {
+            if byte == 0x3B { break }
+            guard byte >= 0x30 && byte <= 0x39 else { return nil }
+            let digit = Int(byte - 0x30)
+            guard value <= (Int.max - digit) / 10 else { return nil }
+            value = value * 10 + digit
+            hasDigits = true
+        }
+        return hasDigits ? value : nil
     }
 }
 
@@ -123,43 +156,69 @@ struct ReplayFilter: Sendable {
     // MARK: - CSI
 
     private mutating func processCSI(_ token: ControlSequenceToken) -> [ReplayDecision] {
-        if let csi = Self.parseCSI(token.raw) {
-            if let checkpoint = Self.checkpoint(for: csi) {
+        let raw = token.raw
+        guard raw.count >= 3 else { return [.replay(raw)] }
+        // Fast path: check the final byte before allocating/parsing `ParsedCSI`.
+        // >95% of terminal CSI traffic (SGR color `m`, cursor movement, erase)
+        // cannot be a checkpoint (`h/l/J/H/f`) or a query (`c/n/q/t/p/u`).
+        let finalByte = raw[raw.index(before: raw.endIndex)]
+        let couldBeCheckpoint = finalByte == 0x68 || finalByte == 0x6C
+            || finalByte == 0x4A || finalByte == 0x48 || finalByte == 0x66
+        let couldBeQuery = isReplay && (
+            finalByte == 0x63 || finalByte == 0x6E || finalByte == 0x71
+            || finalByte == 0x74 || finalByte == 0x70 || finalByte == 0x75
+        )
+        guard couldBeCheckpoint || couldBeQuery else {
+            return [.replay(raw)]
+        }
+
+        if let csi = Self.parseCSI(raw) {
+            if couldBeCheckpoint, let checkpoint = Self.checkpoint(for: csi) {
                 record(checkpoint)
             }
-            if isReplay, Self.isQuery(csi) {
+            if couldBeQuery, Self.isQuery(csi) {
                 return [.drop]
             }
         }
-        return [.replay(token.raw)]
+        return [.replay(raw)]
     }
 
     /// `ESC [ … final` → components, or `nil` when `raw` is not a CSI.
     static func parseCSI(_ raw: Data) -> ParsedCSI? {
-        let bytes = [UInt8](raw)
-        guard bytes.count >= 3, bytes[0] == 0x1B, bytes[1] == 0x5B else { return nil }
-        let final = bytes[bytes.count - 1]
-        var index = 2
-        var marker: UInt8?
-        if (0x3C...0x3F).contains(bytes[index]) {
-            marker = bytes[index]
-            index += 1
+        raw.withUnsafeBytes { bytes -> ParsedCSI? in
+            let count = bytes.count
+            guard count >= 3, bytes[0] == 0x1B, bytes[1] == 0x5B else { return nil }
+            let final = bytes[count - 1]
+            var index = 2
+            var marker: UInt8?
+            let first = bytes[index]
+            if first >= 0x3C && first <= 0x3F {
+                marker = first
+                index += 1
+            }
+            var parameters: [UInt8] = []
+            while index < count - 1 {
+                let b = bytes[index]
+                guard b >= 0x30 && b <= 0x3F else { break }
+                parameters.append(b)
+                index += 1
+            }
+            var intermediates: [UInt8] = []
+            while index < count - 1 {
+                let b = bytes[index]
+                guard b >= 0x20 && b <= 0x2F else { break }
+                intermediates.append(b)
+                index += 1
+            }
+            // Anything unexpected before the final byte (embedded C0, 8-bit garbage) stays with the parameters.
+            if index < count - 1 {
+                while index < count - 1 {
+                    parameters.append(bytes[index])
+                    index += 1
+                }
+            }
+            return ParsedCSI(marker: marker, parameters: parameters, intermediates: intermediates, final: final)
         }
-        var parameters: [UInt8] = []
-        while index < bytes.count - 1, (0x30...0x3F).contains(bytes[index]) {
-            parameters.append(bytes[index])
-            index += 1
-        }
-        var intermediates: [UInt8] = []
-        while index < bytes.count - 1, (0x20...0x2F).contains(bytes[index]) {
-            intermediates.append(bytes[index])
-            index += 1
-        }
-        // Anything unexpected before the final byte (embedded C0, 8-bit garbage) stays with the parameters.
-        if index < bytes.count - 1 {
-            parameters.append(contentsOf: bytes[index..<(bytes.count - 1)])
-        }
-        return ParsedCSI(marker: marker, parameters: parameters, intermediates: intermediates, final: final)
     }
 
     /// Checkpoints (recorded in both modes):
@@ -421,7 +480,7 @@ struct ReplayFilter: Sendable {
     /// OSC 4/10/11/12/… with a `?` in any slot is a color query.
     static func isColorQuery(_ payload: Data) -> Bool {
         payload.split(separator: 0x3B, omittingEmptySubsequences: false)
-            .contains { $0 == Data([0x3F]) }
+            .contains { $0.count == 1 && $0[$0.startIndex] == 0x3F }
     }
 
     /// DCS queries: XTGETTCAP (`DCS + q …`), DECRQSS (`DCS $ q …`) and kitty graphics queries.

@@ -342,11 +342,7 @@ actor SFTPService {
                     detail: "chunk read failed at \(path)"
                 )
             }
-            let cleaned = result.output
-                .replacingOccurrences(of: "\n", with: "")
-                .replacingOccurrences(of: "\r", with: "")
-                .replacingOccurrences(of: " ", with: "")
-            guard let data = Data(base64Encoded: cleaned) else {
+            guard let data = Data(base64Encoded: result.output, options: .ignoreUnknownCharacters) else {
                 throw SFTPServiceError.commandFailed("base64 decode failed for \(path)")
             }
             return data
@@ -1311,22 +1307,17 @@ actor SFTPService {
     ) -> [String: [SFTPRichEntry]] {
         let normalizedRoot = root.hasSuffix("/") ? String(root.dropLast()) : root
         var grouped: [String: [SFTPRichEntry]] = [:]
-        // Hoisted out of the per-line loop: `DateFormatter` init + locale setup
-        // is expensive, and the bulk listing parses one line per remote entry.
-        // Allocating a formatter per line turned large remote trees into a
-        // multi-second parse stall. Reused across lines; only the BSD branch
-        // touches it, and parsing is serialized on the SFTPService actor.
-        let bsdFormatter = Self.makeBSDDateFormatter()
+        // Lazily initialized: GNU/Linux epoch listings never need a DateFormatter.
+        var bsdFormatter: DateFormatter?
 
-        for line in output.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+        for rawLine in output.split(separator: "\n", omittingEmptySubsequences: true) {
+            let trimmed = rawLine.drop(while: { $0 == " " || $0 == "\t" })
             if trimmed.isEmpty || trimmed.hasPrefix("total ") { continue }
 
-            let tokens = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            let tokens = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard tokens.count >= 7 else { continue }
 
-            let perms = tokens[0]
-            guard let typeChar = perms.first else { continue }
+            guard let typeChar = tokens[0].first else { continue }
             let baseKind: SFTPRichEntry.Kind
             switch typeChar {
             case "d": baseKind = .directory
@@ -1342,14 +1333,24 @@ actor SFTPService {
                 mtime = Date(timeIntervalSince1970: TimeInterval(epoch))
                 nameStartIdx = 6
             } else if tokens.count >= 10 {
+                let formatter = bsdFormatter ?? {
+                    let f = Self.makeBSDDateFormatter()
+                    bsdFormatter = f
+                    return f
+                }()
                 let stamp = "\(tokens[5]) \(tokens[6]) \(tokens[7]) \(tokens[8])"
-                mtime = bsdFormatter.date(from: stamp)
+                mtime = formatter.date(from: stamp)
                 nameStartIdx = 9
             } else {
                 continue
             }
 
-            let rest = tokens[nameStartIdx...].joined(separator: " ")
+            let rest: String
+            if nameStartIdx + 1 == tokens.count {
+                rest = String(tokens[nameStartIdx])
+            } else {
+                rest = tokens[nameStartIdx...].joined(separator: " ")
+            }
             let (relName, linkTarget): (String, String?) = {
                 if case .symlink = baseKind, let arrow = rest.range(of: " -> ") {
                     return (String(rest[..<arrow.lowerBound]), String(rest[arrow.upperBound...]))
@@ -1357,13 +1358,19 @@ actor SFTPService {
                 return (rest, nil)
             }()
 
-            var rel = relName
-            if rel.hasPrefix("./") { rel.removeFirst(2) }
-            if rel.isEmpty || rel == "." || rel == ".." { continue }
+            let relSlice: Substring = relName.hasPrefix("./") ? relName.dropFirst(2) : Substring(relName)
+            if relSlice.isEmpty || relSlice == "." || relSlice == ".." { continue }
 
-            let absolutePath = normalizedRoot + "/" + rel
-            let name = (absolutePath as NSString).lastPathComponent
-            let parent = (absolutePath as NSString).deletingLastPathComponent
+            let absolutePath = normalizedRoot + "/" + relSlice
+            let name: String
+            let parent: String
+            if let slash = absolutePath.lastIndex(of: "/") {
+                name = String(absolutePath[absolutePath.index(after: slash)...])
+                parent = slash == absolutePath.startIndex ? "/" : String(absolutePath[..<slash])
+            } else {
+                name = absolutePath
+                parent = ""
+            }
 
             let kind: SFTPRichEntry.Kind = {
                 if case .symlink = baseKind { return .symlink(target: linkTarget) }
@@ -1629,11 +1636,7 @@ actor SFTPService {
             throw SFTPServiceError.commandFailed("cat failed at \(path)")
         }
 
-        // Strip whitespace before decoding (base64 utility wraps lines).
-        let cleaned = result.output.replacingOccurrences(of: "\n", with: "")
-            .replacingOccurrences(of: "\r", with: "")
-            .replacingOccurrences(of: " ", with: "")
-        guard let data = Data(base64Encoded: cleaned) else {
+        guard let data = Data(base64Encoded: result.output, options: .ignoreUnknownCharacters) else {
             throw SFTPServiceError.commandFailed("base64 decode failed for \(path)")
         }
         return data
@@ -1669,10 +1672,7 @@ actor SFTPService {
         guard result.exitCode == 0 else {
             throw SFTPServiceError.commandFailed("head failed at \(path)")
         }
-        let cleaned = result.output.replacingOccurrences(of: "\n", with: "")
-            .replacingOccurrences(of: "\r", with: "")
-            .replacingOccurrences(of: " ", with: "")
-        guard let data = Data(base64Encoded: cleaned) else {
+        guard let data = Data(base64Encoded: result.output, options: .ignoreUnknownCharacters) else {
             throw SFTPServiceError.commandFailed("base64 decode failed for \(path)")
         }
         return data

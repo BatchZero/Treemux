@@ -52,23 +52,32 @@ enum TitleNormalizer {
     /// Parses tmux's `set-titles` format `S:W:program - "title"`. Only succeeds when
     /// `W` is an integer and both the ` - ` separator and the trailing quotes are present.
     static func parseTmuxTitle(_ raw: String) -> TmuxTitle? {
-        guard let firstColon = raw.firstIndex(of: ":") else { return nil }
-        let session = String(raw[raw.startIndex..<firstColon])
+        // Scan UTF-8 bytes directly so non-tmux titles (the 99% common case)
+        // bail out without Swift grapheme-cluster iteration.
+        let utf8 = raw.utf8
+        guard let firstColon = utf8.firstIndex(of: 0x3A) else { return nil } // ':'
+        let afterSession = utf8.index(after: firstColon)
+        guard let secondColon = utf8[afterSession...].firstIndex(of: 0x3A) else { return nil }
+        guard let window = Int(raw[afterSession..<secondColon]) else { return nil }
 
-        let afterSession = raw.index(after: firstColon)
-        guard let secondColon = raw[afterSession...].firstIndex(of: ":") else { return nil }
-        let windowText = String(raw[afterSession..<secondColon])
-        guard let window = Int(windowText) else { return nil }
-
-        let rest = String(raw[raw.index(after: secondColon)...])
+        let rest = raw[utf8.index(after: secondColon)...]
         guard let separator = rest.range(of: " - ") else { return nil }
         let program = rest[rest.startIndex..<separator.lowerBound].trimmingCharacters(in: .whitespaces)
         guard !program.isEmpty else { return nil }
 
         let quoted = rest[separator.upperBound...]
-        guard quoted.count >= 2, quoted.hasPrefix("\""), quoted.hasSuffix("\"") else { return nil }
-        let inner = quoted.dropFirst().dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
-        return TmuxTitle(session: session, window: window, program: program, title: inner)
+        let quotedUTF8 = quoted.utf8
+        guard quotedUTF8.count >= 2,
+              quotedUTF8.first == 0x22, quotedUTF8.last == 0x22 else { return nil } // '"'
+        let innerStart = quotedUTF8.index(after: quotedUTF8.startIndex)
+        let innerEnd = quotedUTF8.index(before: quotedUTF8.endIndex)
+        let inner = quoted[innerStart..<innerEnd].trimmingCharacters(in: .whitespacesAndNewlines)
+        return TmuxTitle(
+            session: String(raw[raw.startIndex..<firstColon]),
+            window: window,
+            program: program,
+            title: inner
+        )
     }
 
     /// Classifies a raw OSC 0/2 title into `(tool, state)`.

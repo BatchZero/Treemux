@@ -110,7 +110,7 @@ struct WorktreeSessionStateRecord: Codable {
 }
 
 /// Persisted state for a single tab inside a worktree session.
-struct WorkspaceTabStateRecord: Codable, Identifiable {
+struct WorkspaceTabStateRecord: Codable, Identifiable, Equatable {
     let id: UUID
     var title: String
     var isManuallyNamed: Bool
@@ -193,7 +193,7 @@ struct WorkspaceTabStateRecord: Codable, Identifiable {
 }
 
 /// A snapshot of a single pane for serialization.
-struct PaneSnapshot: Codable {
+struct PaneSnapshot: Codable, Equatable {
     let id: UUID
     let backend: SessionBackendConfiguration
     let workingDirectory: String?
@@ -1238,7 +1238,8 @@ final class WorkspaceModel: Identifiable {
     private func saveTabState(tabID: UUID, worktreePath: String) {
         var state = tabState(forWorktreePathReadOnly: worktreePath)
         guard let index = state.tabs.firstIndex(where: { $0.id == tabID }),
-              let record = currentTabRecord(tabID: tabID, worktreePath: worktreePath, state: state) else { return }
+              let record = currentTabRecord(at: index, worktreePath: worktreePath, state: state) else { return }
+        guard state.tabs[index] != record else { return }
         state.tabs[index] = record
 
         if worktreePath == activeWorktreePath {
@@ -1251,13 +1252,12 @@ final class WorkspaceModel: Identifiable {
     /// The tab as it is right now: the controller's layout and pane snapshots
     /// under the title the tab already had. Nil for tabs without a live
     /// controller (never displayed in this launch).
-    private func currentTabRecord(tabID: UUID, worktreePath: String, state: (tabs: [WorkspaceTabStateRecord], activeTabID: UUID?)) -> WorkspaceTabStateRecord? {
-        guard let index = state.tabs.firstIndex(where: { $0.id == tabID }) else { return nil }
+    private func currentTabRecord(at index: Int, worktreePath: String, state: (tabs: [WorkspaceTabStateRecord], activeTabID: UUID?)) -> WorkspaceTabStateRecord? {
         let existingTab = state.tabs[index]
         guard existingTab.kind == .terminal,
-              let ctrl = tabControllers[worktreePath]?[tabID] else { return nil }
+              let ctrl = tabControllers[worktreePath]?[existingTab.id] else { return nil }
         return WorkspaceTabStateRecord(
-            id: tabID,
+            id: existingTab.id,
             title: suggestedTitle(for: ctrl, existingTab: existingTab),
             isManuallyNamed: existingTab.isManuallyNamed,
             kind: .terminal,
@@ -1269,12 +1269,38 @@ final class WorkspaceModel: Identifiable {
         )
     }
 
-    /// Snapshots every instantiated terminal controller before persistence so
-    /// inactive detached worktrees cannot retain newer runtime-only state.
+    /// Snapshots every instantiated terminal controller before persistence in a
+    /// single O(T) pass per worktree, avoiding O(T^2) scans and skipping
+    /// `@Observable var tabs` writes when nothing changed.
     private func saveAllTabStates() {
-        for (worktreePath, controllers) in tabControllers {
-            for tabID in controllers.keys {
-                saveTabState(tabID: tabID, worktreePath: worktreePath)
+        for (worktreePath, controllers) in tabControllers where !controllers.isEmpty {
+            var state = tabState(forWorktreePathReadOnly: worktreePath)
+            var mutated = false
+            for index in state.tabs.indices {
+                let existingTab = state.tabs[index]
+                guard existingTab.kind == .terminal,
+                      let ctrl = controllers[existingTab.id] else { continue }
+                let updated = WorkspaceTabStateRecord(
+                    id: existingTab.id,
+                    title: suggestedTitle(for: ctrl, existingTab: existingTab),
+                    isManuallyNamed: existingTab.isManuallyNamed,
+                    kind: .terminal,
+                    layout: ctrl.layout,
+                    panes: ctrl.sessionSnapshots(),
+                    focusedPaneID: ctrl.focusedPaneID,
+                    zoomedPaneID: ctrl.zoomedPaneID,
+                    fileBrowserState: nil
+                )
+                if updated != existingTab {
+                    state.tabs[index] = updated
+                    mutated = true
+                }
+            }
+            guard mutated else { continue }
+            if worktreePath == activeWorktreePath {
+                tabs = state.tabs
+            } else {
+                worktreeTabStates[worktreePath] = state
             }
         }
     }
@@ -1438,8 +1464,8 @@ final class WorkspaceModel: Identifiable {
     private func holdForReopen(tabID: UUID, worktreePath: String, closedPaneID: UUID?, held: Set<UUID>) -> Set<UUID> {
         let state = tabState(forWorktreePathReadOnly: worktreePath)
         guard !held.isEmpty, ClosedPaneHistory.shared.isHoldingEnabled,
-              let tab = currentTabRecord(tabID: tabID, worktreePath: worktreePath, state: state),
-              let tabIndex = state.tabs.firstIndex(where: { $0.id == tabID }) else {
+              let tabIndex = state.tabs.firstIndex(where: { $0.id == tabID }),
+              let tab = currentTabRecord(at: tabIndex, worktreePath: worktreePath, state: state) else {
             return []
         }
         let record = ClosedTabRecord(

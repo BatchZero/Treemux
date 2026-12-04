@@ -117,9 +117,22 @@ final class AgentActivityCoordinator {
     }
 
     private func refreshUnreadCount() {
-        let count = sessions.values.compactMap(\.session).filter {
-            $0.activity.hasUnreadAttention || $0.activity.bellPending
-        }.count
+        var count = 0
+        var deadKeys: [UUID]?
+        for (id, box) in sessions {
+            guard let session = box.session else {
+                if deadKeys == nil { deadKeys = [id] } else { deadKeys?.append(id) }
+                continue
+            }
+            if session.activity.hasUnreadAttention || session.activity.bellPending {
+                count += 1
+            }
+        }
+        if let deadKeys {
+            for id in deadKeys {
+                sessions.removeValue(forKey: id)
+            }
+        }
         guard count != unreadCount else { return }
         unreadCount = count
         applyDockBadge()

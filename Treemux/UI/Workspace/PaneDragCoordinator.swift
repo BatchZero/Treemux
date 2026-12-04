@@ -101,6 +101,10 @@ enum PaneDragDestination: Equatable {
 @Observable
 final class PaneDragCoordinator {
     private(set) var activeSession: PaneDragSession?
+    /// Live pointer position tracked separately from `activeSession` so
+    /// 60–120 Hz mouse moves only invalidate `PaneDragOverlayView` instead of
+    /// every `PaneHostView` observing `isDraggingPane(_:)`.
+    private(set) var pointerLocation: CGPoint = .zero
     private(set) var destination: PaneDragDestination?
 
     /// Non-observed geometry registrations updated via `onGeometryChange` so
@@ -155,6 +159,7 @@ final class PaneDragCoordinator {
             tool: tool,
             pointerLocation: location
         )
+        pointerLocation = location
         destination = nil
         installSafetyMonitors()
         if !pushedClosedHandCursor {
@@ -168,9 +173,10 @@ final class PaneDragCoordinator {
         layout: SessionLayoutNode,
         canDetachToNewTab: Bool
     ) {
-        guard !isCancelledForCurrentGesture, var session = activeSession else { return }
-        session.pointerLocation = location
-        activeSession = session
+        guard !isCancelledForCurrentGesture, let session = activeSession else { return }
+        if pointerLocation != location {
+            pointerLocation = location
+        }
 
         let nextDestination = resolveDestination(
             at: location,
@@ -185,7 +191,8 @@ final class PaneDragCoordinator {
 
     func endDrag(commit: (PaneDragSession, PaneDragDestination) -> Void) {
         let wasCancelled = isCancelledForCurrentGesture
-        let session = activeSession
+        var session = activeSession
+        session?.pointerLocation = pointerLocation
         let dest = destination
         clearDragState()
         guard !wasCancelled, let session, let dest else { return }
@@ -357,8 +364,8 @@ struct PaneDragOverlayView: View {
             if let session = coordinator.activeSession {
                 dragGhostPill(session: session, destination: coordinator.destination)
                     .position(
-                        x: session.pointerLocation.x,
-                        y: session.pointerLocation.y + 22
+                        x: coordinator.pointerLocation.x,
+                        y: coordinator.pointerLocation.y + 22
                     )
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }

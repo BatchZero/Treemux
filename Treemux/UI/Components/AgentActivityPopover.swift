@@ -48,33 +48,24 @@ struct AgentActivityPopover: View {
     @Environment(ThemeManager.self) private var theme
     let onReveal: (UUID) -> Void
 
-    /// Reading `activityRevision` inside `body` keeps the list live: the
-    /// coordinator bumps it on every status mutation of any pane.
-    private var entries: [AgentActivityCoordinator.Entry] {
-        let coordinator = AgentActivityCoordinator.shared
-        _ = coordinator.activityRevision
-        return coordinator.entries()
-    }
-
-    private var attentionEntries: [AgentActivityCoordinator.Entry] {
-        entries.filter { $0.status?.state == .blocked || $0.status?.state == .error || $0.bellPending }
-    }
-
-    private var workingEntries: [AgentActivityCoordinator.Entry] {
-        entries.filter { $0.status?.state == .working && !$0.bellPending }
-    }
-
-    private var recentEntries: [AgentActivityCoordinator.Entry] {
-        let prioritized = Set(attentionEntries.map(\.id) + workingEntries.map(\.id))
-        return entries.filter { !prioritized.contains($0.id) }
-    }
-
     var body: some View {
-        let items = entries
-        let attention = attentionEntries
-        let working = workingEntries
-        let recent = recentEntries
-        VStack(alignment: .leading, spacing: 0) {
+        let coordinator = AgentActivityCoordinator.shared
+        let _ = coordinator.activityRevision
+        // Fetch once per body pass and partition in a single O(N) sweep (was 6× `entries()`).
+        let items = coordinator.entries()
+        var attention: [AgentActivityCoordinator.Entry] = []
+        var working: [AgentActivityCoordinator.Entry] = []
+        var recent: [AgentActivityCoordinator.Entry] = []
+        for entry in items {
+            if entry.status?.state == .blocked || entry.status?.state == .error || entry.bellPending {
+                attention.append(entry)
+            } else if entry.status?.state == .working {
+                working.append(entry)
+            } else {
+                recent.append(entry)
+            }
+        }
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Agent Activity")
                     .font(DesignFonts.sectionTitle)

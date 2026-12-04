@@ -8,7 +8,7 @@ import SwiftUI
 // MARK: - Activity Indicator State
 
 /// Activity indicator for sidebar icons.
-enum SidebarIconActivityIndicator: Equatable {
+enum SidebarIconActivityIndicator: Hashable {
     case none
     case working   // Static dot — terminal sessions are running
     /// Unviewed agent attention (blocked / error / done). Overrides `.working`

@@ -111,23 +111,30 @@ enum DaemonFrameCodec {
     /// A thrown error means the byte stream is corrupt. Nothing is consumed in that case, so
     /// repeated feeds keep failing until `reset()` is called or the connection is dropped.
     struct Decoder: Sendable {
+        private var storage = Data()
+        private var storageOffset = 0
+
         /// Bytes received but not yet decoded as complete frames.
-        private(set) var buffer = Data()
+        var buffer: Data {
+            if storageOffset == 0 { return storage }
+            return storage.subdata(in: storageOffset..<storage.endIndex)
+        }
 
         init() {}
 
         /// Appends a chunk and returns every frame that became complete.
         mutating func feed(_ chunk: Data) throws -> [DaemonFrame] {
             if !chunk.isEmpty {
-                buffer.append(chunk)
+                storage.append(chunk)
             }
             var frames: [DaemonFrame] = []
-            var cursor = buffer.startIndex
+            var cursor = storageOffset
+            let end = storage.endIndex
             while true {
-                let available = buffer.endIndex - cursor
+                let available = end - cursor
                 guard available >= DaemonFrameCodec.headerSize else { break }
-                let length = Int(DaemonFrameCodec.readLength(buffer, at: cursor))
-                let typeByte = buffer[cursor + 4]
+                let length = Int(DaemonFrameCodec.readLength(storage, at: cursor))
+                let typeByte = storage[cursor + 4]
                 guard length <= DaemonProtocol.maxPayloadSize else {
                     throw DaemonFrameError.oversized(length)
                 }
@@ -136,14 +143,21 @@ enum DaemonFrameCodec {
                 }
                 guard available - DaemonFrameCodec.headerSize >= length else { break }
                 let payloadStart = cursor + DaemonFrameCodec.headerSize
-                frames.append(DaemonFrame(type: type, payload: buffer.subdata(in: payloadStart..<(payloadStart + length))))
+                frames.append(DaemonFrame(type: type, payload: storage.subdata(in: payloadStart..<(payloadStart + length))))
                 cursor += DaemonFrameCodec.headerSize + length
             }
-            if cursor > buffer.startIndex {
-                if cursor == buffer.endIndex {
-                    buffer.removeAll(keepingCapacity: true)
+            if cursor > storageOffset {
+                if cursor == end {
+                    storage.removeAll(keepingCapacity: true)
+                    storageOffset = 0
                 } else {
-                    buffer.removeFirst(cursor - buffer.startIndex)
+                    storageOffset = cursor
+                    // Amortized compaction: only shift once consumed prefix is
+                    // at least half of storage and >= 64 KiB.
+                    if storageOffset >= 65_536 && storageOffset * 2 >= storage.count {
+                        storage.removeSubrange(storage.startIndex..<storageOffset)
+                        storageOffset = 0
+                    }
                 }
             }
             return frames
@@ -151,7 +165,7 @@ enum DaemonFrameCodec {
 
         /// Call at end of stream. Throws `.truncated` when a partial frame is still buffered.
         mutating func finish() throws {
-            guard buffer.isEmpty else {
+            guard storageOffset >= storage.endIndex else {
                 reset()
                 throw DaemonFrameError.truncated
             }
@@ -159,7 +173,8 @@ enum DaemonFrameCodec {
 
         /// Drops any buffered partial frame.
         mutating func reset() {
-            buffer.removeAll(keepingCapacity: false)
+            storage.removeAll(keepingCapacity: false)
+            storageOffset = 0
         }
     }
 

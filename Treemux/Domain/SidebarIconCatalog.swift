@@ -98,21 +98,7 @@ extension SidebarItemIcon {
     }
 
     static func randomRepository(avoiding existingIcons: [SidebarItemIcon]) -> SidebarItemIcon {
-        let usage = SidebarIconCatalog.RepositoryUsage(existingIcons: existingIcons)
-        let candidates = SidebarIconCatalog.repositoryCandidates.shuffled()
-        let scored = candidates.map { icon in
-            (icon, SidebarIconCatalog.repositoryScore(for: icon, usage: usage, preferences: nil))
-        }
-
-        guard let bestScore = scored.map(\.1).max() else {
-            return SidebarItemIcon(symbolName: "arrow.triangle.branch", palette: .blue)
-        }
-
-        let bestCandidates = scored
-            .filter { $0.1 == bestScore }
-            .map(\.0)
-
-        return bestCandidates.randomElement() ?? SidebarItemIcon(symbolName: "arrow.triangle.branch", palette: .blue)
+        SidebarIconScorer.randomBestRepositoryIcon(avoiding: existingIcons)
     }
 
     /// Picks the best repository icon for `preferredSeed`, steering away from

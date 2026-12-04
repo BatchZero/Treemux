@@ -63,9 +63,16 @@ struct MainWindowView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .named(WindowChromeSpace.name)).minX
+                let rawMinX = proxy.frame(in: .named(WindowChromeSpace.name)).minX
+                // Both `collapsedProgress` and `detailTopBarLeadingInset` clamp
+                // identically once `detailMinX >= trailingX`, so capping here avoids
+                // 60–120 Hz full-window body re-evaluations while resizing the open sidebar.
+                let clampX = WindowChromeLayoutMath.collapsedChromeTrailingX(leadingInset: leadingInset)
+                return min(rawMinX, clampX)
             } action: { _, minX in
-                detailMinX = minX
+                if detailMinX != minX {
+                    detailMinX = minX
+                }
             }
             .environment(\.isSidebarCollapsed, columnVisibility == .detailOnly)
             .environment(\.detailTopBarLeadingInset, detailTopBarLeadingInset)

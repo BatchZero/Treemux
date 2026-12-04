@@ -19,19 +19,36 @@ import SwiftUI
 /// SwiftUI view bodies. Only the shared query cache needs its own lock.
 final class TreeSitterCodeHighlighter {
 
+    private static let languageAliases: [String: String] = [
+        "py": "python", "js": "javascript", "ts": "typescript",
+        "rs": "rust", "sh": "bash", "shell": "bash", "yml": "yaml",
+        "objc": "objc", "c++": "cpp", "cs": "c-sharp", "rb": "ruby"
+    ]
+
+    /// Precomputed O(1) map from lowercased tsName and file extensions to `CodeLanguage`.
+    private static let languageLookup: [String: CodeLanguage] = {
+        var map: [String: CodeLanguage] = [:]
+        // Preserve `CodeLanguage.allLanguages.first` precedence: first matching entry wins.
+        for lang in CodeLanguage.allLanguages {
+            let tsKey = lang.tsName.lowercased()
+            if map[tsKey] == nil { map[tsKey] = lang }
+            for ext in lang.extensions where map[ext] == nil {
+                map[ext] = lang
+            }
+        }
+        return map
+    }()
+
     /// Maps a markdown code-fence info string to a CodeLanguage, handling common aliases.
     static func language(named name: String?) -> CodeLanguage? {
         guard let raw = name?.lowercased(), !raw.isEmpty else { return nil }
-        let alias: [String: String] = [
-            "py": "python", "js": "javascript", "ts": "typescript",
-            "rs": "rust", "sh": "bash", "shell": "bash", "yml": "yaml",
-            "objc": "objc", "c++": "cpp", "cs": "c-sharp", "rb": "ruby"
-        ]
-        let resolved = alias[raw] ?? raw
-        return CodeLanguage.allLanguages.first {
-            $0.tsName.lowercased() == resolved || $0.extensions.contains(resolved)
-        }
+        let resolved = languageAliases[raw] ?? raw
+        return languageLookup[resolved]
     }
+
+    /// Reusable C tree-sitter parser (main-thread-only highlighter) to avoid
+    /// allocating and destroying a parser on every highlight cache miss.
+    private let parser = Parser()
 
     /// Capture → color table built from the active theme (injected at construction).
     private let captureColors: [String: Color]
@@ -111,7 +128,6 @@ final class TreeSitterCodeHighlighter {
             return attributed
         }
 
-        let parser = Parser()
         do {
             try parser.setLanguage(tsLanguage)
         } catch {
@@ -169,17 +185,34 @@ final class TreeSitterCodeHighlighter {
         in text: String,
         attributed: AttributedString
     ) -> [Int: AttributedString.Index] {
-        var wanted = Set(offsets)
-        var boundaries: [Int: AttributedString.Index] = [:]
-        boundaries.reserveCapacity(wanted.count)
+        guard !offsets.isEmpty else { return [:] }
+        // Sort unique target offsets once so the linear walk does simple
+        // integer comparisons instead of hashing into a `Set` on every character.
+        let sorted = offsets.sorted()
+        var uniqueOffsets: [Int] = []
+        uniqueOffsets.reserveCapacity(sorted.count)
+        for value in sorted where uniqueOffsets.last != value {
+            uniqueOffsets.append(value)
+        }
 
+        var boundaries: [Int: AttributedString.Index] = [:]
+        boundaries.reserveCapacity(uniqueOffsets.count)
+
+        var targetIndex = 0
         var offset = 0
         var textIndex = text.startIndex
         var attributedIndex = attributed.startIndex
-        while true {
-            if let removed = wanted.remove(offset) {
-                boundaries[offset] = attributedIndex
-                if wanted.isEmpty { break }
+        while targetIndex < uniqueOffsets.count {
+            let target = uniqueOffsets[targetIndex]
+            if offset == target {
+                boundaries[target] = attributedIndex
+                targetIndex += 1
+                continue
+            }
+            if offset > target {
+                // Requested offset fell inside an extended grapheme cluster: skip it.
+                targetIndex += 1
+                continue
             }
             guard textIndex < text.endIndex else { break }
             let character = text[textIndex]

@@ -44,10 +44,23 @@ struct RingByteBuffer: Sendable {
         self.capacity = max(0, capacity)
     }
 
+    /// Target slab size for coalescing small interactive PTY writes so 16 MiB
+    /// of small chunks stays ~256 slabs instead of hundreds of thousands of Data objects.
+    private static let coalescingSlabSize = 64 * 1024
+
     /// Appends bytes, dropping the oldest ones once `capacity` is exceeded.
     mutating func append(_ data: Data) {
         guard !data.isEmpty, capacity > 0 else { return }
-        chunks.append(data)
+        // Coalesce small appends into the tail slab when it has room and is not
+        // pinned by `head` exceeding capacity.
+        let tailIndex = chunks.count - 1
+        if tailIndex >= head,
+           chunks[tailIndex].count + data.count <= Self.coalescingSlabSize,
+           chunks[tailIndex].count + data.count <= capacity {
+            chunks[tailIndex].append(data)
+        } else {
+            chunks.append(data)
+        }
         count += data.count
         totalAppended += UInt64(data.count)
 

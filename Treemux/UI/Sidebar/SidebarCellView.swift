@@ -16,6 +16,9 @@ import SwiftUI
 /// card.
 final class SidebarCellView: NSTableCellView {
     private var hostingView: NSHostingView<AnyView>?
+    /// Signature of the last applied cell content; skips `hostingView.rootView`
+    /// reassignment when a row's visual inputs are unchanged.
+    private var lastRenderKey: AnyHashable?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -35,7 +38,11 @@ final class SidebarCellView: NSTableCellView {
         )
     }
 
-    func apply(content: AnyView) {
+    func apply(content: AnyView, renderKey: AnyHashable? = nil) {
+        if let renderKey, renderKey == lastRenderKey, hostingView != nil {
+            return
+        }
+        lastRenderKey = renderKey
         let content = Self.hosted(content)
         if let hostingView {
             hostingView.rootView = content
@@ -57,6 +64,11 @@ final class SidebarCellView: NSTableCellView {
             ])
             self.hostingView = hostingView
         }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        lastRenderKey = nil
     }
 
     override func viewDidMoveToWindow() {

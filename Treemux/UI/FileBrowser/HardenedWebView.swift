@@ -8,6 +8,10 @@ import os
 struct HardenedWebView: NSViewRepresentable {
     let html: String
 
+    /// Process-wide cache of the compiled egress-block rule list so opening
+    /// subsequent HTML views attaches it synchronously without recompiling.
+    @MainActor private static var cachedRuleList: WKContentRuleList?
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -21,6 +25,13 @@ struct HardenedWebView: NSViewRepresentable {
         // Store the initial html so the completion handler can load it once the rule list is ready.
         context.coordinator.pendingHTML = html
 
+        if let cached = Self.cachedRuleList {
+            webView.configuration.userContentController.add(cached)
+            context.coordinator.ruleListReady = true
+            loadIfChanged(html, into: webView, coordinator: context.coordinator)
+            return webView
+        }
+
         // Compile the egress block rule list BEFORE loading any content.
         // The completion handler attaches the rule list then triggers the first load,
         // ensuring no content is rendered without the egress block in place.
@@ -28,18 +39,18 @@ struct HardenedWebView: NSViewRepresentable {
             forIdentifier: "treemux-egress-block",
             encodedContentRuleList: HardenedWebContent.egressBlockRuleListJSON
         ) { [weak webView] list, error in
-            // Fix 3: log compile errors instead of silently swallowing them.
             if let error {
                 print("treemux.hardened-web-view: content rule list compile error: \(error)")
             }
-            if let list, let webView {
-                webView.configuration.userContentController.add(list)
+            if let list {
+                Self.cachedRuleList = list
+                webView?.configuration.userContentController.add(list)
             }
             // Mark rule list as ready and load pending HTML (CSP is the primary defense
             // if the rule list failed; do NOT leave the view blank forever).
             context.coordinator.ruleListReady = true
             if let webView, let pendingHTML = context.coordinator.pendingHTML {
-                load(pendingHTML, into: webView)
+                loadIfChanged(pendingHTML, into: webView, coordinator: context.coordinator)
             }
         }
 
@@ -48,14 +59,16 @@ struct HardenedWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.pendingHTML = html
-        // Only load immediately if the rule list is already attached;
-        // otherwise the completion handler will load pendingHTML when ready.
+        // Only load immediately if the rule list is already attached and HTML changed;
+        // prevents full WKWebView reloads on split-divider drags or unrelated SwiftUI updates.
         if context.coordinator.ruleListReady {
-            load(html, into: webView)
+            loadIfChanged(html, into: webView, coordinator: context.coordinator)
         }
     }
 
-    private func load(_ html: String, into webView: WKWebView) {
+    private func loadIfChanged(_ html: String, into webView: WKWebView, coordinator: Coordinator) {
+        guard coordinator.lastLoadedHTML != html else { return }
+        coordinator.lastLoadedHTML = html
         webView.loadHTMLString(
             HardenedWebContent.cspWrapped(html),
             baseURL: URL(string: "about:blank")
@@ -67,6 +80,8 @@ struct HardenedWebView: NSViewRepresentable {
         var ruleListReady = false
         /// HTML waiting to be loaded after the rule list is ready.
         var pendingHTML: String?
+        /// Last HTML string actually loaded into the WKWebView.
+        var lastLoadedHTML: String?
 
         func webView(
             _ webView: WKWebView,

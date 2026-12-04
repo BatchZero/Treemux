@@ -36,18 +36,21 @@ final class SidebarNodeItem: NSObject {
 
     let kind: Kind
     let children: [SidebarNodeItem]
+    let nodeID: String
+    private let cachedHash: Int
 
     init(kind: Kind, children: [SidebarNodeItem] = []) {
         self.kind = kind
         self.children = children
-    }
-
-    var nodeID: String {
+        let id: String
         switch kind {
-        case .section(let section): return "section:\(section.persistenceKey)"
-        case .workspace(let ws): return ws.id.uuidString
-        case .worktree(_, let wt): return wt.id.uuidString
+        case .section(let section): id = "section:\(section.persistenceKey)"
+        case .workspace(let ws): id = ws.id.uuidString
+        case .worktree(_, let wt): id = wt.id.uuidString
         }
+        self.nodeID = id
+        self.cachedHash = id.hashValue
+        super.init()
     }
 
     var workspace: WorkspaceModel? {
@@ -69,10 +72,19 @@ final class SidebarNodeItem: NSObject {
     var isExpandable: Bool { !children.isEmpty }
 
     func flattened() -> [SidebarNodeItem] {
-        [self] + children.flatMap { $0.flattened() }
+        var result: [SidebarNodeItem] = []
+        collectFlattened(into: &result)
+        return result
     }
 
-    override var hash: Int { nodeID.hashValue }
+    private func collectFlattened(into result: inout [SidebarNodeItem]) {
+        result.append(self)
+        for child in children {
+            child.collectFlattened(into: &result)
+        }
+    }
+
+    override var hash: Int { cachedHash }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? SidebarNodeItem else { return false }

@@ -6,6 +6,7 @@
 @preconcurrency import AppKit
 import Foundation
 import GhosttyKit
+import os
 import SwiftUI
 
 /// Singleton runtime that manages ghostty_config_t and ghostty_app_t.
@@ -22,6 +23,14 @@ final class TreemuxGhosttyRuntime: NSObject {
     /// `.treemuxTerminalSettingsDidChange`; read by `TreemuxGhosttySurfaceView.updateSurfaceOcclusion()`.
     /// Default `false` here is overwritten by the init-time settings load below.
     private(set) var suspendHiddenSurfaces: Bool = false
+
+    /// In-memory copy of the active terminal settings, kept in sync via
+    /// `.treemuxTerminalSettingsDidChange` so new panes and theme switches
+    /// never perform synchronous `settings.json` disk reads on `@MainActor`.
+    private(set) var terminalSettings: TerminalSettings
+
+    /// Coalesces burst IO-thread wakeup callbacks into a single queued main-thread `tick()`.
+    private nonisolated let wakeupPending = OSAllocatedUnfairLock(initialState: false)
 
     /// The appearance whose terminal colors are currently loaded into the
     /// ghostty config. Updated on `.themeDidChange`; the id compare there
@@ -40,6 +49,7 @@ final class TreemuxGhosttyRuntime: NSObject {
         // picked a (possibly unsaved) mode, in which case that mode wins so new
         // surfaces match the UI.
         let loadedSettings = AppSettingsPersistence().load()
+        self.terminalSettings = loadedSettings.terminal
         let startupAppearance = ThemeManager.currentAppearance ?? loadedSettings.appearance
         let startupPreset = ThemeManager.currentPreset ?? loadedSettings.themePreset
         self.activeTheme = BuiltInThemes.theme(
@@ -168,18 +178,17 @@ final class TreemuxGhosttyRuntime: NSObject {
 
     @objc private func terminalSettingsDidChange(_ notification: Notification) {
         guard let terminal = notification.object as? TerminalSettings else { return }
+        terminalSettings = terminal
         suspendHiddenSurfaces = terminal.suspendHiddenSurfaces
         reloadGhosttyConfig(with: terminal)
     }
 
     @objc private func themeDidChange(_ notification: Notification) {
         // Every window's ThemeManager posts once; only the first one for a new
-        // appearance needs to rewrite the config. Non-color terminal settings
-        // (cursor style, etc.) still come from the persisted AppSettings.
+        // appearance needs to rewrite the config.
         guard let theme = notification.object as? Theme, theme.id != activeTheme.id else { return }
         activeTheme = theme
-        let settings = AppSettingsPersistence().load()
-        reloadGhosttyConfig(with: settings.terminal)
+        reloadGhosttyConfig(with: terminalSettings)
     }
 
     private func reloadGhosttyConfig(with terminal: TerminalSettings) {
@@ -193,6 +202,9 @@ final class TreemuxGhosttyRuntime: NSObject {
 
         ghostty_config_finalize(newConfig)
         ghostty_app_update_config(app, newConfig)
+        if let oldConfig = config {
+            ghostty_config_free(oldConfig)
+        }
         config = newConfig
     }
 
@@ -201,7 +213,14 @@ final class TreemuxGhosttyRuntime: NSObject {
     nonisolated fileprivate static func wakeup(_ userdata: UnsafeMutableRawPointer?) {
         guard let userdata else { return }
         let runtime = Unmanaged<TreemuxGhosttyRuntime>.fromOpaque(userdata).takeUnretainedValue()
+        let shouldSchedule = runtime.wakeupPending.withLock { pending -> Bool in
+            if pending { return false }
+            pending = true
+            return true
+        }
+        guard shouldSchedule else { return }
         DispatchQueue.main.async {
+            runtime.wakeupPending.withLock { $0 = false }
             MainActor.assumeIsolated {
                 runtime.tick()
             }

@@ -46,28 +46,36 @@ struct ImagePreviewView: View {
 }
 
 /// Two-tone transparency checker behind images with an alpha channel:
-/// `control` squares over `raised`, 8pt cells. (`Image.checkered` does not
-/// exist in the macOS 15 SwiftUI API, so the pattern is drawn explicitly.)
+/// `control` squares over `raised`, 8pt cells. Uses a cached 16×16 tiled
+/// bitmap instead of building thousands of vector rectangles on every resize.
 private struct TransparencyCheckerboard: View {
     @Environment(ThemeManager.self) private var theme
-    private let cell: CGFloat = 8
+
+    private static let cell: CGFloat = 8
+    @MainActor private static var tileCache: [String: NSImage] = [:]
 
     var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.raisedColor))
-            var path = Path()
-            var row = 0
-            var y: CGFloat = 0
-            while y < size.height {
-                var x = row.isMultiple(of: 2) ? 0 : cell
-                while x < size.width {
-                    path.addRect(CGRect(x: x, y: y, width: cell, height: cell))
-                    x += cell * 2
-                }
-                y += cell
-                row += 1
-            }
-            context.fill(path, with: .color(theme.controlColor))
+        Image(nsImage: tileImage(for: theme))
+            .resizable(resizingMode: .tile)
+    }
+
+    private func tileImage(for theme: ThemeManager) -> NSImage {
+        let key = theme.activeTheme.id
+        if let cached = Self.tileCache[key] {
+            return cached
         }
+        let side = Self.cell * 2
+        let raised = NSColor(theme.raisedColor)
+        let control = NSColor(theme.controlColor)
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
+            raised.setFill()
+            rect.fill()
+            control.setFill()
+            NSRect(x: 0, y: 0, width: Self.cell, height: Self.cell).fill()
+            NSRect(x: Self.cell, y: Self.cell, width: Self.cell, height: Self.cell).fill()
+            return true
+        }
+        Self.tileCache[key] = image
+        return image
     }
 }

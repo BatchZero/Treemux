@@ -12,6 +12,13 @@ import CodeEditTextView
 /// grammar's `text.*` captures, so this provider maps the scanner's elements to
 /// supported capture slots styled by the Markdown-specific editor theme.
 final class MarkdownHighlightProvider: HighlightProviding {
+    /// Cached sorted tokens from the latest scan so repeated viewport queries
+    /// during scrolling resolve in O(log T + K) instead of re-scanning the
+    /// entire document synchronously on every frame.
+    private var cachedSource: String?
+    private var cachedTokens: [MarkdownHighlightScanner.Token] = []
+    private var cachedTokenMaxEndPrefix: [Int] = []
+
     static func captureName(for element: MarkdownElement) -> CaptureName {
         switch element {
         case .heading: return .keyword
@@ -24,7 +31,9 @@ final class MarkdownHighlightProvider: HighlightProviding {
         }
     }
 
-    func setUp(textView: TextView, codeLanguage: CodeLanguage) { }
+    func setUp(textView: TextView, codeLanguage: CodeLanguage) {
+        invalidateCache()
+    }
 
     func willApplyEdit(textView: TextView, range: NSRange) { }
 
@@ -34,6 +43,7 @@ final class MarkdownHighlightProvider: HighlightProviding {
         delta: Int,
         completion: @escaping @MainActor (Result<IndexSet, Error>) -> Void
     ) {
+        invalidateCache()
         // Fence edits can change the meaning of every later line, so invalidate
         // from the edit point through the current end of the document.
         let length = (textView.string as NSString).length
@@ -46,11 +56,66 @@ final class MarkdownHighlightProvider: HighlightProviding {
         range: NSRange,
         completion: @escaping @MainActor (Result<[HighlightRange], Error>) -> Void
     ) {
-        let highlights: [HighlightRange] = MarkdownHighlightScanner.scan(textView.string).compactMap { token -> HighlightRange? in
+        let source = textView.string
+        let tokens = resolvedTokens(for: source)
+        guard !tokens.isEmpty, range.length > 0 else {
+            completion(.success([]))
+            return
+        }
+
+        let queryStart = range.location
+        let queryEnd = NSMaxRange(range)
+
+        // Binary search the first token where `cachedTokenMaxEndPrefix[i] > queryStart`.
+        var lo = 0
+        var hi = tokens.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if cachedTokenMaxEndPrefix[mid] <= queryStart {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+
+        var highlights: [HighlightRange] = []
+        var i = lo
+        while i < tokens.count {
+            let token = tokens[i]
+            if token.range.location >= queryEnd {
+                break
+            }
             let intersection = NSIntersectionRange(token.range, range)
-            guard intersection.length > 0 else { return nil }
-            return HighlightRange(range: intersection, capture: Self.captureName(for: token.element))
+            if intersection.length > 0 {
+                highlights.append(HighlightRange(range: intersection, capture: Self.captureName(for: token.element)))
+            }
+            i += 1
         }
         completion(.success(highlights))
+    }
+
+    private func invalidateCache() {
+        cachedSource = nil
+        cachedTokens.removeAll(keepingCapacity: true)
+        cachedTokenMaxEndPrefix.removeAll(keepingCapacity: true)
+    }
+
+    private func resolvedTokens(for source: String) -> [MarkdownHighlightScanner.Token] {
+        if let cachedSource, cachedSource == source {
+            return cachedTokens
+        }
+        let tokens = MarkdownHighlightScanner.scan(source)
+        var maxEnds: [Int] = []
+        maxEnds.reserveCapacity(tokens.count)
+        var runningMax = 0
+        for token in tokens {
+            let end = NSMaxRange(token.range)
+            if end > runningMax { runningMax = end }
+            maxEnds.append(runningMax)
+        }
+        cachedSource = source
+        cachedTokens = tokens
+        cachedTokenMaxEndPrefix = maxEnds
+        return tokens
     }
 }

@@ -5,26 +5,29 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Non-observable box for scroll offset tracking so 60–120 Hz scroll events
+/// never trigger full `FileTreePanelView.body` re-evaluations across all tree rows.
+@MainActor
+private final class FileTreeScrollStateBox {
+    var restoreTarget: CGFloat
+    var liveOffset: CGFloat
+    var restoring: Bool
+    var contentSettled = false
+
+    init(target: CGFloat) {
+        self.restoreTarget = target
+        self.liveOffset = target
+        self.restoring = target > 0
+    }
+}
+
 struct FileTreePanelView: View {
     let controller: FileBrowserTabController
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
 
     @State private var scrollPosition: ScrollPosition
-    /// The offset we're restoring to, captured at mount.
-    @State private var restoreTarget: CGFloat
-    /// Live mirror of the scroll offset. Persisted to the controller only on
-    /// disappear — never continuously — so a transient reflow value during the
-    /// restore window can never corrupt the saved offset.
-    @State private var liveOffset: CGFloat
-    /// True while still restoring. Ends only once the offset converges on the
-    /// target *after* the content has settled.
-    @State private var restoring: Bool
-    /// Set when the first full reload settles. The seed briefly lands on the
-    /// target before the remote tree reflows, so convergence must not be
-    /// accepted until content is settled — otherwise we'd finish early and the
-    /// later reflow would be mistaken for the user's position.
-    @State private var contentSettled = false
+    @State private var scrollBox: FileTreeScrollStateBox
     /// Owned here (not inside `FileTreeToolbar`) so Cmd+F, handled at the
     /// panel level via `.onKeyPress`, can drive focus down into the
     /// toolbar's search field via `FocusState<Bool>.Binding`.
@@ -33,10 +36,7 @@ struct FileTreePanelView: View {
     init(controller: FileBrowserTabController) {
         self.controller = controller
         let target = controller.treeScrollOffset
-        _restoreTarget = State(initialValue: target)
-        _liveOffset = State(initialValue: target)
-        // Nothing to restore when already at the top.
-        _restoring = State(initialValue: target > 0)
+        _scrollBox = State(initialValue: FileTreeScrollStateBox(target: target))
         // Seed the position with the cached offset so the restore happens
         // during the first layout pass — not afterwards in onAppear, where a
         // transient 0 would race it and win.
@@ -46,6 +46,10 @@ struct FileTreePanelView: View {
     }
 
     var body: some View {
+        let density = store.settings.fileTree.density
+        let themeID = theme.activeTheme.id
+        let searchQuery = controller.searchQuery
+        let showingRecursiveResults = controller.showingRecursiveResults
         VStack(spacing: 0) {
             FileTreeErrorBanner(controller: controller)
             FileTreeToolbar(controller: controller, searchFocused: $searchFocused)
@@ -62,11 +66,11 @@ struct FileTreePanelView: View {
                     ForEach(controller.visibleRows()) { row in
                         FileTreeRow(
                             row: row,
-                            density: store.settings.fileTree.density,
+                            density: density,
                             controller: controller,
-                            themeID: theme.activeTheme.id,
-                            searchQuery: controller.searchQuery,
-                            showingRecursiveResults: controller.showingRecursiveResults
+                            themeID: themeID,
+                            searchQuery: searchQuery,
+                            showingRecursiveResults: showingRecursiveResults
                         )
                         .equatable()
                     }
@@ -80,35 +84,35 @@ struct FileTreePanelView: View {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y
             } action: { _, newValue in
-                liveOffset = newValue
+                scrollBox.liveOffset = newValue
                 // Finish restoring only when the offset reaches the target
                 // AFTER content has settled — never during the initial reflow,
                 // when the seed momentarily hits the target before the remote
                 // tree grows.
-                if restoring, contentSettled, abs(newValue - restoreTarget) <= 1 {
-                    restoring = false
+                if scrollBox.restoring, scrollBox.contentSettled, abs(newValue - scrollBox.restoreTarget) <= 1 {
+                    scrollBox.restoring = false
                 }
             }
             // Each full reload settles the content; re-assert the target until
             // the restore converges. A bounded fallback ends the restore in the
             // rare case the target is no longer reachable (content shrank).
             .onChange(of: controller.treeContentGeneration) { _, _ in
-                guard restoring else { return }
-                contentSettled = true
-                scrollPosition.scrollTo(y: restoreTarget)
+                guard scrollBox.restoring else { return }
+                scrollBox.contentSettled = true
+                scrollPosition.scrollTo(y: scrollBox.restoreTarget)
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(500))
-                    restoring = false
+                    scrollBox.restoring = false
                 }
             }
             // Seed the restore during the first layout pass for the instant
             // (local, cached) case where content is already present.
             .onAppear {
-                if restoring { scrollPosition.scrollTo(y: restoreTarget) }
+                if scrollBox.restoring { scrollPosition.scrollTo(y: scrollBox.restoreTarget) }
             }
             // Persist where the user actually ended up, captured on leave.
             .onDisappear {
-                controller.treeScrollOffset = liveOffset
+                controller.treeScrollOffset = scrollBox.liveOffset
                 controller.cancelPendingUpload()
             }
         }

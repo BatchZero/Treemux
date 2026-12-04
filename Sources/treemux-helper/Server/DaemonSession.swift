@@ -87,6 +87,9 @@ final class DaemonSession {
     private let rulesStore: ResumeRulesStore
     /// Foreground process group last observed on the PTY (`tcgetpgrp`).
     private var lastForegroundPID: pid_t = 0
+    /// Minimum interval between `tcgetpgrp` probes during high-throughput PTY output bursts.
+    private static let foregroundProbeInterval: TimeInterval = 0.05
+    private var lastForegroundProbeAt: Date = .distantPast
     private(set) var exitedAt: Date?
 
     private var bindingValue: DaemonSessionBinding?
@@ -881,11 +884,12 @@ final class DaemonSession {
             ring.append(data)
             lastActivityAt = now
             liveFedBytes += UInt64(data.count)
-            for token in tokenizer.tokenize(data) {
+            // Stream tokens directly instead of allocating a temporary `[ControlSequenceToken]` array.
+            tokenizer.feed(data) { token in
                 if processLive(token, at: now, broadcasts: &pendingBroadcasts) { metaChanged = true }
             }
             flushOutputBufferLocked()
-            if let observed = observeForegroundLocked() {
+            if let observed = observeForegroundLocked(at: now) {
                 fgEvent = observed.event
                 changedForegroundPID = observed.pgid
             }
@@ -906,15 +910,20 @@ final class DaemonSession {
 
     /// `tcgetpgrp` on the PTY master: the process group currently in the
     /// foreground. Emits a `foregroundChanged` event whenever it changes, so
-    /// the GUI identifies the running program without polling.
-    private func observeForegroundLocked() -> (event: DaemonEventMessage, pgid: pid_t)? {
-        guard !backend.isRelay, masterFDForForeground >= 0 else { return nil }
-        let pgid = tcgetpgrp(masterFDForForeground)
+    /// the GUI identifies the running program without polling. Throttled to
+    /// 20 Hz during output bursts so `cat` / builds don't hammer `tcgetpgrp`.
+    private func observeForegroundLocked(at now: Date) -> (event: DaemonEventMessage, pgid: pid_t)? {
+        guard !backend.isRelay else { return nil }
+        guard now.timeIntervalSince(lastForegroundProbeAt) >= Self.foregroundProbeInterval else { return nil }
+        let fd = masterFDForForeground
+        guard fd >= 0 else { return nil }
+        lastForegroundProbeAt = now
+        let pgid = tcgetpgrp(fd)
         guard pgid > 0, pgid != lastForegroundPID else { return nil }
         lastForegroundPID = pgid
         let name = Platform.processName(pid: pgid)
         let event = DaemonEventMessage(
-            type: .foregroundChanged, timestamp: Date(), sessionID: id,
+            type: .foregroundChanged, timestamp: now, sessionID: id,
             foregroundPID: pgid, foregroundName: name
         )
         return (event, pgid)
@@ -1037,9 +1046,12 @@ final class DaemonSession {
 
         // (2) Observer: queue notifications / command markers seen while
         //     nobody is attached (libghostty reports them while attached).
-        for decision in observerFilter.process(token) {
-            if case .offlineEvent(let type, let title, let body) = decision {
-                queueOfflineEvent(type: type, title: title, body: body, exitCode: nil, at: now, broadcasts: &broadcasts)
+        //     Plain text / escape tokens never emit offline events.
+        if token.kind != .text && token.kind != .escape {
+            for decision in observerFilter.process(token) {
+                if case .offlineEvent(let type, let title, let body) = decision {
+                    queueOfflineEvent(type: type, title: title, body: body, exitCode: nil, at: now, broadcasts: &broadcasts)
+                }
             }
         }
 
@@ -1058,7 +1070,7 @@ final class DaemonSession {
     private func flushOutputBufferLocked() {
         guard !outputBuffer.isEmpty else { return }
         let frame = DaemonFrame(type: .output, payload: outputBuffer)
-        outputBuffer = Data()
+        outputBuffer.removeAll(keepingCapacity: true)
         for client in attached { client.send(frame) }
     }
 

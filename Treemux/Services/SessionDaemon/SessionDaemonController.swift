@@ -634,17 +634,28 @@ final class SessionDaemonController {
             pane.applyDaemonEvent(event)
         }
         // Keep summaries in sync for the sidebar group (title / alive flags).
+        // Only write back when summary fields actually changed to avoid spurious
+        // `@Observable` invalidations on bell / notify / foreground / prompt events.
         if var summary = sessions[sessionID] {
+            var changed = false
             switch event.type {
             case .exited:
-                summary.alive = false
-                summary.exitCode = event.exitCode
+                if summary.alive || summary.exitCode != event.exitCode {
+                    summary.alive = false
+                    summary.exitCode = event.exitCode
+                    changed = true
+                }
             case .programStatus:
-                summary.programStatus = event.programStatus
+                if summary.programStatus != event.programStatus {
+                    summary.programStatus = event.programStatus
+                    changed = true
+                }
             default:
                 break
             }
-            sessions[sessionID] = summary
+            if changed {
+                sessions[sessionID] = summary
+            }
         }
     }
 }

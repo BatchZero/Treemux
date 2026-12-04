@@ -49,14 +49,10 @@ actor TmuxService {
 
     /// Lists tmux sessions on a remote SSH target.
     func listRemoteSessions(_ target: SSHTarget) async throws -> [TmuxSessionInfo] {
-        var sshArgs = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
-        if let user = target.user {
-            sshArgs.append(contentsOf: ["-l", user])
-        }
-        sshArgs.append(contentsOf: ["-p", String(target.port)])
-        sshArgs.append(target.host)
-        sshArgs.append("tmux list-sessions -F '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}'")
-
+        let sshArgs = SSHMultiplexing.sshArguments(
+            target: target,
+            command: "tmux list-sessions -F '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}'"
+        )
         let result = try await ShellCommandRunner.run("/usr/bin/ssh", arguments: sshArgs)
         return parseSessions(result.output)
     }

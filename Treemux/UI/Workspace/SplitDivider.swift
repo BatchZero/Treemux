@@ -15,6 +15,7 @@ struct SplitDivider: View {
     let fraction: Double
     let availableLength: CGFloat
     let onUpdate: (Double) -> Void
+    var onDragEnded: (() -> Void)? = nil
     var onDoubleClick: (() -> Void)? = nil
 
     @State private var dragStartFraction: Double?
@@ -104,6 +105,7 @@ struct SplitDivider: View {
                 }
                 .onEnded { _ in
                     dragStartFraction = nil
+                    onDragEnded?()
                 }
         )
     }

@@ -62,7 +62,7 @@ struct AgentStatusRecord: Equatable, Sendable, Codable {
 }
 
 /// Category of an attention request handed to the coordinator (notification, badge, ...).
-enum AgentAttentionKind: Equatable, Sendable, Codable {
+enum AgentAttentionKind: Hashable, Sendable, Codable {
     case done
     case error
     case blocked

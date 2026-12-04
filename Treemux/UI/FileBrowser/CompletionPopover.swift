@@ -42,16 +42,16 @@ struct WordCompletionEntry: CodeSuggestionEntry {
     var pathComponents: [String]? { nil }
     var targetPosition: CursorPosition? { nil }
     var sourcePreview: String? { nil }
+    private static let emptyImage: Image = Image(nsImage: NSImage(size: NSSize(width: 1, height: 1), flipped: false) { rect in
+        NSColor.clear.setFill()
+        rect.fill()
+        return true
+    })
+
     /// Word completions carry no symbol kind, so the row shows no glyph: a
     /// clear 1×1 bitmap keeps the upstream row layout (which always draws an
     /// image) without a per-row `text.cursor` icon.
-    var image: Image {
-        Image(nsImage: NSImage(size: NSSize(width: 1, height: 1), flipped: false) { rect in
-            NSColor.clear.setFill()
-            rect.fill()
-            return true
-        })
-    }
+    var image: Image { Self.emptyImage }
     var imageColor: Color { iconColor }
     var deprecated: Bool { false }
 }
@@ -192,9 +192,16 @@ final class WordCompletionDelegate: CodeSuggestionDelegate {
         let nsString = storage.string as NSString
         var start = location
         while start > 0 {
-            let prevRange = NSRange(location: start - 1, length: 1)
-            let ch = nsString.substring(with: prevRange)
-            if isIdentifierContinuation(ch) {
+            let unit = nsString.character(at: start - 1)
+            if unit < 0x80 {
+                if Self.isASCIIIdentifierContinuation(unit) {
+                    start -= 1
+                    continue
+                } else {
+                    break
+                }
+            }
+            if let scalar = Unicode.Scalar(unit), isIdentifierContinuation(scalar) {
                 start -= 1
             } else {
                 break
@@ -211,16 +218,24 @@ final class WordCompletionDelegate: CodeSuggestionDelegate {
         return PrefixInfo(prefix: prefix, range: NSRange(location: start, length: length))
     }
 
-    private func isIdentifierStart(_ scalar: Unicode.Scalar) -> Bool {
-        // Mirrors the leading character class of BufferWordIndex's regex.
-        scalar == "_" || CharacterSet.letters.contains(scalar)
+    @inline(__always)
+    private static func isASCIIIdentifierContinuation(_ unit: unichar) -> Bool {
+        (unit >= 0x41 && unit <= 0x5A)
+            || (unit >= 0x61 && unit <= 0x7A)
+            || (unit >= 0x30 && unit <= 0x39)
+            || unit == 0x5F
     }
 
-    private func isIdentifierContinuation(_ string: String) -> Bool {
-        // A `.` is a trigger character (dot-completion) but not part of the
-        // identifier itself; treat it as a boundary so the prefix walks
-        // start *after* the dot.
-        guard let scalar = string.unicodeScalars.first else { return false }
+    private func isIdentifierStart(_ scalar: Unicode.Scalar) -> Bool {
+        // Mirrors the leading character class of BufferWordIndex's regex.
+        let v = scalar.value
+        if v < 0x80 {
+            return (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) || v == 0x5F
+        }
+        return CharacterSet.letters.contains(scalar)
+    }
+
+    private func isIdentifierContinuation(_ scalar: Unicode.Scalar) -> Bool {
         if scalar == "_" { return true }
         return CharacterSet.letters.contains(scalar) || CharacterSet.decimalDigits.contains(scalar)
     }
@@ -272,7 +287,6 @@ final class WordCompletionCoordinator: TextViewCoordinator {
 
     private func scheduleIndex(immediate: Bool) {
         pendingIndexTask?.cancel()
-        let snapshot = controller?.text ?? ""
         let bufferID = self.bufferID
         let wordIndex = self.wordIndex
         pendingIndexTask = Task { [weak self] in
@@ -280,6 +294,9 @@ final class WordCompletionCoordinator: TextViewCoordinator {
                 try? await Task.sleep(nanoseconds: Self.debounceNanoseconds)
                 if Task.isCancelled { return }
             }
+            // Read the buffer string AFTER the debounce window so typing bursts
+            // never copy multi-megabyte text storage on every keystroke.
+            guard let snapshot = await MainActor.run(body: { self?.controller?.text }) else { return }
             await wordIndex.update(bufferID: bufferID, contents: snapshot)
             await MainActor.run { self?.pendingIndexTask = nil }
         }

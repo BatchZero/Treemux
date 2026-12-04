@@ -203,25 +203,29 @@ nonisolated enum SidebarIconScorer {
             fillTerm[fill] = (fill == semanticFill ? 3 : 0) + (fill == preferredFill ? 4 : 0)
         }
 
+        // `preferredFill` adds +4 while `semanticFill` adds at most +3, so
+        // `preferredFill` always strictly dominates the other fill style.
+        let winningFill = preferredFill ?? 0
+        let winningFillBonus = fillTerm[winningFill]
+
         // Single pass: highest score wins, ties go to the lowest seeded rank.
         var bestIndex = -1
         var bestScore = Int.min
         var bestRank = UInt64.max
         for symbol in 0..<symbolCount {
+            let symbolBase = symbolTerm[symbol] + winningFillBonus
+            let rowOffset = symbol * paletteCount
             for palette in 0..<paletteCount {
-                let pair = symbol * paletteCount + palette
-                var base = symbolTerm[symbol] + paletteTerm[palette] - pairFrequency[pair] * 12
-                if recentPair[pair] { base -= 16 }
-                for fill in 0..<fillCount {
-                    let score = base + fillTerm[fill]
-                    if score < bestScore { continue }
-                    let candidate = pair * fillCount + fill
-                    let rank = SidebarIconCatalog.mix64(seed ^ candidateHashes[candidate])
-                    if score > bestScore || rank < bestRank {
-                        bestScore = score
-                        bestRank = rank
-                        bestIndex = candidate
-                    }
+                let pair = rowOffset + palette
+                var score = symbolBase + paletteTerm[palette] - pairFrequency[pair] * 12
+                if recentPair[pair] { score -= 16 }
+                if score < bestScore { continue }
+                let candidate = pair * fillCount + winningFill
+                let rank = SidebarIconCatalog.mix64(seed ^ candidateHashes[candidate])
+                if score > bestScore || rank < bestRank {
+                    bestScore = score
+                    bestRank = rank
+                    bestIndex = candidate
                 }
             }
         }
@@ -231,6 +235,72 @@ nonisolated enum SidebarIconScorer {
             symbolName: symbolNames[pair / paletteCount],
             palette: palettes[pair % paletteCount],
             fillStyle: fills[bestIndex % fillCount]
+        )
+    }
+
+    /// Integer-table version of `SidebarItemIcon.randomRepository(avoiding:)`
+    /// with no seed preferences: identical scoring semantics without allocating
+    /// per-candidate pair strings.
+    static func randomBestRepositoryIcon(avoiding existingIcons: [SidebarItemIcon]) -> SidebarItemIcon {
+        var symbolFrequency = [Int](repeating: 0, count: symbolCount)
+        var paletteFrequency = [Int](repeating: 0, count: paletteCount)
+        var pairFrequency = [Int](repeating: 0, count: symbolCount * paletteCount)
+        var recentSymbol = [Bool](repeating: false, count: symbolCount)
+        var recentPalette = [Bool](repeating: false, count: paletteCount)
+        var recentPair = [Bool](repeating: false, count: symbolCount * paletteCount)
+
+        for icon in existingIcons {
+            guard let palette = paletteIndex[icon.palette] else { continue }
+            paletteFrequency[palette] += 1
+            if let symbol = symbolIndex[icon.symbolName] {
+                symbolFrequency[symbol] += 1
+                pairFrequency[symbol * paletteCount + palette] += 1
+            }
+        }
+        for icon in existingIcons.suffix(3) {
+            guard let palette = paletteIndex[icon.palette] else { continue }
+            recentPalette[palette] = true
+            if let symbol = symbolIndex[icon.symbolName] {
+                recentSymbol[symbol] = true
+                recentPair[symbol * paletteCount + palette] = true
+            }
+        }
+
+        var symbolTerm = [Int](repeating: 0, count: symbolCount)
+        for symbol in 0..<symbolCount {
+            symbolTerm[symbol] = -symbolFrequency[symbol] * 4 - (recentSymbol[symbol] ? 10 : 0)
+        }
+        var paletteTerm = [Int](repeating: 0, count: paletteCount)
+        for palette in 0..<paletteCount {
+            paletteTerm[palette] = -paletteFrequency[palette] * 3 - (recentPalette[palette] ? 8 : 0)
+        }
+
+        var bestScore = Int.min
+        var bestPairs: [Int] = []
+        for symbol in 0..<symbolCount {
+            let sTerm = symbolTerm[symbol]
+            let rowOffset = symbol * paletteCount
+            for palette in 0..<paletteCount {
+                let pair = rowOffset + palette
+                let score = sTerm + paletteTerm[palette] - pairFrequency[pair] * 12 - (recentPair[pair] ? 16 : 0)
+                if score > bestScore {
+                    bestScore = score
+                    bestPairs.removeAll(keepingCapacity: true)
+                    bestPairs.append(pair)
+                } else if score == bestScore {
+                    bestPairs.append(pair)
+                }
+            }
+        }
+
+        guard let pair = bestPairs.randomElement(),
+              let fill = fills.randomElement() else {
+            return fallbackIcon
+        }
+        return SidebarItemIcon(
+            symbolName: symbolNames[pair / paletteCount],
+            palette: palettes[pair % paletteCount],
+            fillStyle: fill
         )
     }
 

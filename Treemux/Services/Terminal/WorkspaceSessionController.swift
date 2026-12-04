@@ -172,8 +172,9 @@ final class WorkspaceSessionController {
 
     private func configure(_ session: ShellSession, paneID: UUID) {
         session.onFocus = { [weak self] in
-            self?.focusedPaneID = paneID
-            self?.onPaneStateChanged?()
+            guard let self, self.focusedPaneID != paneID else { return }
+            self.focusedPaneID = paneID
+            self.onPaneStateChanged?()
         }
         session.onWorkspaceAction = { [weak self] action in
             self?.handleWorkspaceAction(action, from: paneID)
@@ -311,9 +312,14 @@ final class WorkspaceSessionController {
 
     /// Focuses the given pane directly.
     func focus(_ paneID: UUID) {
-        focusedPaneID = paneID
+        let changed = focusedPaneID != paneID
+        if changed {
+            focusedPaneID = paneID
+        }
         sessions[paneID]?.focus()
-        onPaneStateChanged?()
+        if changed {
+            onPaneStateChanged?()
+        }
     }
 
     // MARK: - Zoom
@@ -343,10 +349,24 @@ final class WorkspaceSessionController {
     // MARK: - Layout manipulation
 
     /// Updates the fraction of a split divider.
-    func updateSplitFraction(splitID: UUID, fraction: Double, markManual: Bool = true) {
-        if layout.updateFraction(splitID: splitID, fraction: fraction, markManual: markManual) {
+    /// Pass `notifyStateChange: false` during continuous drag frames so the
+    /// workspace tab bar isn't rebuilt at 60–120 Hz, then call
+    /// `commitSplitFractionChange()` on drag end.
+    func updateSplitFraction(
+        splitID: UUID,
+        fraction: Double,
+        markManual: Bool = true,
+        notifyStateChange: Bool = true
+    ) {
+        if layout.updateFraction(splitID: splitID, fraction: fraction, markManual: markManual),
+           notifyStateChange {
             onPaneStateChanged?()
         }
+    }
+
+    /// Commits a finished split-divider drag to workspace persistence.
+    func commitSplitFractionChange() {
+        onPaneStateChanged?()
     }
 
     /// Resets a manually dragged split divider back to its balanced ratio.

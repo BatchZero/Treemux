@@ -33,7 +33,9 @@ struct TreemuxGhosttyResourcePaths: Equatable {
         self.terminfoDirectory = terminfoDirectory
     }
 
+    private static let cachedBundleMain = TreemuxGhosttyResourcePaths(resourceRootURL: Bundle.main.resourceURL)
+
     static func bundleMain() -> TreemuxGhosttyResourcePaths {
-        TreemuxGhosttyResourcePaths(resourceRootURL: Bundle.main.resourceURL)
+        cachedBundleMain
     }
 }

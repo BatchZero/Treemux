@@ -212,7 +212,14 @@ private struct SplitNodeBranchView: View {
                     fraction: clampedFraction,
                     availableLength: availableWidth,
                     onUpdate: { fraction in
-                        sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
+                        sessionController.updateSplitFraction(
+                            splitID: split.id,
+                            fraction: fraction,
+                            notifyStateChange: false
+                        )
+                    },
+                    onDragEnded: {
+                        sessionController.commitSplitFractionChange()
                     },
                     onDoubleClick: {
                         sessionController.resetSplitFraction(splitID: split.id)
@@ -242,7 +249,14 @@ private struct SplitNodeBranchView: View {
                     fraction: clampedFraction,
                     availableLength: availableHeight,
                     onUpdate: { fraction in
-                        sessionController.updateSplitFraction(splitID: split.id, fraction: fraction)
+                        sessionController.updateSplitFraction(
+                            splitID: split.id,
+                            fraction: fraction,
+                            notifyStateChange: false
+                        )
+                    },
+                    onDragEnded: {
+                        sessionController.commitSplitFractionChange()
                     },
                     onDoubleClick: {
                         sessionController.resetSplitFraction(splitID: split.id)
@@ -289,7 +303,7 @@ private struct PaneHostView: View {
     @State private var dragGestureStarted = false
 
     private var canDragPane: Bool {
-        rootLayout.paneIDs.count > 1 || !contextActions.otherTerminalTabs.isEmpty
+        rootLayout.paneCount > 1 || !contextActions.otherTerminalTabs.isEmpty
     }
 
     var body: some View {
@@ -314,7 +328,7 @@ private struct PaneHostView: View {
                     dragCoordinator.updateDrag(
                         location: location,
                         layout: rootLayout,
-                        canDetachToNewTab: rootLayout.paneIDs.count > 1 && sourceTabID != nil
+                        canDetachToNewTab: rootLayout.paneCount > 1 && sourceTabID != nil
                     )
                 } : nil,
                 onDragEnded: canDragPane ? {

@@ -171,14 +171,83 @@ enum AttachLog {
               let size = (attributes[.size] as? NSNumber)?.intValue, size > 0 else { return nil }
         let offset = max(0, size - tailBytes)
         try? handle.seek(toOffset: UInt64(offset))
-        guard let data = try? handle.readToEnd(), let text = String(data: data, encoding: .utf8) else { return nil }
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        if offset > 0, !lines.isEmpty { lines.removeFirst() } // possibly truncated first line
-        for line in lines.reversed() {
-            guard let entry = parse(line), entry.sessionID == sessionID, entry.event == "exit" else { continue }
-            return entry
+        guard let data = try? handle.readToEnd(), !data.isEmpty else { return nil }
+        let uuidBytes = Array(sessionID.uuidString.utf8) // 36 ASCII bytes (uppercase hex + '-')
+        // Scan raw UTF-8 bytes in reverse line-by-line so we never decode the
+        // entire 256 KiB tail into Swift Strings or split 2000+ lines.
+        return data.withUnsafeBytes { raw -> Entry? in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            let count = raw.count
+            // If we sought into the middle of the file, skip the possibly truncated first line.
+            var minStart = 0
+            if offset > 0 {
+                var firstNL = 0
+                while firstNL < count && base[firstNL] != 0x0A { firstNL += 1 }
+                minStart = firstNL < count ? firstNL + 1 : count
+            }
+            var lineEnd = count
+            while lineEnd > minStart {
+                // Trim trailing newlines.
+                while lineEnd > minStart && base[lineEnd - 1] == 0x0A { lineEnd -= 1 }
+                guard lineEnd > minStart else { break }
+                var lineStart = lineEnd - 1
+                while lineStart > minStart && base[lineStart - 1] != 0x0A { lineStart -= 1 }
+                let lineLen = lineEnd - lineStart
+                if lineLen >= uuidBytes.count + 5,
+                   containsASCIIExitForUUID(base: base + lineStart, length: lineLen, uuidUpper: uuidBytes) {
+                    let slice = UnsafeBufferPointer(start: base + lineStart, count: lineLen)
+                    let line = String(decoding: slice, as: UTF8.self)
+                    if let entry = parse(line), entry.sessionID == sessionID, entry.event == "exit" {
+                        return entry
+                    }
+                }
+                lineEnd = lineStart
+            }
+            return nil
         }
-        return nil
+    }
+
+    /// Fast byte-level pre-filter checking whether a log line contains `uuid`
+    /// (case-insensitive ASCII) followed by whitespace and `exit`.
+    private static func containsASCIIExitForUUID(
+        base: UnsafePointer<UInt8>,
+        length: Int,
+        uuidUpper: [UInt8]
+    ) -> Bool {
+        let uLen = uuidUpper.count
+        let firstUpper = uuidUpper[0]
+        let firstLower = (firstUpper >= 0x41 && firstUpper <= 0x5A) ? (firstUpper | 0x20) : firstUpper
+        let limit = length - uLen - 5 // need at least " exit" after uuid
+        var i = 0
+        while i <= limit {
+            let b = base[i]
+            if b == firstUpper || b == firstLower {
+                var match = true
+                var j = 1
+                while j < uLen {
+                    let c = base[i + j]
+                    let expected = uuidUpper[j]
+                    if c != expected && !(expected >= 0x41 && expected <= 0x5A && (c & ~0x20) == expected) {
+                        match = false
+                        break
+                    }
+                    j += 1
+                }
+                if match {
+                    var k = i + uLen
+                    if k < length && base[k] == 0x20 {
+                        while k < length && base[k] == 0x20 { k += 1 }
+                        if k + 4 <= length,
+                           base[k] == 0x65, base[k + 1] == 0x78, base[k + 2] == 0x69, base[k + 3] == 0x74,
+                           (k + 4 == length || base[k + 4] == 0x20 || base[k + 4] == 0x0D) {
+                            return true
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+        return false
     }
 
     private static let formatter: ISO8601DateFormatter = {
