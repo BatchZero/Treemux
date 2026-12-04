@@ -441,6 +441,10 @@ private final class AttachRunner {
                 if let message = try? DaemonMessageCoding.decode(AttachingMessage.self, from: frame.payload) {
                     attachedAt = Date()
                     replayBytes = 0
+                    // Clear anything PTY #1 printed before `treemux-helper attach`
+                    // executed (e.g. macOS `/usr/bin/login`'s "Last login: ..."
+                    // banner) so it never bleeds into the attached session.
+                    if !writeAll(Data("\u{1B}[H\u{1B}[2J\u{1B}[3J".utf8)) { return .stop }
                     logAttach("attached", [
                         "replay": String(message.replayBytes),
                         "alive": String(message.alive),
