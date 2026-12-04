@@ -59,7 +59,9 @@ struct WorkspaceSidebarView: View {
                             .font(DesignFonts.callout.weight(.medium))
                             .foregroundStyle(isOpenProjectHovered ? theme.textPrimary : theme.textSecondary)
                         Spacer()
-                        TreemuxKeyCap(label: "⌘O")
+                        if let shortcut = TreemuxKeyboardShortcuts.effectiveShortcut(for: .openProject, in: store.settings) {
+                            TreemuxKeyCap(label: shortcut.displayString)
+                        }
                     }
                     .padding(.horizontal, Spacing.p8)
                     .frame(height: 30)

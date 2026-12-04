@@ -251,8 +251,8 @@ final class TreemuxMenuBarController: NSObject, NSMenuDelegate {
             settingsItem.keyEquivalent = shortcut.key
             settingsItem.keyEquivalentModifierMask = shortcut.modifiers
         } else {
-            settingsItem.keyEquivalent = ","
-            settingsItem.keyEquivalentModifierMask = [.command]
+            settingsItem.keyEquivalent = ""
+            settingsItem.keyEquivalentModifierMask = []
         }
         menu.addItem(settingsItem)
 

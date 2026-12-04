@@ -26,6 +26,7 @@ import SwiftUI
 /// (`TabBarLayout`, an equal share of the bar).
 struct WorkspaceTabBarView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(WorkspaceStore.self) private var store: WorkspaceStore?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.paneDragCoordinator) private var paneDragCoordinator
     let workspace: WorkspaceModel
@@ -149,7 +150,13 @@ struct WorkspaceTabBarView: View {
         } action: { _, frame in
             paneDragCoordinator?.newTabDropFrame = frame
         }
-        .help("New Tab (⌘T)")
+        .help(
+            TreemuxKeyboardShortcuts.helpText(
+                title: String(localized: "New Tab", bundle: L10n.bundle),
+                action: .newTab,
+                in: store?.settings ?? AppSettings()
+            )
+        )
         .accessibilityLabel(Text("New Tab"))
     }
 

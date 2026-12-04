@@ -1168,10 +1168,21 @@ private struct SSHSettingsView: View {
 
 // MARK: - Shortcuts Settings
 
+private struct ShortcutFeedback: Equatable {
+    enum Tone: Equatable {
+        case info
+        case warning
+    }
+
+    let message: String
+    let tone: Tone
+}
+
 private struct ShortcutsSettingsView: View {
     @Binding var settings: AppSettings
     @Environment(ThemeManager.self) private var theme
     @State private var filterText: String = ""
+    @State private var feedback: ShortcutFeedback?
 
     private var visibleCategories: [(category: ShortcutCategory, actions: [ShortcutAction])] {
         let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1179,8 +1190,13 @@ private struct ShortcutsSettingsView: View {
             let actions = ShortcutAction.allCases.filter { action in
                 guard action.category == category else { return false }
                 guard !query.isEmpty else { return true }
+                let shortcutText = TreemuxKeyboardShortcuts.effectiveShortcut(for: action, in: settings)?
+                    .displayString.lowercased() ?? ""
                 return action.title.lowercased().contains(query)
                     || action.subtitle.lowercased().contains(query)
+                    || action.localizedTitle.lowercased().contains(query)
+                    || action.localizedSubtitle.lowercased().contains(query)
+                    || shortcutText.contains(query)
             }
             return actions.isEmpty ? nil : (category, actions)
         }
@@ -1194,16 +1210,38 @@ private struct ShortcutsSettingsView: View {
 
                 Button("Reset All to Defaults") {
                     TreemuxKeyboardShortcuts.resetAll(in: &settings)
+                    feedback = nil
                 }
                 .buttonStyle(.treemux(.secondary, size: .regular))
+            }
+
+            if let feedback {
+                TreemuxInlineBanner(
+                    severity: feedback.tone == .warning ? .warning : .info,
+                    verbatim: feedback.message,
+                    rounded: true
+                ) {
+                    Button {
+                        self.feedback = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(DesignFonts.glyph(10, weight: .semibold))
+                    }
+                    .buttonStyle(.iconSmall)
+                    .accessibilityLabel("Dismiss")
+                }
             }
 
             ForEach(visibleCategories, id: \.category.id) { item in
                 TreemuxSettingsSection(title: LocalizedStringKey(item.category.title)) {
                     ForEach(Array(item.actions.enumerated()), id: \.element.id) { index, action in
-                        ShortcutRow(action: action, settings: $settings)
-                            .padding(.horizontal, Spacing.p16)
-                            .padding(.vertical, Spacing.p8)
+                        ShortcutRow(
+                            action: action,
+                            settings: $settings,
+                            onFeedback: { feedback = $0 }
+                        )
+                        .padding(.horizontal, Spacing.p16)
+                        .padding(.vertical, Spacing.p8)
                         if index + 1 < item.actions.count {
                             theme.hairlineColor.frame(height: 1).padding(.leading, Spacing.p16)
                         }
@@ -1217,6 +1255,7 @@ private struct ShortcutsSettingsView: View {
 private struct ShortcutRow: View {
     let action: ShortcutAction
     @Binding var settings: AppSettings
+    let onFeedback: (ShortcutFeedback?) -> Void
     @Environment(ThemeManager.self) private var theme
 
     private var state: ShortcutState {
@@ -1225,6 +1264,10 @@ private struct ShortcutRow: View {
 
     private var effectiveShortcut: StoredShortcut? {
         TreemuxKeyboardShortcuts.effectiveShortcut(for: action, in: settings)
+    }
+
+    private var canReset: Bool {
+        state == .custom || (state == .disabled && action.defaultShortcut != nil)
     }
 
     var body: some View {
@@ -1240,33 +1283,55 @@ private struct ShortcutRow: View {
 
             Spacer(minLength: 0)
 
-            if state == .custom {
+            if canReset {
                 Button("Reset") {
-                    TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
+                    let displaced = TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
+                    if let displaced, let restored = action.defaultShortcut {
+                        let format = String(localized: "Restored %@ to \"%@\" and cleared \"%@\".", bundle: L10n.bundle)
+                        onFeedback(ShortcutFeedback(
+                            message: String(format: format, restored.displayString, action.localizedTitle, displaced.localizedTitle),
+                            tone: .info
+                        ))
+                    } else {
+                        onFeedback(nil)
+                    }
                 }
                 .buttonStyle(.treemux(.ghost, size: .compact))
             }
 
-            if state != .disabled {
+            if effectiveShortcut != nil {
                 Button("Disable") {
                     TreemuxKeyboardShortcuts.disableShortcut(for: action, in: &settings)
+                    onFeedback(nil)
                 }
                 .buttonStyle(.treemux(.ghost, size: .compact))
             }
 
             ShortcutRecorderButton(
-                shortcut: Binding(
-                    get: { effectiveShortcut },
-                    set: { newShortcut in
-                        if let shortcut = newShortcut {
-                            TreemuxKeyboardShortcuts.setShortcut(shortcut, for: action, in: &settings)
-                        }
-                    }
-                ),
+                shortcut: effectiveShortcut,
                 emptyTitle: state == .disabled
                     ? String(localized: "Disabled", bundle: L10n.bundle)
                     : String(localized: "Not Set", bundle: L10n.bundle),
-                isDisabled: state == .disabled
+                isDisabled: state == .disabled,
+                onRecord: { newShortcut in
+                    let result = TreemuxKeyboardShortcuts.setShortcut(newShortcut, for: action, in: &settings)
+                    switch result {
+                    case .assigned:
+                        onFeedback(nil)
+                    case .reassigned(let previousOwner):
+                        let format = String(localized: "Reassigned %@ from \"%@\" to \"%@\".", bundle: L10n.bundle)
+                        onFeedback(ShortcutFeedback(
+                            message: String(format: format, newShortcut.displayString, previousOwner.localizedTitle, action.localizedTitle),
+                            tone: .info
+                        ))
+                    case .rejected(let conflict):
+                        let format = String(localized: "%@ is reserved for %@ and cannot be reassigned.", bundle: L10n.bundle)
+                        onFeedback(ShortcutFeedback(
+                            message: String(format: format, conflict.shortcut.displayString, conflict.localizedOwnerTitle),
+                            tone: .warning
+                        ))
+                    }
+                }
             )
             .frame(width: 120)
         }

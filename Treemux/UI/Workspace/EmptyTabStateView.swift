@@ -11,7 +11,12 @@ import SwiftUI
 /// second call to action (design spec §4.1 空状态 / §5.4 kbd).
 struct EmptyTabStateView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(WorkspaceStore.self) private var store: WorkspaceStore?
     let onCreateTab: () -> Void
+
+    private var newTabShortcut: StoredShortcut? {
+        TreemuxKeyboardShortcuts.effectiveShortcut(for: .newTab, in: store?.settings ?? AppSettings())
+    }
 
     var body: some View {
         TreemuxEmptyState(
@@ -19,13 +24,15 @@ struct EmptyTabStateView: View {
             systemImage: "terminal",
             action: (title: "New Terminal", handler: onCreateTab)
         ) {
-            HStack(spacing: Spacing.p4) {
-                ShortcutKeyCaps(shortcut: "⌘T", theme: theme)
-                Text("New Terminal")
-                    .font(DesignFonts.dataCaption)
-                    .foregroundStyle(theme.textSecondary)
+            if let shortcut = newTabShortcut {
+                HStack(spacing: Spacing.p4) {
+                    ShortcutKeyCaps(shortcut: shortcut, theme: theme)
+                    Text("New Terminal")
+                        .font(DesignFonts.dataCaption)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         }
     }
 }

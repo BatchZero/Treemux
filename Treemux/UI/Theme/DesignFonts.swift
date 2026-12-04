@@ -13,6 +13,8 @@
 //  that still typesets by number; add a role there instead of a new literal.
 //
 
+import AppKit
+import CoreText
 import SwiftUI
 
 enum DesignFonts {
@@ -121,4 +123,32 @@ extension DesignFonts {
     static let dataBody: Font = mono(13, weight: .regular)
     /// Micro labels such as pane counts.
     static let dataMicro: Font = mono(10, weight: .semibold)
+
+    // MARK: - Shortcut keycap roles (SF Pro + high legibility + slashed zero)
+
+    /// Builds an SF Pro font tuned for keyboard shortcut pills: proportional
+    /// width keeps uppercase `O` wide and circular, `ss06` adds high-legibility
+    /// disambiguation (`I`/`l`/`1`), and `cv08` slashes digit `0` so `⌘O` and
+    /// `⌘0` are unmistakable at small sizes.
+    static func shortcutNSFont(size: CGFloat, weight: NSFont.Weight) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        let descriptor = base.fontDescriptor.addingAttributes([
+            .featureSettings: [
+                [
+                    NSFontDescriptor.FeatureKey.typeIdentifier: kStylisticAlternativesType,
+                    NSFontDescriptor.FeatureKey.selectorIdentifier: kStylisticAltSixOnSelector,
+                ],
+                [
+                    kCTFontOpenTypeFeatureTag as NSFontDescriptor.FeatureKey: "cv08",
+                    kCTFontOpenTypeFeatureValue as NSFontDescriptor.FeatureKey: 1,
+                ],
+            ],
+        ])
+        return NSFont(descriptor: descriptor, size: size) ?? base
+    }
+
+    /// Keycap badge and shortcut recorder text (11pt SF Pro medium, slashed zero).
+    static let shortcutKey: Font = Font(shortcutNSFont(size: 11, weight: .medium))
+    /// Compact command-palette keycap text (10pt SF Pro semibold, slashed zero).
+    static let shortcutKeyMicro: Font = Font(shortcutNSFont(size: 10, weight: .semibold))
 }

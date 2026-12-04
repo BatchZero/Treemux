@@ -84,4 +84,26 @@ final class DesignFontsTests: XCTestCase {
         // Default glyph weight is medium.
         XCTAssertEqual(DesignFonts.glyph(12), .system(size: 12, weight: .medium))
     }
+
+    func testShortcutKeyFontDistinguishesLetterOFromDigitZero() {
+        let base = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let shortcutFont = DesignFonts.shortcutNSFont(size: 11, weight: .medium)
+
+        func glyphAndWidth(_ font: NSFont, _ text: String) -> (CGGlyph, CGFloat) {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            let run = (CTLineGetGlyphRuns(line) as! [CTRun]).first!
+            var glyph: CGGlyph = 0
+            var advance = CGSize.zero
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 1), &glyph)
+            CTRunGetAdvances(run, CFRange(location: 0, length: 1), &advance)
+            return (glyph, advance.width)
+        }
+
+        let (_, letterOWidth) = glyphAndWidth(shortcutFont, "O")
+        let (slashedZeroGlyph, zeroWidth) = glyphAndWidth(shortcutFont, "0")
+        let (defaultZeroGlyph, _) = glyphAndWidth(base, "0")
+
+        XCTAssertGreaterThan(letterOWidth, zeroWidth, "Proportional SF Pro letter O should be visibly wider than digit 0")
+        XCTAssertNotEqual(slashedZeroGlyph, defaultZeroGlyph, "Shortcut font should enable slashed zero (cv08)")
+    }
 }

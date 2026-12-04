@@ -62,4 +62,30 @@ enum GhosttyTerminalConfig {
         lines.append("cursor-style = \(cursorStyle)")
         return lines
     }
+
+    /// Unbinds Ghostty's built-in shortcuts for actions owned by Treemux's main
+    /// menu so disabling or remapping them in Treemux Settings never falls back
+    /// to Ghostty's defaults, and `⌘+`/`⌘-`/`⌘0` never fight `AdaptiveFontSizeCalculator`.
+    static func keybindLines() -> [String] {
+        let managedBindings = [
+            "super+comma",
+            "super+shift+p",
+            "super+t",
+            "super+w",
+            "super+shift+w",
+            "super+shift+left_bracket",
+            "super+shift+right_bracket",
+            "super+d",
+            "super+shift+d",
+            "super+left_bracket",
+            "super+right_bracket",
+            "super+shift+enter",
+            "super+ctrl+equal",
+            "super+equal",
+            "super+plus",
+            "super+minus",
+            "super+zero",
+        ]
+        return managedBindings.map { "keybind = \($0)=unbind" }
+    }
 }

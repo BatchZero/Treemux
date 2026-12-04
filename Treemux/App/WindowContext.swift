@@ -231,11 +231,23 @@ final class WindowCommandContext {
         case .reopenClosedPane:
             // Spans worktrees and windows, so it goes through the store rather than the selected worktree.
             return ClosedPaneHistory.shared.reopenLast { record in store.reopenClosedTab(record) }
-        case .openSettings, .toggleSidebar, .openProject,
-             .terminalFontSizeIncrease, .terminalFontSizeDecrease,
-             .terminalFontSizeReset:
+        case .terminalFontSizeIncrease:
+            return updateTerminalFontSizeOffset(store.settings.terminal.fontSizeOffset + 1)
+        case .terminalFontSizeDecrease:
+            return updateTerminalFontSizeOffset(store.settings.terminal.fontSizeOffset - 1)
+        case .terminalFontSizeReset:
+            return updateTerminalFontSizeOffset(0)
+        case .openSettings, .toggleSidebar, .openProject:
             return false
         }
+    }
+
+    private func updateTerminalFontSizeOffset(_ value: Int) -> Bool {
+        var draft = store.settings
+        draft.terminal.fontSizeOffset = TerminalSettings.clamp(value)
+        guard draft.terminal != store.settings.terminal else { return true }
+        store.updateSettings(draft)
+        return true
     }
 
     private func performWithSessionController(

@@ -513,13 +513,13 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     private func workspaceAction(for direction: ghostty_action_split_direction_e) -> TerminalWorkspaceAction {
         switch direction {
         case GHOSTTY_SPLIT_DIRECTION_LEFT:
-            return .createSplit(axis: .vertical, placement: .before)
-        case GHOSTTY_SPLIT_DIRECTION_UP:
             return .createSplit(axis: .horizontal, placement: .before)
+        case GHOSTTY_SPLIT_DIRECTION_UP:
+            return .createSplit(axis: .vertical, placement: .before)
         case GHOSTTY_SPLIT_DIRECTION_DOWN:
-            return .createSplit(axis: .horizontal, placement: .after)
-        default:
             return .createSplit(axis: .vertical, placement: .after)
+        default:
+            return .createSplit(axis: .horizontal, placement: .after)
         }
     }
 

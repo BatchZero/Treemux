@@ -38,6 +38,11 @@ enum L10n {
         }
     }
 
+    /// Resolves a dynamic localization key against the active UI language bundle.
+    static func localized(_ key: String) -> String {
+        (bundle ?? .main).localizedString(forKey: key, value: key, table: nil)
+    }
+
     /// Points `bundle` at the `.lproj` named `language` inside `main`; nil
     /// (plain `Bundle.main` lookups) when that directory does not exist.
     static func setLanguage(_ language: String, in main: Bundle = .main) {

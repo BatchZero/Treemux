@@ -40,8 +40,8 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
     case closeTab
     case nextTab
     case previousTab
-    case splitHorizontal
     case splitVertical
+    case splitHorizontal
     case splitBestFit
     case splitLeft
     case splitUp
@@ -65,7 +65,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
             return .general
         case .newTab, .newFileBrowserTab, .closeTab, .nextTab, .previousTab:
             return .tabs
-        case .splitHorizontal, .splitVertical, .splitBestFit, .splitLeft, .splitUp,
+        case .splitVertical, .splitHorizontal, .splitBestFit, .splitLeft, .splitUp,
              .balanceSplits, .movePaneToNewTab, .closeOtherPanes, .closePane,
              .focusNextPane, .focusPreviousPane, .zoomPane, .reopenClosedPane:
             return .panes
@@ -87,8 +87,8 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .closeTab: return "Close Tab"
         case .nextTab: return "Next Tab"
         case .previousTab: return "Previous Tab"
-        case .splitHorizontal: return "Split Down"
         case .splitVertical: return "Split Right"
+        case .splitHorizontal: return "Split Down"
         case .splitBestFit: return "Split Best Fit"
         case .splitLeft: return "Split Left"
         case .splitUp: return "Split Up"
@@ -106,6 +106,10 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
+    var localizedTitle: String {
+        L10n.localized(title)
+    }
+
     var subtitle: String {
         switch self {
         case .openSettings: return "Open the Treemux settings panel."
@@ -117,8 +121,8 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .closeTab: return "Close the current tab."
         case .nextTab: return "Switch to the next tab."
         case .previousTab: return "Switch to the previous tab."
-        case .splitHorizontal: return "Split the focused pane downward."
         case .splitVertical: return "Split the focused pane to the right."
+        case .splitHorizontal: return "Split the focused pane downward."
         case .splitBestFit: return "Automatically split the focused pane along its longer edge."
         case .splitLeft: return "Split the focused pane to the left."
         case .splitUp: return "Split the focused pane upward."
@@ -136,6 +140,10 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
+    var localizedSubtitle: String {
+        L10n.localized(subtitle)
+    }
+
     var defaultShortcut: StoredShortcut? {
         switch self {
         case .openSettings:
@@ -149,21 +157,25 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .newTab:
             return StoredShortcut(key: "t", command: true, shift: false, option: false, control: false)
         case .newFileBrowserTab:
-            return StoredShortcut(key: "t", command: true, shift: true, option: false, control: false)
+            // Matches standard Explorer/Files muscle memory and frees ⇧⌘T for Reopen Closed Pane.
+            return StoredShortcut(key: "e", command: true, shift: true, option: false, control: false)
         case .closeTab:
             return StoredShortcut(key: "w", command: true, shift: true, option: false, control: false)
         case .nextTab:
             return StoredShortcut(key: "]", command: true, shift: true, option: false, control: false)
         case .previousTab:
             return StoredShortcut(key: "[", command: true, shift: true, option: false, control: false)
-        case .splitHorizontal:
-            return StoredShortcut(key: "d", command: true, shift: false, option: false, control: false)
         case .splitVertical:
+            return StoredShortcut(key: "d", command: true, shift: false, option: false, control: false)
+        case .splitHorizontal:
             return StoredShortcut(key: "d", command: true, shift: true, option: false, control: false)
         case .splitBestFit:
-            return StoredShortcut(key: "d", command: true, shift: false, option: true, control: false)
-        case .splitLeft, .splitUp, .balanceSplits, .movePaneToNewTab, .closeOtherPanes:
+            // ⌥⌘D toggles macOS Dock hiding and ⌃⌘D triggers Dictionary Look Up; ⌥⇧⌘D stays conflict-free.
+            return StoredShortcut(key: "d", command: true, shift: true, option: true, control: false)
+        case .splitLeft, .splitUp, .movePaneToNewTab, .closeOtherPanes:
             return nil
+        case .balanceSplits:
+            return StoredShortcut(key: "=", command: true, shift: false, option: false, control: true)
         case .closePane:
             return StoredShortcut(key: "w", command: true, shift: false, option: false, control: false)
         case .focusNextPane:
@@ -173,8 +185,8 @@ enum ShortcutAction: String, CaseIterable, Hashable, Identifiable {
         case .zoomPane:
             return StoredShortcut(key: "\r", command: true, shift: true, option: false, control: false)
         case .reopenClosedPane:
-            // ⌘T / ⇧⌘T are taken (new tab / new file browser tab); Option keeps it in the family.
-            return StoredShortcut(key: "t", command: true, shift: false, option: true, control: false)
+            // Standard macOS/browser shortcut for reopening the last closed tab or pane.
+            return StoredShortcut(key: "t", command: true, shift: true, option: false, control: false)
         case .terminalFontSizeIncrease:
             return StoredShortcut(key: "=", command: true, shift: false, option: false, control: false)
         case .terminalFontSizeDecrease:
