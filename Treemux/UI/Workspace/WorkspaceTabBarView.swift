@@ -45,10 +45,10 @@ struct WorkspaceTabBarView: View {
     /// around the threshold (the inline button is part of the measured width).
     @State private var overflowing = false
 
-    /// Width of the pinned "+" slot (24pt tile + the strip gap), subtracted
+    /// Width of the pinned "+" slot (26pt tile + the strip gap), subtracted
     /// from the measured strip width when the button sits inside the strip so
     /// the overflow decision is the same in both positions (no toggling).
-    private static let newTabSlotWidth: CGFloat = 24 + Spacing.p4
+    private static let newTabSlotWidth: CGFloat = 26 + Spacing.p4
 
     /// True once the tabs alone need more width than the viewport: the strip
     /// scrolls and the "+" button is pinned at the trailing edge. Computed
@@ -115,19 +115,16 @@ struct WorkspaceTabBarView: View {
         paneDragCoordinator?.destination == .newTab
     }
 
-    /// New tab button ("+"): 24pt tile matching the 24pt tab height and the
-    /// 24pt sidebar chrome buttons.
+    /// New tab button ("+"): 26pt `.iconMedium` centered beside the 27pt tabs.
     private var newTabButton: some View {
         let dropShape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
         return Button {
             workspace.createTab()
         } label: {
             Image(systemName: "plus")
-                .font(DesignFonts.glyph(12.5, weight: .regular))
-                .frame(width: 24, height: 24)
+                .font(DesignFonts.glyph(13, weight: .regular))
         }
-        .buttonStyle(.iconSmall)
-        .frame(width: 24, height: 24)
+        .buttonStyle(.iconMedium)
         .overlay {
             ZStack {
                 dropShape.fill(theme.dropTargetColor)
@@ -413,9 +410,9 @@ private struct TabButton: View {
     var onMoveSinglePaneToTab: ((UUID) -> Void)? = nil
     @FocusState private var isFocused: Bool
 
-    /// Segment shape: r6 continuous — the track's r8 minus the 2pt inset, so
-    /// the two are concentric.
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.sm, style: .continuous) }
+    /// Tab card shape: r8 continuous, matching the sidebar's selected card
+    /// curvature for visual continuity across the split divider.
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
 
     /// Close affordance is revealed on hover and stays visible on the selected
     /// tab. A lone tab has no × at all: nothing to tell apart, and the tab
@@ -513,7 +510,7 @@ private struct TabButton: View {
                 }
             }
             .padding(.horizontal, Spacing.p8)
-            .frame(height: WindowChromeMetrics.chromeControlHeight)
+            .frame(height: WindowChromeMetrics.tabHeight)
             .background {
                 ZStack {
                     shape
@@ -526,7 +523,7 @@ private struct TabButton: View {
                             .overlay { shape.fill(theme.selectedColor).opacity(theme.isDarkAppearance ? 0.45 : 0) }
                             .overlay {
                                 TopSpecularHighlight(
-                                    cornerRadius: Radius.sm,
+                                    cornerRadius: Radius.md,
                                     highlightColor: theme.innerHighlightColor
                                 )
                             }
@@ -710,13 +707,13 @@ private struct TabRenameField: View {
             .font(DesignFonts.dataRow)
             .foregroundStyle(theme.textPrimary)
             .padding(.horizontal, Spacing.p8)
-            .frame(height: WindowChromeMetrics.chromeControlHeight)
+            .frame(height: WindowChromeMetrics.tabHeight)
             .background(
                 theme.raisedColor,
-                in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .strokeBorder(theme.focusRingColor, lineWidth: 1.5)
             )
             .focused($isFocused)

@@ -89,7 +89,7 @@ struct WorkspaceTabContainerView: View {
                                     )
                                 )
                                 .overlay(stageShape.strokeBorder(theme.hairlineColor, lineWidth: 1))
-                                .padding(.top, Spacing.p8)
+                                .padding(.top, Spacing.p4)
                                 .padding(.horizontal, Spacing.p8)
                                 .padding(.bottom, Spacing.p8)
                         }
@@ -157,10 +157,10 @@ struct WorkspaceSessionDetailView: View {
             onMovePaneToNewTab: onMovePaneToNewTab,
             onMovePaneToTab: onMovePaneToTab
         )
-        // Pane canvas: 8pt margins on every side so the top stage edge aligns
-        // 1:1 with the first sidebar card (y = 43pt) and matches the 8pt outer
-        // margins around the window.
-        .padding(.top, Spacing.p8)
+        // Pane canvas (design spec §4.1 / §5.6): 4pt below the 39pt detail top
+        // bar puts the stage top edge at y = 43pt (1:1 flush with the first
+        // sidebar card) and leaves an exact 8pt gap beneath the 27pt tabs.
+        .padding(.top, Spacing.p4)
         .padding(.horizontal, Spacing.p8)
         .padding(.bottom, Spacing.p8)
     }
