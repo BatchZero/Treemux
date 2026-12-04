@@ -226,8 +226,11 @@ final class AgentActivityCoordinator {
         }
         let isWatching = isPaneVisible && isAppActive
         let suppressVisual = settings.onlyWhenNotVisible && isWatching
+        // Mutually exclusive banner routing: while Treemux is frontmost show
+        // only the in-app floating card; when Treemux is in the background
+        // post only the macOS system banner so the two never stack together.
         return DeliveryDecision(
-            shouldPostSystemNotification: !suppressVisual,
+            shouldPostSystemNotification: !suppressVisual && !isAppActive,
             shouldShowInAppBanner: !suppressVisual && isAppActive,
             shouldPlaySound: settings.playSound && (!suppressVisual || settings.playSoundWhenVisible)
         )
@@ -265,7 +268,7 @@ final class AgentActivityCoordinator {
             lastNotificationAt[session.id] = now
 
             if decision.shouldPlaySound {
-                UserNotificationService.shared.playSound(for: request.kind)
+                UserNotificationService.shared.playSound(named: settings.soundName)
             }
 
             let workspaceName = store?.workspaceName(containingPane: session.id) ?? "Treemux"
@@ -314,7 +317,7 @@ final class AgentActivityCoordinator {
             await UserNotificationService.shared.requestAuthorizationIfNeeded()
         }
         if settings.playSound {
-            UserNotificationService.shared.playSound(for: .done)
+            UserNotificationService.shared.playSound(named: settings.soundName)
         }
         let title = String(localized: "Test notification", bundle: L10n.bundle)
         let body = String(localized: "Agent alerts, banners, and sounds are working.", bundle: L10n.bundle)

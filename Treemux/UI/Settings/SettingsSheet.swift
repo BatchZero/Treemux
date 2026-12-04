@@ -743,6 +743,34 @@ private struct NotificationSettingsView: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                 }
+                TreemuxSettingsRow(title: "Alert sound") {
+                    HStack(spacing: Spacing.p8) {
+                        Picker("Alert sound", selection: $settings.notifications.soundName) {
+                            ForEach(NotificationSoundPreset.allCases) { preset in
+                                Text(preset.displayName).tag(preset.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 140)
+                        .disabled(!settings.notifications.playSound)
+                        .onChange(of: settings.notifications.soundName) { _, newValue in
+                            if settings.notifications.playSound {
+                                notificationService.playSound(named: newValue)
+                            }
+                        }
+
+                        Button {
+                            notificationService.playSound(named: settings.notifications.soundName)
+                        } label: {
+                            Image(systemName: "speaker.wave.2")
+                                .font(DesignFonts.glyph(12))
+                        }
+                        .buttonStyle(.iconSmall)
+                        .disabled(!settings.notifications.playSound)
+                        .help(String(localized: "Preview sound", bundle: L10n.bundle))
+                        .accessibilityLabel(Text("Preview sound"))
+                    }
+                }
                 TreemuxSettingsRow(title: "Play sound even when visible") {
                     Toggle("", isOn: $settings.notifications.playSoundWhenVisible)
                         .labelsHidden()

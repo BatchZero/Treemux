@@ -98,24 +98,22 @@ final class UserNotificationService: NSObject, UNUserNotificationCenterDelegate 
 
     // MARK: - Independent alert sounds
 
-    /// Maps each attention kind to a crisp macOS system sound.
-    static func systemSoundName(for kind: AgentAttentionKind) -> NSSound.Name {
-        switch kind {
-        case .done, .longCommand:
-            return NSSound.Name("Glass")
-        case .blocked:
-            return NSSound.Name("Ping")
-        case .error:
-            return NSSound.Name("Basso")
+    /// Resolves the configured macOS system sound name, falling back to `Pop`
+    /// when unset or unrecognized.
+    static func resolvedSoundName(_ configuredName: String?) -> NSSound.Name {
+        if let configuredName,
+           let preset = NotificationSoundPreset(rawValue: configuredName) {
+            return NSSound.Name(preset.rawValue)
         }
+        return NSSound.Name(NotificationSoundPreset.defaultSound.rawValue)
     }
 
     /// Plays an independent AppKit alert sound so audio cues stay reliable even
     /// when macOS suppresses notification sounds (Focus mode, ad-hoc Debug
     /// builds, or active-pane audio). Skipped during unit tests.
-    func playSound(for kind: AgentAttentionKind) {
+    func playSound(named configuredName: String?) {
         guard !DaemonLauncher.isRunningUnderTests else { return }
-        let name = Self.systemSoundName(for: kind)
+        let name = Self.resolvedSoundName(configuredName)
         if let template = NSSound(named: name) {
             if let copy = template.copy() as? NSSound {
                 copy.play()

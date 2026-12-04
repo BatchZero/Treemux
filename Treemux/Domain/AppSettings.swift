@@ -198,6 +198,29 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
+/// Curated macOS system alert sounds exposed in Notification Settings.
+enum NotificationSoundPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case pop = "Pop"
+    case tink = "Tink"
+    case hero = "Hero"
+    case purr = "Purr"
+    case submarine = "Submarine"
+    case bottle = "Bottle"
+    case glass = "Glass"
+    case ping = "Ping"
+    case morse = "Morse"
+    case blow = "Blow"
+    case frog = "Frog"
+    case funk = "Funk"
+    case sosumi = "Sosumi"
+    case basso = "Basso"
+
+    static let defaultSound: NotificationSoundPreset = .pop
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+}
+
 /// Settings controlling how terminal activity (AI agent state, long commands,
 /// bells) is surfaced as system notifications, Dock badge and sounds.
 struct NotificationSettings: Codable, Equatable {
@@ -215,6 +238,8 @@ struct NotificationSettings: Codable, Equatable {
     var onlyWhenNotVisible: Bool = true
     /// Play a sound with each notification.
     var playSound: Bool = true
+    /// Selected macOS system sound name (see `NotificationSoundPreset`).
+    var soundName: String = NotificationSoundPreset.defaultSound.rawValue
     /// Continue playing the alert sound even while the pane is visible and active.
     var playSoundWhenVisible: Bool = true
     /// Show the number of unviewed attention items on the Dock icon.
@@ -230,6 +255,7 @@ struct NotificationSettings: Codable, Equatable {
         longCommandThreshold: Double = 10,
         onlyWhenNotVisible: Bool = true,
         playSound: Bool = true,
+        soundName: String = NotificationSoundPreset.defaultSound.rawValue,
         playSoundWhenVisible: Bool = true,
         dockBadge: Bool = true,
         perPaneRateLimit: Double = 60
@@ -241,6 +267,7 @@ struct NotificationSettings: Codable, Equatable {
         self.longCommandThreshold = longCommandThreshold
         self.onlyWhenNotVisible = onlyWhenNotVisible
         self.playSound = playSound
+        self.soundName = soundName
         self.playSoundWhenVisible = playSoundWhenVisible
         self.dockBadge = dockBadge
         self.perPaneRateLimit = perPaneRateLimit
@@ -255,6 +282,8 @@ struct NotificationSettings: Codable, Equatable {
         longCommandThreshold = try container.decodeIfPresent(Double.self, forKey: .longCommandThreshold) ?? 10
         onlyWhenNotVisible = try container.decodeIfPresent(Bool.self, forKey: .onlyWhenNotVisible) ?? true
         playSound = try container.decodeIfPresent(Bool.self, forKey: .playSound) ?? true
+        let decodedSound = try container.decodeIfPresent(String.self, forKey: .soundName) ?? NotificationSoundPreset.defaultSound.rawValue
+        soundName = NotificationSoundPreset(rawValue: decodedSound)?.rawValue ?? NotificationSoundPreset.defaultSound.rawValue
         playSoundWhenVisible = try container.decodeIfPresent(Bool.self, forKey: .playSoundWhenVisible) ?? true
         dockBadge = try container.decodeIfPresent(Bool.self, forKey: .dockBadge) ?? true
         perPaneRateLimit = try container.decodeIfPresent(Double.self, forKey: .perPaneRateLimit) ?? 60

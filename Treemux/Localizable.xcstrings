@@ -414,6 +414,16 @@
         }
       }
     },
+    "Alert sound": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示音"
+          }
+        }
+      }
+    },
     "Alias (Host)": {
       "localizations": {
         "zh-Hans": {
@@ -4224,6 +4234,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "预览并安装"
+          }
+        }
+      }
+    },
+    "Preview sound": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试听提示音"
           }
         }
       }

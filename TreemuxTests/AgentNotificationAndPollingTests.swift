@@ -259,6 +259,7 @@ final class AgentNotificationAndPollingTests: XCTestCase {
     func testNotificationSettingsDefaultsEnableSoundAndAnyEnabled() {
         var settings = NotificationSettings()
         XCTAssertTrue(settings.playSound)
+        XCTAssertEqual(settings.soundName, "Pop")
         XCTAssertTrue(settings.playSoundWhenVisible)
         XCTAssertTrue(settings.anyEnabled)
 
@@ -286,6 +287,7 @@ final class AgentNotificationAndPollingTests: XCTestCase {
         let decoded = try JSONDecoder().decode(NotificationSettings.self, from: legacyJSON)
         XCTAssertFalse(decoded.notifyOnError)
         XCTAssertFalse(decoded.playSound)
+        XCTAssertEqual(decoded.soundName, "Pop")
         XCTAssertTrue(decoded.playSoundWhenVisible)
         XCTAssertEqual(decoded.longCommandThreshold, 15)
         XCTAssertEqual(decoded.perPaneRateLimit, 30)
@@ -323,19 +325,19 @@ final class AgentNotificationAndPollingTests: XCTestCase {
             )
         )
 
-        // Hidden tab while Treemux is frontmost: system banner + in-app banner + sound.
+        // Hidden tab while Treemux is frontmost: in-app banner + sound ONLY (no duplicate system banner).
         XCTAssertEqual(
             AgentActivityCoordinator.deliveryDecision(
                 for: .blocked, settings: defaults, isPaneVisible: false, isAppActive: true, isRateLimited: false
             ),
             AgentActivityCoordinator.DeliveryDecision(
-                shouldPostSystemNotification: true,
+                shouldPostSystemNotification: false,
                 shouldShowInAppBanner: true,
                 shouldPlaySound: true
             )
         )
 
-        // Treemux in background: system banner + sound, no in-app banner.
+        // Treemux in background: system banner + sound ONLY (no in-app banner).
         XCTAssertEqual(
             AgentActivityCoordinator.deliveryDecision(
                 for: .done, settings: defaults, isPaneVisible: true, isAppActive: false, isRateLimited: false
@@ -361,11 +363,11 @@ final class AgentNotificationAndPollingTests: XCTestCase {
     }
 
     @MainActor
-    func testSystemSoundNameMapping() {
-        XCTAssertEqual(UserNotificationService.systemSoundName(for: .done), NSSound.Name("Glass"))
-        XCTAssertEqual(UserNotificationService.systemSoundName(for: .longCommand), NSSound.Name("Glass"))
-        XCTAssertEqual(UserNotificationService.systemSoundName(for: .blocked), NSSound.Name("Ping"))
-        XCTAssertEqual(UserNotificationService.systemSoundName(for: .error), NSSound.Name("Basso"))
+    func testResolvedSoundNameDefaultsToPopAndHonorsValidPresets() {
+        XCTAssertEqual(UserNotificationService.resolvedSoundName(nil), NSSound.Name("Pop"))
+        XCTAssertEqual(UserNotificationService.resolvedSoundName("UnknownSound"), NSSound.Name("Pop"))
+        XCTAssertEqual(UserNotificationService.resolvedSoundName("Tink"), NSSound.Name("Tink"))
+        XCTAssertEqual(UserNotificationService.resolvedSoundName("Hero"), NSSound.Name("Hero"))
     }
 
     @MainActor
