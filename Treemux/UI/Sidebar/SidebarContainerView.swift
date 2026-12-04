@@ -20,8 +20,8 @@ final class SidebarContainerView: NSView {
         scrollView.autohidesScrollers = true
 
         outlineView.headerView = nil
-        outlineView.rowSizeStyle = .default
-        outlineView.rowHeight = 28
+        outlineView.rowSizeStyle = .custom
+        outlineView.rowHeight = 36
         outlineView.indentationPerLevel = 16
         outlineView.floatsGroupRows = false
         // Selection is painted by the SwiftUI row content (raised face, see
