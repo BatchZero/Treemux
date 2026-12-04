@@ -1208,16 +1208,17 @@ final class WorkspaceModel: Identifiable {
         if existingTab?.isManuallyNamed == true {
             return existingTab?.title ?? "Tab"
         }
-        if let focusedPaneID = ctrl.focusedPaneID,
+        if let focusedPaneID = ctrl.focusedPaneID ?? ctrl.layout.firstPaneID,
            let session = ctrl.session(for: focusedPaneID) {
-            // Normalized so Claude Code's spinner glyphs and tmux's
-            // `session:window:program - "title"` wrapper never reach the tab
-            // bar (or workspace-state.json).
-            let title = session.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty { return title }
-            let dir = session.effectiveWorkingDirectory
-            let basename = URL(fileURLWithPath: dir).lastPathComponent
-            if !basename.isEmpty { return basename }
+            let presentation = PaneHeaderPresentation.resolve(
+                rawTitle: session.title,
+                displayTitle: session.displayTitle,
+                tool: session.activity.tool,
+                foregroundProcessName: session.activity.foregroundProcess?.name,
+                reportedWorkingDirectory: session.reportedWorkingDirectory,
+                preferredWorkingDirectory: session.preferredWorkingDirectory
+            )
+            if !presentation.title.isEmpty { return presentation.title }
         }
         return existingTab?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Tab"
     }

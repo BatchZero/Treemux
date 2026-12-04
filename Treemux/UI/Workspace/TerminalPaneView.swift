@@ -67,15 +67,12 @@ struct PaneContextMenuActions {
     var onCloseOtherPanes: (() -> Void)? = nil
 }
 
-/// Displays a single terminal pane with a compact header showing status,
-/// title, and working directory, followed by the Ghostty terminal surface.
-///
-/// The header is only drawn in split layouts (a lone pane's tab carries its
-/// header information, see `WorkspaceTabBarView`) — except while the session
-/// is not healthy, when a lone pane gets a compact reconnect row instead so
-/// the reconnect control never disappears on a dead pane.
+/// Displays a single terminal pane with a Rex-style header showing program
+/// icon, title, working directory, and trailing pane actions (split right/down,
+/// move to new tab, zoom, close), followed by the Ghostty terminal surface.
 struct TerminalPaneView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(WorkspaceStore.self) private var store: WorkspaceStore?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: ShellSession
     var onClose: () -> Void
@@ -89,7 +86,9 @@ struct TerminalPaneView: View {
     /// The focus ring only distinguishes panes from each other, so it is drawn
     /// in split layouts only (a lone pane is always "focused").
     var showsFocusRing: Bool = false
-    /// Whether this pane is part of a split and therefore needs its own header.
+    /// Whether this pane renders its header bar. Enabled for both single and
+    /// split panes so program metadata and split/zoom/close controls are always
+    /// directly reachable on the pane itself.
     var showsHeader: Bool = true
     @State private var showsReconnectConfirmation = false
     @State private var isHeaderHovered = false
@@ -149,7 +148,9 @@ struct TerminalPaneView: View {
             )
 
             // Terminal surface with optional soft inactive-pane dimming.
-            TerminalHostView(session: session, shouldRestoreFocus: true)
+            // Only the focused pane restores first responder on reparent so a
+            // split source pane never steals focus from the newly created pane.
+            TerminalHostView(session: session, shouldRestoreFocus: session.isFocusedInWorkspace)
                 .opacity(isDimmedInactive ? 0.88 : 1.0)
                 .animation(Motion.hover, value: isDimmedInactive)
         }
@@ -200,21 +201,131 @@ struct TerminalPaneView: View {
 
     // MARK: - Pane header
 
-    // Header order (design spec §4.1): status dot → tool icon → title →
-    // cwd → tmux badge → reconnect / close.
+    private var headerPresentation: PaneHeaderPresentation {
+        PaneHeaderPresentation.resolve(
+            rawTitle: session.title,
+            displayTitle: session.displayTitle,
+            tool: session.activity.tool,
+            foregroundProcessName: session.activity.foregroundProcess?.name,
+            reportedWorkingDirectory: session.reportedWorkingDirectory,
+            preferredWorkingDirectory: session.preferredWorkingDirectory
+        )
+    }
+
+    private var actionsState: PaneHeaderActionsState {
+        PaneHeaderActionsState.resolve(
+            isMultiPane: contextActions?.isMultiPane ?? false,
+            isZoomed: contextActions?.isZoomed ?? false,
+            isFocused: session.isFocusedInWorkspace,
+            isHeaderHovered: isHeaderHovered,
+            hasSplitRight: contextActions?.onSplitRight != nil,
+            hasSplitDown: contextActions?.onSplitDown != nil,
+            hasMoveToNewTab: contextActions?.onMoveToNewTab != nil,
+            hasToggleZoom: contextActions?.onToggleZoom != nil
+        )
+    }
+
+    private func shortcutHelp(_ title: String, action: ShortcutAction) -> String {
+        TreemuxKeyboardShortcuts.helpText(
+            title: title,
+            action: action,
+            in: store?.settings ?? AppSettings()
+        )
+    }
+
+    // Header order (Rex-inspired, Quiet Precision tokens):
+    // leading: [program icon] [agent/health indicator] [title] [path] [tmux]
+    // trailing: [reconnect (when unhealthy)] [split right] [split down] [move to new tab] [zoom] [close]
     private var paneHeader: some View {
-        HStack(spacing: Spacing.p4) {
+        let state = actionsState
+        return HStack(spacing: Spacing.p4) {
             paneDragHandle
-            reconnectButton
-            closeButton
+
+            HStack(spacing: Spacing.p2) {
+                if showsReconnectHeader {
+                    reconnectButton
+                }
+                paneActionButtons(state: state)
+            }
+            .opacity(state.showsActions || showsReconnectHeader ? 1 : 0)
+            .allowsHitTesting(state.showsActions || showsReconnectHeader)
+            .animation(Motion.hoverAnimation(state.showsActions), value: state.showsActions)
         }
         .padding(.horizontal, Spacing.p8)
-        .frame(height: 28)
+        .frame(height: 30)
         .background(theme.paneBackground)
         .hairline(.bottom)
+        .onHover { isHeaderHovered = $0 }
         .contextMenu {
             paneContextMenu
         }
+    }
+
+    @ViewBuilder
+    private func paneActionButtons(state: PaneHeaderActionsState) -> some View {
+        Button {
+            contextActions?.onSplitRight?()
+        } label: {
+            Image(systemName: "rectangle.split.2x1")
+                .font(DesignFonts.glyph(11))
+        }
+        .buttonStyle(.iconSmall)
+        .disabled(!state.canSplitRight)
+        .help(shortcutHelp(String(localized: "Split Right", bundle: L10n.bundle), action: .splitVertical))
+        .accessibilityLabel(Text("Split Right"))
+
+        Button {
+            contextActions?.onSplitDown?()
+        } label: {
+            Image(systemName: "rectangle.split.1x2")
+                .font(DesignFonts.glyph(11))
+        }
+        .buttonStyle(.iconSmall)
+        .disabled(!state.canSplitDown)
+        .help(shortcutHelp(String(localized: "Split Down", bundle: L10n.bundle), action: .splitHorizontal))
+        .accessibilityLabel(Text("Split Down"))
+
+        Button {
+            contextActions?.onMoveToNewTab?()
+        } label: {
+            Image(systemName: "rectangle.on.rectangle")
+                .font(DesignFonts.glyph(11))
+        }
+        .buttonStyle(.iconSmall)
+        .disabled(!state.canMoveToNewTab)
+        .help(shortcutHelp(String(localized: "Move Pane to New Tab", bundle: L10n.bundle), action: .movePaneToNewTab))
+        .accessibilityLabel(Text("Move Pane to New Tab"))
+
+        Button {
+            contextActions?.onToggleZoom?()
+        } label: {
+            Image(
+                systemName: state.isZoomed
+                    ? "arrow.down.right.and.arrow.up.left"
+                    : "arrow.up.left.and.arrow.down.right"
+            )
+            .font(DesignFonts.glyph(10.5))
+        }
+        .buttonStyle(.icon(.s, isActive: state.isZoomed))
+        .disabled(!state.canToggleZoom)
+        .help(
+            shortcutHelp(
+                state.isZoomed
+                    ? String(localized: "Restore Pane Size", bundle: L10n.bundle)
+                    : String(localized: "Zoom Pane", bundle: L10n.bundle),
+                action: .zoomPane
+            )
+        )
+        .accessibilityLabel(state.isZoomed ? Text("Restore Pane Size") : Text("Zoom Pane"))
+
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(DesignFonts.glyph(10.5))
+        }
+        .buttonStyle(.iconSmall)
+        .disabled(!state.canClose)
+        .help(shortcutHelp(String(localized: "Close Pane", bundle: L10n.bundle), action: .closePane))
+        .accessibilityLabel(Text("Close Pane"))
     }
 
     @ViewBuilder
@@ -241,7 +352,7 @@ struct TerminalPaneView: View {
             if actions.isMultiPane, let onBalanceSplits = actions.onBalanceSplits {
                 Button("Balance Splits", action: onBalanceSplits)
             }
-            if let onToggleZoom = actions.onToggleZoom {
+            if let onToggleZoom = actions.onToggleZoom, actions.isMultiPane || actions.isZoomed {
                 Button(actions.isZoomed ? "Restore Pane Size" : "Zoom Pane", action: onToggleZoom)
             }
 
@@ -327,7 +438,6 @@ struct TerminalPaneView: View {
     private var paneDragHandle: some View {
         if let onDragChanged, let onDragEnded {
             paneHeaderContent
-                .onHover { isHeaderHovered = $0 }
                 .gesture(
                     DragGesture(minimumDistance: 5, coordinateSpace: .named(PaneDragSpace.name))
                         .onChanged { value in
@@ -343,36 +453,34 @@ struct TerminalPaneView: View {
     }
 
     private var paneHeaderContent: some View {
-        HStack(spacing: Spacing.p4) {
-            if onDragChanged != nil {
-                Image(systemName: "line.3.horizontal")
-                    .font(DesignFonts.glyph(9, weight: .medium))
-                    .foregroundStyle(isHeaderHovered || isBeingDragged ? theme.textSecondary : theme.textMuted.opacity(0.6))
-                    .animation(Motion.hoverAnimation(isHeaderHovered), value: isHeaderHovered)
+        let presentation = headerPresentation
+        let showsHealthDot = session.lifecycle == .exited || session.lifecycle == .starting
+        let isUnfocusedSplit = showsFocusRing && !session.isFocusedInWorkspace
+        return HStack(spacing: Spacing.p4) {
+            PaneHeaderIconView(icon: presentation.icon, emphasized: !isUnfocusedSplit)
+
+            if showsHealthDot {
+                PaneStatusDot(color: statusColor)
             }
 
-            PaneStatusDot(color: statusColor)
-
-            // Agent / command status: 12pt tool icon + state ring, message as tooltip.
-            if let tool = session.activity.tool {
-                AgentToolIcon(tool: tool, size: 12)
-                    .help(tool.descriptor.displayName)
-            }
             AgentStatusBadge(activity: session.activity, showsToolIcon: false)
 
-            Text(session.displayTitle)
-                .font(DesignFonts.dataTitle)
-                .foregroundStyle(isDimmedInactive ? theme.textSecondary : theme.textPrimary)
+            Text(presentation.title)
+                .font(DesignFonts.dataRowMedium)
+                .foregroundStyle(isUnfocusedSplit ? theme.textSecondary : theme.textPrimary)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
                 .help(session.title)
 
-            Spacer()
-
-            if let cwd = session.reportedWorkingDirectory {
-                Text(Self.abbreviatedPath(cwd))
-                    .font(DesignFonts.dataMeta)
-                    .foregroundStyle(theme.textSecondary)
+            if let path = presentation.displayPath {
+                Text(path)
+                    .font(DesignFonts.dataCaption)
+                    .foregroundStyle(isUnfocusedSplit ? theme.textMuted : theme.textSecondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.leading, Spacing.p4)
+                    .help(presentation.fullPath ?? path)
             }
 
             // badge-label: solid accentContainer with onAccentContainer content.
@@ -388,9 +496,12 @@ struct TerminalPaneView: View {
                 .padding(.horizontal, Spacing.p8)
                 .frame(height: 16)
                 .background(theme.accentContainerColor, in: Capsule())
+                .padding(.leading, Spacing.p2)
             }
+
+            Spacer(minLength: Spacing.p4)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -458,9 +569,7 @@ struct TerminalPaneView: View {
 
     /// Replaces the home-directory prefix with "~".
     static func homeAbbreviated(_ path: String) -> String {
-        let home = NSHomeDirectory()
-        guard path == home || path.hasPrefix(home + "/") else { return path }
-        return "~" + path.dropFirst(home.count)
+        PaneHeaderPresentation.homeAbbreviated(path)
     }
 
     /// `homeAbbreviated(_:)`, reduced to the last two components behind an
@@ -498,6 +607,29 @@ struct TerminalPaneView: View {
         case .idle:
             return theme.textMuted
         }
+    }
+}
+
+/// Leading program/tool icon inside a terminal pane header (fixed 14pt slot so
+/// titles align vertically across stacked splits).
+private struct PaneHeaderIconView: View {
+    @Environment(ThemeManager.self) private var theme
+    let icon: PaneHeaderIcon
+    let emphasized: Bool
+
+    var body: some View {
+        Group {
+            switch icon {
+            case .agent(let tool):
+                AgentToolIcon(tool: tool, size: 12, emphasized: emphasized)
+                    .help(tool.descriptor.displayName)
+            case .symbol(let symbolName):
+                Image(systemName: symbolName)
+                    .font(DesignFonts.glyph(11.5, weight: .medium))
+                    .foregroundStyle(emphasized ? theme.textSecondary : theme.textMuted)
+            }
+        }
+        .frame(width: 14, height: 14)
     }
 }
 

@@ -7,6 +7,7 @@ final class ProgramCatalogTests: XCTestCase {
 
     func testIdentifiesEveryToolByProcessName() {
         let expectations: [(name: String, tool: AgentTool)] = [
+            ("agy", .antigravity), ("antigravity", .antigravity),
             ("claude", .claudeCode), ("codex", .codex), ("opencode", .opencode), ("pi", .pi),
             ("amp", .amp), ("aider", .aider), ("cursor-agent", .cursorAgent), ("copilot", .copilot),
             ("goose", .goose), ("qwen", .qwenCode), ("qwen-code", .qwenCode),

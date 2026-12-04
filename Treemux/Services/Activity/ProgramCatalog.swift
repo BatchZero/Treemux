@@ -9,6 +9,7 @@ import Foundation
 /// for the rule table (the order only matters for the per-rule passes, every
 /// rule below is unambiguous across tools).
 enum AgentTool: String, CaseIterable, Codable, Equatable, Sendable {
+    case antigravity
     case claudeCode
     case codex
     case opencode
@@ -111,6 +112,16 @@ enum ProgramCatalog {
 
     static func descriptor(for tool: AgentTool) -> AgentToolDescriptor {
         switch tool {
+        case .antigravity:
+            AgentToolDescriptor(
+                tool: .antigravity,
+                appID: "antigravity",
+                displayName: "Antigravity",
+                symbolName: "pyramid",
+                processNames: ["agy", "antigravity"],
+                argvNeedles: ["antigravity"],
+                environmentMarkers: [:]
+            )
         case .claudeCode:
             AgentToolDescriptor(
                 tool: .claudeCode,

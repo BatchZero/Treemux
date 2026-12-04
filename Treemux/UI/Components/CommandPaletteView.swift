@@ -89,7 +89,7 @@ struct CommandPaletteView: View {
             // padding) so the field text and the row titles share a column.
             HStack(spacing: Spacing.p8) {
                 Image(systemName: "command")
-                    .font(DesignFonts.glyph(16))
+                    .font(DesignFonts.glyph(14.5, weight: .regular))
                     .foregroundStyle(theme.textMuted)
                     .frame(width: 20, height: 20)
                 TextField(
@@ -197,20 +197,20 @@ struct CommandPaletteView: View {
             ),
             PaletteCommand(
                 title: "New Tab",
-                subtitle: nil, icon: "plus.rectangle",
+                subtitle: nil, icon: "plus.square",
                 shortcut: shortcut(for: .newTab),
                 action: { commandContext.perform(.newTab) }
             ),
             PaletteCommand(
                 title: "New File Browser Tab",
-                subtitle: "Open the active worktree as a file browser",
+                subtitle: "Browse files in the current workspace",
                 icon: "folder.badge.plus",
                 shortcut: shortcut(for: .newFileBrowserTab),
                 action: { commandContext.perform(.newFileBrowserTab) }
             ),
             PaletteCommand(
                 title: "Close Tab",
-                subtitle: nil, icon: "xmark.rectangle",
+                subtitle: nil, icon: "xmark.square",
                 shortcut: shortcut(for: .closeTab),
                 action: { commandContext.perform(.closeTab) }
             ),
@@ -298,7 +298,7 @@ struct CommandPaletteView: View {
             ),
             PaletteCommand(
                 title: "Close Pane",
-                subtitle: nil, icon: "xmark.square",
+                subtitle: nil, icon: "xmark",
                 shortcut: shortcut(for: .closePane),
                 action: { commandContext.perform(.closePane) }
             ),
@@ -396,9 +396,10 @@ private struct CommandRow: View {
     var body: some View {
         HStack(spacing: Spacing.p8) {
             Image(systemName: command.icon)
-                .font(DesignFonts.glyph(16))
+                .font(DesignFonts.glyph(14, weight: .regular))
+                .imageScale(.medium)
                 .foregroundStyle(isSelected ? theme.accentColor : theme.textSecondary)
-                .frame(width: 20, height: 20)
+                .frame(width: 20, height: 20, alignment: .center)
 
             VStack(alignment: .leading, spacing: Spacing.p2) {
                 Text(LocalizedStringKey(command.title))

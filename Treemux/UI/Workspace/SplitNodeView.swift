@@ -8,15 +8,13 @@ import SwiftUI
 /// Renders a `SessionLayoutNode` tree and participates in the canvas-wide
 /// pane drag-and-drop session managed by `PaneDragCoordinator`.
 struct SplitNodeView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.paneDragCoordinator) private var inheritedDragCoordinator
     let sessionController: WorkspaceSessionController
     let node: SessionLayoutNode
     var onClosePane: (UUID) -> Void
-    /// Hosts without a tab bar (the detached single-worktree window) have no
-    /// other place to show the pane header information, so a lone pane keeps
-    /// its header there. In the main window the tab carries it (spec §4.1).
-    var showsSinglePaneHeader: Bool = false
+    /// Every terminal pane renders its own Rex-style header (program icon,
+    /// title, working directory, and pane actions).
+    var showsSinglePaneHeader: Bool = true
     /// Owning terminal tab ID, enabling cross-tab drag-and-drop and context-menu moves.
     var sourceTabID: UUID? = nil
     /// Other terminal tabs in the same worktree available as move targets.
@@ -27,11 +25,6 @@ struct SplitNodeView: View {
     /// Fallback coordinator used when `SplitNodeView` is hosted standalone
     /// without a wrapping `WorkspaceTabContainerView` (e.g. detached worktree windows).
     @State private var fallbackDragCoordinator = PaneDragCoordinator()
-
-    /// Panes this view has already rendered. A pane new to the set fades in;
-    /// one that merely moved to another place in the tree appears in place
-    /// (see `SplitNodeBranchView.paneTransition(_:)`).
-    @State private var knownPaneIDs: Set<UUID> = []
 
     private var dragCoordinator: PaneDragCoordinator {
         inheritedDragCoordinator ?? fallbackDragCoordinator
@@ -61,7 +54,9 @@ struct SplitNodeView: View {
                     TerminalPaneView(
                         session: session,
                         onClose: { onClosePane(zoomedID) },
-                        contextActions: makeContextActions(for: zoomedID, isZoomed: true)
+                        contextActions: makeContextActions(for: zoomedID, isZoomed: true),
+                        showsFocusRing: false,
+                        showsHeader: true
                     )
                 } else {
                     PendingPaneView(sessionController: sessionController, paneID: zoomedID)
@@ -79,10 +74,9 @@ struct SplitNodeView: View {
                     },
                     onCommitDrag: handleDragCommit,
                     // Panes only need a focus ring when there is more than
-                    // one of them; the header follows the tab-bar rule above.
+                    // one of them; every pane keeps its Rex-style header.
                     showsFocusRing: isSplit,
-                    showsHeader: isSplit || showsSinglePaneHeader,
-                    knownPaneIDs: knownPaneIDs
+                    showsHeader: isSplit || showsSinglePaneHeader
                 )
             }
         }
@@ -92,13 +86,11 @@ struct SplitNodeView: View {
             dragCoordinator.canvasFrame = frame
             sessionController.lastMeasuredCanvasSize = frame.size
         }
-        // Pane insert / remove fade panes in and out with no frame
-        // interpolation (spec §6.2 #17). Keyed on pane identity rather than
-        // the whole node so divider drags (which mutate the fraction every
-        // frame) are never animated, and disabled during pane drags.
-        .animation(reduceMotion || dragCoordinator.isDragging ? nil : Motion.emphasized, value: node.paneIDs)
-        .onChange(of: node.paneIDs, initial: true) { _, paneIDs in
-            knownPaneIDs.formUnion(paneIDs)
+        // Tier 0 (design-system.md §6.1): never animate split container frames
+        // on pane mutations — frame interpolation floods Ghostty with transient
+        // TIOCSWINSZ events and corrupts TUI/shell layout in the split source.
+        .transaction { transaction in
+            transaction.animation = nil
         }
     }
 
@@ -126,8 +118,7 @@ struct SplitNodeView: View {
                 sessionController.equalizeSplits()
             },
             onToggleZoom: {
-                sessionController.focusedPaneID = paneID
-                sessionController.toggleZoom()
+                sessionController.toggleZoom(for: paneID)
             },
             onMoveToNewTab: onMovePaneToNewTab.map { handler in
                 { handler(paneID) }
@@ -172,7 +163,6 @@ private struct SplitNodeBranchView: View {
     var onCommitDrag: (PaneDragSession, PaneDragDestination) -> Void
     var showsFocusRing: Bool = false
     var showsHeader: Bool = true
-    var knownPaneIDs: Set<UUID> = []
 
     @ViewBuilder
     var body: some View {
@@ -190,26 +180,12 @@ private struct SplitNodeBranchView: View {
                 showsFocusRing: showsFocusRing,
                 showsHeader: showsHeader
             )
-            .transition(paneTransition(for: leaf.paneID))
+            .id(leaf.paneID)
         case .split(let splitNode):
             GeometryReader { geometry in
                 splitBody(splitNode, in: geometry.size)
             }
         }
-    }
-
-    /// Panes fade out when they leave the tree, but only panes this view has
-    /// never rendered fade in. A re-parented pane (`.pane` → `.split` on a
-    /// split, a drop rearrange, a merge) lands in the other branch of the node
-    /// switch and so gets a new identity: `TerminalHostView.makeNSView` moves
-    /// `session.nsView` into its new container at once, the outgoing container
-    /// fades out empty and a symmetric fade-in would show the live terminal at
-    /// zero opacity for the whole 240ms. Known panes therefore appear in place.
-    private func paneTransition(for paneID: UUID) -> AnyTransition {
-        .asymmetric(
-            insertion: knownPaneIDs.contains(paneID) ? .identity : .opacity,
-            removal: .opacity
-        )
     }
 
     @ViewBuilder
@@ -291,8 +267,7 @@ private struct SplitNodeBranchView: View {
             contextActionsProvider: contextActionsProvider,
             onCommitDrag: onCommitDrag,
             showsFocusRing: showsFocusRing,
-            showsHeader: showsHeader,
-            knownPaneIDs: knownPaneIDs
+            showsHeader: showsHeader
         )
     }
 }

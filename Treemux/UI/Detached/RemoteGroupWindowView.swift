@@ -16,7 +16,28 @@ struct RemoteGroupWindowView: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
     @Environment(\.windowCommandContext) private var commandContext
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var detailMinX: CGFloat = 240
     @State private var localSelection: UUID?
+
+    private var leadingInset: CGFloat {
+        commandContext?.resolvedLeadingInset ?? WindowChromeMetrics.trafficLightLeadingInset
+    }
+
+    private var collapsedProgress: CGFloat {
+        WindowChromeLayoutMath.collapsedAccessoryProgress(
+            detailMinX: detailMinX,
+            leadingInset: leadingInset,
+            isSidebarCollapsed: columnVisibility == .detailOnly
+        )
+    }
+
+    private var detailTopBarLeadingInset: CGFloat {
+        WindowChromeLayoutMath.detailTopBarLeadingInset(
+            detailMinX: detailMinX,
+            leadingInset: leadingInset
+        )
+    }
 
     /// Workspaces belonging to this remote group, in store order.
     private var workspaces: [WorkspaceModel] {
@@ -44,43 +65,69 @@ struct RemoteGroupWindowView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             // No `selection:` binding and no row insets, for the same reasons
             // as the workspace window: rows draw their own faces and a tap
             // sets `localSelection` directly.
-            List {
-                ForEach(workspaces) { ws in
-                    let isSelected = selectedWorkspace?.id == ws.id
-                    row(for: ws)
-                        .detachedSidebarRowSurface(isSelected: isSelected, theme: theme)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            localSelection = ws.id
-                        }
+            VStack(spacing: 0) {
+                SidebarTopChromeBar(title: displayTitle)
+
+                List {
+                    ForEach(workspaces) { ws in
+                        let isSelected = selectedWorkspace?.id == ws.id
+                        row(for: ws)
+                            .detachedSidebarRowSurface(isSelected: isSelected, theme: theme)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                localSelection = ws.id
+                            }
+                    }
                 }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .environment(\.defaultMinListRowHeight, 0)
+                .scrollContentBackground(.hidden)
             }
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .environment(\.defaultMinListRowHeight, 0)
-            .scrollContentBackground(.hidden)
             .background(theme.sidebarBackground)
-            .navigationTitle(displayTitle)
+            .ignoresSafeArea(.container, edges: .top)
+            .environment(\.sidebarCollapsedProgress, collapsedProgress)
             .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
         } detail: {
-            if let ws = selectedWorkspace {
-                WorkspaceTabContainerView(workspace: ws)
-                    .id(ws.id)
-            } else {
-                TreemuxEmptyState(
-                    title: "No Project Selected",
-                    systemImage: "folder",
-                    description: "This server has no projects."
-                )
+            Group {
+                if let ws = selectedWorkspace {
+                    WorkspaceTabContainerView(workspace: ws)
+                        .id(ws.id)
+                } else {
+                    VStack(spacing: 0) {
+                        DetailEmptyTopChromeBar()
+                        TreemuxEmptyState(
+                            title: "No Project Selected",
+                            systemImage: "folder",
+                            description: "This server has no projects."
+                        )
+                    }
+                }
             }
+            .ignoresSafeArea(.container, edges: .top)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(WindowChromeSpace.name)).minX
+            } action: { _, minX in
+                detailMinX = minX
+            }
+            .environment(\.isSidebarCollapsed, columnVisibility == .detailOnly)
+            .environment(\.detailTopBarLeadingInset, detailTopBarLeadingInset)
         }
+        .coordinateSpace(name: WindowChromeSpace.name)
         .navigationSplitViewStyle(.prominentDetail)
         .treemuxWindowToolbar()
+        .overlay(alignment: .topLeading) {
+            WindowTopLeadingChromeOverlay(collapsedProgress: collapsedProgress)
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        .overlay {
+            TreemuxToastOverlay()
+        }
         .overlay(alignment: .topTrailing) {
             AgentNotificationBannerOverlay()
         }

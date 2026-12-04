@@ -41,10 +41,12 @@ struct WorkspaceTabContainerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Tab bar: always shown while there is a tab to select. A lone tab
-            // carries the pane header information (design spec §4.1, Zed model).
+            // Top bar: tabs share the 38pt chrome row with traffic lights and
+            // collapsed-sidebar controls; empty workspaces keep a drag strip.
             if !workspace.tabs.isEmpty {
                 WorkspaceTabBarView(workspace: workspace)
+            } else {
+                DetailEmptyTopChromeBar()
             }
 
             // Content area: dispatch by tab kind
@@ -87,7 +89,7 @@ struct WorkspaceTabContainerView: View {
                                     )
                                 )
                                 .overlay(stageShape.strokeBorder(theme.hairlineColor, lineWidth: 1))
-                                .padding(.top, Spacing.p4)
+                                .padding(.top, Spacing.p8)
                                 .padding(.horizontal, Spacing.p8)
                                 .padding(.bottom, Spacing.p8)
                         }
@@ -130,10 +132,10 @@ struct WorkspaceTabContainerView: View {
 struct WorkspaceSessionDetailView: View {
     let controller: WorkspaceSessionController
     var onCloseTab: () -> Void
-    /// See `SplitNodeView.showsSinglePaneHeader`: true for hosts without a
-    /// tab bar, where the lone pane's header is the only place for its title,
-    /// cwd and close control.
-    var showsSinglePaneHeader: Bool = false
+    /// Every terminal pane now renders its own Rex-style header (program icon,
+    /// title, working directory, and pane actions). Kept as a parameter so
+    /// existing call sites remain source-compatible.
+    var showsSinglePaneHeader: Bool = true
     var sourceTabID: UUID? = nil
     var otherTerminalTabs: [PaneTransferTabTarget] = []
     var onMovePaneToNewTab: ((UUID) -> Void)? = nil
@@ -155,10 +157,10 @@ struct WorkspaceSessionDetailView: View {
             onMovePaneToNewTab: onMovePaneToNewTab,
             onMovePaneToTab: onMovePaneToTab
         )
-        // Pane canvas (design spec §4.1 / §5.6): the pane cards float on the
-        // window background with a 4pt top and 8pt side / bottom inset. The
-        // gutter between cards is the 8pt split divider.
-        .padding(.top, Spacing.p4)
+        // Pane canvas: 8pt margins on every side so the top stage edge aligns
+        // 1:1 with the first sidebar card (y = 43pt) and matches the 8pt outer
+        // margins around the window.
+        .padding(.top, Spacing.p8)
         .padding(.horizontal, Spacing.p8)
         .padding(.bottom, Spacing.p8)
     }
