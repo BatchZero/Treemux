@@ -62,6 +62,12 @@ struct TerminalPaneView: View {
     @State private var showsReconnectConfirmation = false
 
     private var drawsFocusRing: Bool { showsFocusRing && session.isFocusedInWorkspace }
+    private var isDimmedInactive: Bool {
+        showsFocusRing && !session.isFocusedInWorkspace && theme.dimInactivePanes
+    }
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+    }
 
     /// Disconnected / error / reconnecting states keep the header (and with it
     /// the reconnect button) reachable even in a single-pane layout.
@@ -94,25 +100,40 @@ struct TerminalPaneView: View {
             .transition(.opacity)
             .animation(reduceMotion ? Motion.reduced : Motion.hover, value: drawsHeader)
 
-            if let notice = session.remoteServerNotice {
-                remoteServerNoticeBar(notice)
-            } else if session.isReattaching || session.isRelayReconnecting {
-                reattachBar
-            } else if session.reconnectError != nil {
-                reconnectFailureBar
+            Group {
+                if let notice = session.remoteServerNotice {
+                    remoteServerNoticeBar(notice)
+                } else if session.isReattaching || session.isRelayReconnecting {
+                    reattachBar
+                } else if session.reconnectError != nil {
+                    reconnectFailureBar
+                }
             }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+            .animation(
+                Motion.adaptive(Motion.smooth, reduceMotion: reduceMotion),
+                value: session.remoteServerNotice?.displayName ?? session.reconnectError ?? (session.isReattaching || session.isRelayReconnecting ? "reattach" : "")
+            )
 
-            // Terminal surface
+            // Terminal surface with optional soft inactive-pane dimming.
             TerminalHostView(session: session, shouldRestoreFocus: true)
+                .opacity(isDimmedInactive ? 0.88 : 1.0)
+                .animation(Motion.hover, value: isDimmedInactive)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+        .clipShape(cardShape)
         .overlay(
-            // One stroke for both states: a hairline at rest, a 1.5pt focusRing on
-            // the pane that owns keyboard focus. Only the color / width animate.
-            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+            TopSpecularHighlight(
+                cornerRadius: Radius.lg,
+                highlightColor: theme.innerHighlightColor.opacity(drawsFocusRing ? 0.9 : 0.65)
+            )
+        )
+        .overlay(
+            // Refined focus indicator: calm tinted accent border when focused
+            // in a split layout, crisp hairline at rest.
+            cardShape
                 .strokeBorder(
-                    drawsFocusRing ? theme.focusRingColor : theme.hairlineColor,
-                    lineWidth: drawsFocusRing ? 1.5 : 1
+                    drawsFocusRing ? theme.focusRingColor.opacity(0.75) : theme.hairlineColor,
+                    lineWidth: drawsFocusRing ? 1.25 : 1
                 )
                 .animation(Motion.hover, value: drawsFocusRing)
         )
@@ -214,7 +235,7 @@ struct TerminalPaneView: View {
 
             Text(session.displayTitle)
                 .font(DesignFonts.dataTitle)
-                .foregroundStyle(theme.textPrimary)
+                .foregroundStyle(isDimmedInactive ? theme.textSecondary : theme.textPrimary)
                 .lineLimit(1)
                 .help(session.title)
 
@@ -247,63 +268,41 @@ struct TerminalPaneView: View {
     }
 
     private var reconnectFailureBar: some View {
-        HStack(spacing: Spacing.p8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(DesignFonts.glyph(10))
-                .foregroundStyle(theme.dangerColor)
-            Text(session.reconnectError ?? "")
-                .font(DesignFonts.footnote)
-                .foregroundStyle(theme.textSecondary)
-                .lineLimit(1)
-            Spacer()
+        TreemuxInlineBanner(
+            severity: .danger,
+            symbol: "exclamationmark.triangle.fill",
+            verbatim: session.reconnectError ?? ""
+        ) {
             Button("Retry") {
                 session.retryReconnect()
             }
-            .font(DesignFonts.caption)
-            .foregroundStyle(themeColor(for: TerminalReconnectPresentation.role(for: .retry)))
+            .buttonStyle(.treemux(.secondary, size: .compact))
             Button("Start Shell") {
                 session.startShellAfterReconnectFailure()
             }
-            .font(DesignFonts.caption)
-            .foregroundStyle(themeColor(for: TerminalReconnectPresentation.role(for: .startShell)))
+            .buttonStyle(.treemux(.ghost, size: .compact))
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, Spacing.p8)
-        .padding(.vertical, Spacing.p4)
-        .background(theme.paneBackground)
-        .hairline(.bottom)
         .help(session.lastAttachExitReason ?? "")
     }
 
     /// One-time, dismissable notice for SSH hosts without Treemux Server or
     /// tmux (W1). Never a persistent banner.
     private func remoteServerNoticeBar(_ notice: RemoteServerNotice) -> some View {
-        HStack(spacing: Spacing.p8) {
-            Image(systemName: "server.rack")
-                .font(DesignFonts.glyph(10))
-                .foregroundStyle(theme.accentColor)
-            Text("No Treemux Server or tmux on \(notice.displayName). Sessions on this server won’t survive disconnects.")
-                .font(DesignFonts.footnote)
-                .foregroundStyle(theme.textSecondary)
-                .lineLimit(1)
-            Spacer()
+        TreemuxInlineBanner(
+            severity: .info,
+            symbol: "server.rack",
+            message: "No Treemux Server or tmux on \(notice.displayName). Sessions on this server won’t survive disconnects."
+        ) {
             Button("Install Treemux Server…") {
                 session.installRemoteServer(notice: notice)
             }
-            .font(DesignFonts.caption)
-            .foregroundStyle(theme.accentColor)
+            .buttonStyle(.treemux(.secondary, size: .compact))
             .disabled(RemoteServerInstaller.shared.isInstalling)
             Button("Not Now") {
                 session.dismissRemoteServerNotice()
             }
-            .font(DesignFonts.caption)
-            .foregroundStyle(theme.textSecondary)
+            .buttonStyle(.treemux(.ghost, size: .compact))
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, Spacing.p8)
-        .padding(.vertical, Spacing.p4)
-        .background(theme.paneBackground)
-        .hairline(.bottom)
         .help("Treemux Server keeps remote terminals running and lets Treemux reconnect, replay the screen and show AI status.")
     }
 
@@ -315,14 +314,14 @@ struct TerminalPaneView: View {
                 .controlSize(.mini)
                 .tint(theme.accentColor)
             Text("Reconnecting to session…")
-                .font(DesignFonts.footnote)
+                .font(DesignFonts.callout)
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
             Spacer()
         }
-        .padding(.horizontal, Spacing.p8)
-        .padding(.vertical, Spacing.p4)
-        .background(theme.paneBackground)
+        .padding(.horizontal, Spacing.p12)
+        .padding(.vertical, Spacing.p8)
+        .background(theme.accentContainerColor)
         .hairline(.bottom)
         .help(session.lastAttachExitReason ?? "")
         .accessibilityLabel("Reconnecting to session")

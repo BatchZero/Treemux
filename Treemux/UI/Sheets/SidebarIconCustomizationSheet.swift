@@ -58,7 +58,11 @@ struct SidebarIconEditorCard: View {
             // Symbol: live preview, picker, then Random at the end.
             HStack(spacing: Spacing.p8) {
                 settingLabel(Text("Symbol"))
-                SidebarItemIconView(icon: icon, size: Self.previewSize)
+                SidebarItemIconView(
+                    icon: icon,
+                    size: Self.previewSize,
+                    appearance: theme.activeTheme.appearance
+                )
                 Picker("Symbol", selection: $icon.symbolName) {
                     ForEach(SidebarIconCatalog.symbols, id: \.systemName) { symbol in
                         Label(LocalizedStringKey(symbol.title), systemImage: symbol.systemName).tag(symbol.systemName)
@@ -66,19 +70,21 @@ struct SidebarIconEditorCard: View {
                 }
                 .labelsHidden()
                 Button("Random") { icon = randomizer() }
-                    .buttonStyle(.ghost)
+                    .buttonStyle(.treemux(.secondary, size: .regular))
                 Spacer(minLength: 0)
             }
 
             // Style
             HStack(spacing: Spacing.p8) {
                 settingLabel(Text("Style"))
-                Picker("Style", selection: $icon.fillStyle) {
-                    ForEach(SidebarIconFillStyle.allCases) { style in
-                        Text(LocalizedStringKey(style.title)).tag(style)
-                    }
+                TreemuxSegmentedControl(
+                    options: SidebarIconFillStyle.allCases,
+                    selection: $icon.fillStyle,
+                    compact: true
+                ) { style in
+                    LocalizedStringKey(style.title)
                 }
-                .pickerStyle(.segmented)
+                .frame(width: 180)
                 Spacer(minLength: 0)
             }
 
@@ -153,20 +159,21 @@ private struct PaletteSwatch: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+        let desc = palette.descriptor(for: theme.activeTheme.appearance)
         let gradient = LinearGradient(
-            colors: [palette.descriptor.gradientStart, palette.descriptor.gradientEnd],
+            colors: [desc.gradientStart, desc.gradientEnd],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
         return shape.fill(gradient)
-            .overlay(shape.strokeBorder(palette.descriptor.border, lineWidth: 1))
+            .overlay(shape.strokeBorder(desc.border, lineWidth: 1))
             .overlay {
                 // Pressed layer: always rendered, opacity only.
                 shape
                     .fill(theme.pressedColor)
                     .opacity(isPressed ? 1 : 0)
             }
-            .animation(Motion.hover, value: isPressed)
+            .animation(Motion.press, value: isPressed)
     }
 }
 
@@ -208,48 +215,42 @@ struct SidebarIconCustomizationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header
-            VStack(alignment: .leading, spacing: Spacing.p4) {
-                Text("Customize Sidebar Icon")
-                    .font(DesignFonts.pageTitle)
-                    .tracking(DesignFonts.pageTitleTracking)
+        TreemuxSheetContainer(title: "Customize Sidebar Icon") {
+            VStack(alignment: .leading, spacing: Spacing.p12) {
                 Text(title)
                     .font(DesignFonts.callout)
                     .foregroundStyle(theme.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p20)
-            .padding(.bottom, Spacing.p12)
 
-            SidebarIconEditorCard(icon: $icon, randomizer: randomizer)
-                .padding(.horizontal, Spacing.p12)
-
-            // Footer
-            HStack(spacing: Spacing.p8) {
-                Button("Reset") {
-                    store.resetSidebarIcon(for: request.target)
-                    dismiss()
-                }
-                .buttonStyle(.treemux(.ghost, size: .large))
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .buttonStyle(.treemux(.secondary, size: .large))
-                Button("Save") {
-                    store.updateSidebarIcon(icon, for: request.target)
-                    dismiss()
-                }
-                .buttonStyle(.treemux(.primary, size: .large))
+                SidebarIconEditorCard(icon: $icon, randomizer: randomizer)
+                    .background(
+                        theme.raisedColor,
+                        in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                            .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                    )
             }
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p16)
-            .padding(.bottom, Spacing.p20)
+        } footer: {
+            Button("Reset") {
+                store.resetSidebarIcon(for: request.target)
+                dismiss()
+            }
+            .buttonStyle(.treemux(.ghost, size: .large))
+            Spacer()
+            Button("Cancel") {
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+            .buttonStyle(.treemux(.secondary, size: .large))
+            Button("Save") {
+                store.updateSidebarIcon(icon, for: request.target)
+                dismiss()
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.treemux(.primary, size: .large))
         }
-        .frame(width: 480)
+        .frame(width: 496)
         .task {
             icon = store.sidebarIconSelection(for: request.target)
         }

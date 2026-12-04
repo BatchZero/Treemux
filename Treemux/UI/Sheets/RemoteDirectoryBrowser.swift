@@ -22,36 +22,38 @@ struct RemoteDirectoryBrowser: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            titleBar
-            pathBar
-                .hairline(.bottom)
-            directoryContent
-            bottomBar
-                .hairline(.top)
+        TreemuxSheetContainer(title: "Select Remote Directory") {
+            VStack(spacing: Spacing.p12) {
+                pathBar
+                directoryContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        theme.raisedColor,
+                        in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                            .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            }
+        } footer: {
+            Spacer()
+            Button("Cancel") {
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+            .buttonStyle(.treemux(.secondary, size: .large))
+
+            footerPrimary
         }
-        .frame(width: 480, height: 420)
-        // Theme surface behind the plain list (`scrollContentBackground` is
-        // hidden) and the chrome, so the two never show a system band.
-        .background(theme.raisedColor)
+        .frame(width: 500, height: 440)
         .task {
             await viewModel.connect()
         }
         .onDisappear {
             Task { await viewModel.disconnect() }
         }
-    }
-
-    // MARK: - Title Bar
-
-    private var titleBar: some View {
-        Text("Select Remote Directory")
-            .font(DesignFonts.pageTitle)
-            .tracking(DesignFonts.pageTitleTracking)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p20)
-            .padding(.bottom, Spacing.p12)
     }
 
     // MARK: - Path Bar
@@ -72,8 +74,6 @@ struct RemoteDirectoryBrowser: View {
                 }
         }
         .disabled(!viewModel.isConnected)
-        .padding(.horizontal, Spacing.p24)
-        .padding(.bottom, Spacing.p12)
     }
 
     // MARK: - Directory Content
@@ -159,47 +159,33 @@ struct RemoteDirectoryBrowser: View {
     }
 
     private var directoryTree: some View {
-        List(viewModel.rootNodes) { node in
-            DirectoryNodeRow(
-                node: node,
-                selectedPath: $viewModel.selectedPath,
-                accentColor: theme.accentColor,
-                selectedColor: theme.selectedColor,
-                hoverColor: theme.hoverColor,
-                dangerColor: theme.dangerColor,
-                secondaryTextColor: theme.textSecondary,
-                expandAction: { n in
-                    Task { await viewModel.expandNode(n) }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Spacing.p2) {
+                ForEach(viewModel.rootNodes) { node in
+                    DirectoryNodeRow(
+                        node: node,
+                        depth: 0,
+                        selectedPath: $viewModel.selectedPath,
+                        accentColor: theme.accentColor,
+                        selectedColor: theme.selectedColor,
+                        hoverColor: theme.hoverColor,
+                        dangerColor: theme.dangerColor,
+                        primaryTextColor: theme.textPrimary,
+                        secondaryTextColor: theme.textSecondary,
+                        mutedTextColor: theme.textMuted,
+                        hairlineColor: theme.hairlineColor,
+                        expandAction: { n in
+                            Task { await viewModel.expandNode(n) }
+                        }
+                    )
                 }
-            )
-            .listRowInsets(EdgeInsets(
-                top: Spacing.p2, leading: Spacing.p12, bottom: Spacing.p2, trailing: Spacing.p12
-            ))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
+            }
+            .padding(Spacing.p8)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(theme.raisedColor)
     }
 
-    // MARK: - Bottom Bar
-
-    private var bottomBar: some View {
-        HStack(spacing: Spacing.p8) {
-            Spacer()
-            Button("Cancel") {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-            .buttonStyle(.treemux(.secondary, size: .large))
-
-            footerPrimary
-        }
-        .padding(.horizontal, Spacing.p24)
-        .padding(.top, Spacing.p16)
-        .padding(.bottom, Spacing.p20)
-    }
+    // MARK: - Footer Primary Action
 
     private enum FooterPrimaryAction {
         case connect, retry, open
@@ -246,25 +232,21 @@ struct RemoteDirectoryBrowser: View {
 
 // MARK: - Directory Node Row
 
-/// Recursive row for a single directory node in the tree.
+/// Recursive row for a single directory node in the tree. Draws its own
+/// animated disclosure chevron and unified hover/selection highlight instead of
+/// relying on system `DisclosureGroup` margins.
 struct DirectoryNodeRow: View {
     let node: DirectoryNode
+    var depth: Int = 0
     @Binding var selectedPath: String?
-    /// Folder tint, passed in from the parent that owns `ThemeManager` so this
-    /// struct avoids an environment dependency while still using theme
-    /// tokens. Required (no default): a default here would have to be a
-    /// system color, which the theme cannot reach.
     let accentColor: Color
-    /// Themed neutral `selected` fill for the row, injected like `accentColor`.
-    /// Selection is never blue — accent is reserved for interactive signals.
     let selectedColor: Color
-    /// Themed hover fill, injected like `accentColor`.
     let hoverColor: Color
-    /// Themed danger tint for per-node error markers, injected like
-    /// `accentColor`.
     let dangerColor: Color
-    /// Themed secondary text, injected like `accentColor`.
+    var primaryTextColor: Color = .primary
     let secondaryTextColor: Color
+    var mutedTextColor: Color = .secondary
+    var hairlineColor: Color = .clear
     let expandAction: (DirectoryNode) -> Void
 
     @State private var isHovered = false
@@ -273,32 +255,35 @@ struct DirectoryNodeRow: View {
         selectedPath == node.path
     }
 
+    private func toggleExpand() {
+        let next = !node.isExpanded
+        withAnimation(Motion.snappy) {
+            node.isExpanded = next
+        }
+        if next && node.children == nil {
+            expandAction(node)
+        }
+    }
+
     var body: some View {
-        DisclosureGroup(
-            isExpanded: Binding(
-                get: { node.isExpanded },
-                set: { newValue in
-                    node.isExpanded = newValue
-                    if newValue && node.children == nil {
-                        expandAction(node)
-                    }
-                }
-            )
-        ) {
-            if node.isLoading {
-                HStack(spacing: Spacing.p8) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("Loading…")
-                        .font(DesignFonts.caption)
-                        .foregroundStyle(secondaryTextColor)
-                }
-                .padding(.leading, Spacing.p4)
-            } else if let children = node.children {
-                childContent(children)
-            }
-        } label: {
+        VStack(alignment: .leading, spacing: Spacing.p2) {
             nodeLabel
+
+            if node.isExpanded {
+                if node.isLoading {
+                    HStack(spacing: Spacing.p8) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("Loading…")
+                            .font(DesignFonts.caption)
+                            .foregroundStyle(secondaryTextColor)
+                    }
+                    .padding(.leading, CGFloat(depth + 1) * Spacing.p16 + Spacing.p24)
+                    .padding(.vertical, Spacing.p4)
+                } else if let children = node.children {
+                    childContent(children)
+                }
+            }
         }
     }
 
@@ -308,36 +293,68 @@ struct DirectoryNodeRow: View {
             Text("Empty directory")
                 .font(DesignFonts.caption)
                 .foregroundStyle(secondaryTextColor)
-                .padding(.leading, Spacing.p4)
+                .padding(.leading, CGFloat(depth + 1) * Spacing.p16 + Spacing.p24)
+                .padding(.vertical, Spacing.p4)
         } else {
             ForEach(children) { child in
                 DirectoryNodeRow(
                     node: child,
+                    depth: depth + 1,
                     selectedPath: $selectedPath,
                     accentColor: accentColor,
                     selectedColor: selectedColor,
                     hoverColor: hoverColor,
                     dangerColor: dangerColor,
+                    primaryTextColor: primaryTextColor,
                     secondaryTextColor: secondaryTextColor,
+                    mutedTextColor: mutedTextColor,
+                    hairlineColor: hairlineColor,
                     expandAction: expandAction
                 )
             }
         }
     }
 
-    /// 24pt row: hover and selection faces are always rendered (`Radius.md`,
-    /// continuous) and only their opacity animates.
     private var nodeLabel: some View {
-        let face = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-        return HStack(spacing: Spacing.p8) {
-            // Folder tint follows the theme accent (same role as
-            // `ThemeManager.fileIconTint(.folder)`), via the injected color.
+        let face = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+        return HStack(spacing: Spacing.p4) {
+            if depth > 0 {
+                HStack(spacing: 0) {
+                    ForEach(0..<depth, id: \.self) { _ in
+                        HStack(spacing: 0) {
+                            Spacer().frame(width: Spacing.p8)
+                            Rectangle()
+                                .fill(hairlineColor)
+                                .frame(width: 1, height: 18)
+                            Spacer().frame(width: Spacing.p8)
+                        }
+                    }
+                }
+            }
+
+            Button(action: toggleExpand) {
+                Image(systemName: "chevron.right")
+                    .font(DesignFonts.glyph(10, weight: .semibold))
+                    .foregroundStyle(mutedTextColor)
+                    .rotationEffect(.degrees(node.isExpanded ? 90 : 0))
+                    .animation(Motion.snappy, value: node.isExpanded)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
             Image(systemName: "folder.fill")
                 .foregroundStyle(accentColor)
                 .font(DesignFonts.glyph(13, weight: .regular))
+                .padding(.trailing, Spacing.p4)
+
             Text(node.name)
+                .font(isSelected ? DesignFonts.body.weight(.medium) : DesignFonts.body)
+                .foregroundStyle(primaryTextColor)
                 .lineLimit(1)
-                .font(DesignFonts.body)
+                .truncationMode(.tail)
+
+            Spacer(minLength: Spacing.p8)
 
             if let error = node.error {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -348,22 +365,26 @@ struct DirectoryNodeRow: View {
         }
         .padding(.vertical, Spacing.p4)
         .padding(.horizontal, Spacing.p8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .contentShape(face)
         .background(
-            face
-                .fill(selectedColor)
-                .opacity(isSelected ? 1 : 0)
+            ZStack {
+                face
+                    .fill(hoverColor)
+                    .opacity(isHovered && !isSelected ? 1 : 0)
+                    .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                face
+                    .fill(selectedColor)
+                    .opacity(isSelected ? 1 : 0)
+                    .animation(Motion.hover, value: isSelected)
+            }
         )
-        .background(
-            face
-                .fill(hoverColor)
-                .opacity(isHovered && !isSelected ? 1 : 0)
-        )
-        .animation(Motion.hover, value: isSelected)
-        .animation(Motion.hoverAnimation(isHovered), value: isHovered)
         .onHover { isHovered = $0 }
-        .onTapGesture {
+        .onTapGesture(count: 2) {
+            selectedPath = node.path
+            toggleExpand()
+        }
+        .onTapGesture(count: 1) {
             selectedPath = node.path
         }
     }

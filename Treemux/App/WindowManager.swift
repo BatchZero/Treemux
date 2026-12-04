@@ -362,6 +362,7 @@ final class WindowManager {
 
         let closeAll = alert.addButton(withTitle: String(localized: "Close All Windows", bundle: L10n.bundle))
         closeAll.hasDestructiveAction = true
+        closeAll.keyEquivalent = ""
         let cancel = alert.addButton(withTitle: String(localized: "Cancel", bundle: L10n.bundle))
         cancel.keyEquivalent = "\r"
 

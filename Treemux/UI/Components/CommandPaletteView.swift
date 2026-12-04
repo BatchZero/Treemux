@@ -21,6 +21,7 @@ struct PaletteCommand: Identifiable {
 
 /// Fuzzy-search overlay for executing commands. Activated by ⌘⇧P.
 struct CommandPaletteView: View {
+    @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let commandContext: WindowCommandContext
@@ -36,7 +37,7 @@ struct CommandPaletteView: View {
             // insertion so the full-window mask only ever fades — a scale on
             // this layer would leave a strip of unmasked content at the bottom.
             if isPresented {
-                Color.black.opacity(0.2)
+                theme.scrimColor
                     .ignoresSafeArea()
                     .onTapGesture { isPresented = false }
                     .transition(.opacity)
@@ -131,24 +132,51 @@ struct CommandPaletteView: View {
                 }
                 .padding(Spacing.p8)
             }
+
+            // Raycast-inspired compact keyboard hint footer.
+            HStack(spacing: Spacing.p12) {
+                HStack(spacing: Spacing.p4) {
+                    TreemuxKeyCap(label: "↑↓")
+                    Text("Navigate")
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                HStack(spacing: Spacing.p4) {
+                    TreemuxKeyCap(label: "↵")
+                    Text("Run")
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                Spacer()
+                HStack(spacing: Spacing.p4) {
+                    TreemuxKeyCap(label: "esc")
+                    Text("Close")
+                        .font(DesignFonts.caption)
+                        .foregroundStyle(theme.textSecondary)
+                }
+            }
+            .padding(.horizontal, Spacing.p16)
+            .frame(height: 32)
+            .background(theme.paneBackground)
+            .hairline(.top)
         }
-        // The 420pt cap belongs to the whole card (spec §4.1): search field
-        // 48 + hairline + the list, which flexes to the remaining height.
-        .frame(maxHeight: 420)
-        // Opaque card: `raised` fill + 1pt `borderStrong` + popover shadow.
-        // Rows sit in an 8pt list inset so their r8 is concentric with r16.
-        // The open/close transition is owned by this view's two insertions.
-        .background(theme.raisedColor)
+        .frame(maxHeight: 452)
+        .background(theme.elevatedColor)
         .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
+        .overlay(
+            TopSpecularHighlight(
+                cornerRadius: Radius.xl,
+                highlightColor: theme.innerHighlightColor
+            )
+        )
         .overlay(
             RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .strokeBorder(theme.borderStrongColor, lineWidth: 1)
         )
-        // Dark surfaces separate by tone, not shadow (spec: `Shadow` doc).
         .shadow(
-            color: theme.isDarkAppearance ? .clear : Shadow.popover.color,
-            radius: theme.isDarkAppearance ? 0 : Shadow.popover.radius,
-            y: theme.isDarkAppearance ? 0 : Shadow.popover.y
+            color: Shadow.popover.resolvedColor(isDark: theme.isDarkAppearance),
+            radius: Shadow.popover.radius,
+            y: Shadow.popover.y
         )
         .frame(width: 560)
     }
@@ -225,16 +253,26 @@ struct CommandPaletteView: View {
                 }
             ),
             PaletteCommand(
-                title: "New Codex Session",
-                subtitle: "codex", icon: "wand.and.stars",
+                title: "Switch Appearance",
+                subtitle: "Toggle between light and dark mode",
+                icon: "circle.lefthalf.filled",
                 shortcut: nil,
-                action: {}
+                action: {
+                    let next: AppearanceMode = theme.isDarkAppearance ? .light : .dark
+                    theme.setAppearance(next)
+                    var updated = store.settings
+                    updated.appearance = next
+                    store.updateSettings(updated)
+                }
             ),
             PaletteCommand(
-                title: "Open Project…",
-                subtitle: nil, icon: "plus.circle",
-                shortcut: nil,
-                action: {}
+                title: "Settings…",
+                subtitle: nil,
+                icon: "gear",
+                shortcut: "⌘,",
+                action: {
+                    store.showSettings = true
+                }
             ),
         ]
     }
@@ -323,12 +361,12 @@ struct ShortcutKeyCaps: View {
                     .padding(.horizontal, Spacing.p4)
                     .frame(minWidth: 16, minHeight: 16)
                     .background(
-                        RoundedRectangle(cornerRadius: Radius.xs)
+                        RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                             .fill(theme.controlColor)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: Radius.xs)
-                            .strokeBorder(theme.hairlineColor, lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                            .strokeBorder(theme.hairlineColor, lineWidth: 0.75)
                     )
             }
         }

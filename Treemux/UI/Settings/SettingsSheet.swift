@@ -6,7 +6,8 @@
 import AppKit
 import SwiftUI
 
-/// Sidebar-based settings sheet following macOS System Settings pattern.
+/// Sidebar-based settings window built entirely on Treemux surface tokens,
+/// continuous card sections, and live appearance previews.
 struct SettingsSheet: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
@@ -45,7 +46,7 @@ struct SettingsSheet: View {
             case .terminal: return "Shell, font, and cursor settings"
             case .sessions: return "Background sessions and the session daemon"
             case .notifications: return "Agent activity, long commands, and Dock badge"
-            case .appearance: return "Light or dark interface"
+            case .appearance: return "Theme palette, light/dark mode, and workspace surfaces"
             case .sidebarIcons: return "Customize icons for workspaces and worktrees"
             case .ssh: return "SSH config file paths"
             case .shortcuts: return "Customize keyboard shortcuts"
@@ -72,19 +73,20 @@ struct SettingsSheet: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Sidebar
             SettingsSidebar(selection: $selection)
-                .frame(width: 220)
+                .frame(width: 210)
+                .frame(maxHeight: .infinity)
                 .background(theme.sidebarBackground)
+                .clipped()
                 .hairline(.trailing)
 
-            // Detail
             VStack(spacing: 0) {
                 // Header
                 VStack(alignment: .leading, spacing: Spacing.p4) {
                     Text(selection.title)
                         .font(DesignFonts.pageTitle)
                         .tracking(DesignFonts.pageTitleTracking)
+                        .foregroundStyle(theme.textPrimary)
                     Text(selection.subtitle)
                         .font(DesignFonts.callout)
                         .foregroundStyle(theme.textSecondary)
@@ -93,21 +95,25 @@ struct SettingsSheet: View {
                 .padding(.horizontal, Spacing.p24)
                 .padding(.top, Spacing.p20)
                 .padding(.bottom, Spacing.p12)
+                .background(theme.windowBackground)
+                .hairline(.bottom)
 
-                // Content. Every page scrolls itself: the grouped forms paint
-                // an opaque system canvas that has to run edge to edge
-                // (spec §5.8), so there is no outer scroll view or padding.
-                settingsContent(for: selection)
+                // Scrollable token-styled content canvas
+                ScrollView {
+                    settingsContent(for: selection)
+                        .padding(.horizontal, Spacing.p24)
+                        .padding(.vertical, Spacing.p16)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .layoutPriority(1)
 
                 // Footer with Save / Cancel
                 HStack(spacing: Spacing.p8) {
                     Spacer()
                     Button("Cancel") {
-                        // Roll back the live appearance preview: every window
-                        // switched the moment a card was clicked.
-                        if draft.appearance != originalSettings.appearance {
-                            theme.setAppearance(originalSettings.appearance)
-                        }
+                        rollbackLiveAppearancePreview()
                         dismiss()
                     }
                     .keyboardShortcut(.cancelAction)
@@ -116,6 +122,7 @@ struct SettingsSheet: View {
                     Button("Save") {
                         store.updateSettings(draft)
                         languageManager.apply(languageCode: draft.language)
+                        TreemuxToastCenter.shared.show(String(localized: "Settings saved", bundle: L10n.bundle))
                         dismiss()
                     }
                     .disabled(!hasChanges)
@@ -125,31 +132,35 @@ struct SettingsSheet: View {
                 .padding(.vertical, Spacing.p12)
                 .padding(.horizontal, Spacing.p20)
                 .frame(height: 56)
+                .background(theme.paneBackground)
                 .hairline(.top)
+                .zIndex(1)
             }
-            // The grouped forms paint an opaque system canvas (measured
-            // #ffffff light / #282828 dark), so the header, the footer and the
-            // Form-less Appearance page sit on that very system color. A theme
-            // `raised` here stepped under the header in dark and left a 4pt
-            // frame around every Form. This is the one system color standing
-            // in for a theme surface: it *is* the Form's canvas.
-            .background(Self.formCanvasColor)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.windowBackground)
+            .clipped()
         }
-        // 660 keeps the Appearance page (3 x 120pt cards + Spacing.p16 gaps +
-        // Spacing.p12 padding = 416pt) inside the detail column next to the
-        // 220pt sidebar with room to spare.
-        .frame(minWidth: 660, idealWidth: 720, maxWidth: 900, minHeight: 460, idealHeight: 520, maxHeight: 800)
+        .frame(width: 780, height: 640)
         .task {
             draft = store.settings
             originalSettings = store.settings
         }
     }
 
-    /// Canvas of a grouped `Form`. Probed offscreen in both appearances: it
-    /// renders identically to the Form's own background through SwiftUI's
-    /// resolution path (`textBackgroundColor` / `controlBackgroundColor` tie;
-    /// the raw AppKit catalog value does not).
-    private static let formCanvasColor = Color(nsColor: .windowBackgroundColor)
+    private func rollbackLiveAppearancePreview() {
+        if draft.appearance != originalSettings.appearance {
+            theme.setAppearance(originalSettings.appearance)
+        }
+        if draft.themePreset != originalSettings.themePreset {
+            theme.setThemePreset(originalSettings.themePreset)
+        }
+        if draft.sidebarSurfaceStyle != originalSettings.sidebarSurfaceStyle {
+            theme.setSidebarSurfaceStyle(originalSettings.sidebarSurfaceStyle)
+        }
+        if draft.dimInactivePanes != originalSettings.dimInactivePanes {
+            theme.setDimInactivePanes(originalSettings.dimInactivePanes)
+        }
+    }
 
     // MARK: - Section Content
 
@@ -180,119 +191,109 @@ struct SettingsSheet: View {
 
 // MARK: - Settings Sidebar
 
-/// Settings section list. Replaces the system `List(.sidebar)`, whose
-/// selection drew the solid accent highlight, with the same neutral raised
-/// selection face as the main window sidebar (design principle 5: accent
-/// marks actions, never the current position). Hover and selection faces are
-/// always rendered shapes whose opacity animates (spec §2.3); the system
-/// focus ring is suppressed because the selection face already shows the
-/// current row.
 private struct SettingsSidebar: View {
-    // `fileprivate` (not `private`) so it can appear in the `selection`
-    // binding's signature without tripping the member-access rule.
     fileprivate typealias SettingsSection = SettingsSheet.SettingsSection
 
     @Binding var selection: SettingsSection
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// One hover state for the whole list so only a single row is hovered.
     @State private var hovered: SettingsSection?
-    /// Keyboard focus of the list; arrow keys move it together with `selection`.
     @FocusState private var focusedSection: SettingsSection?
+    @Namespace private var navSliderNamespace
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            VStack(spacing: Spacing.p2) {
                 ForEach(SettingsSection.allCases) { section in
                     row(for: section)
                 }
             }
             .padding(Spacing.p8)
+            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    // MARK: Row
 
     private func row(for section: SettingsSection) -> some View {
         let isSelected = selection == section
         let isHovered = hovered == section
         return Button {
-            selection = section
-            // Clicking also gives the row keyboard focus so the arrow keys
-            // keep working from there.
+            withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
+                selection = section
+            }
             focusedSection = section
         } label: {
             HStack(spacing: Spacing.p8) {
                 Image(systemName: section.icon)
                     .font(DesignFonts.glyph(13))
-                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
-                    .frame(width: 16)
+                    .foregroundStyle(isSelected ? theme.accentColor : theme.textSecondary)
+                    .frame(width: 18)
                 Text(section.title)
-                    .font(DesignFonts.body)
-                    .foregroundStyle(theme.textPrimary)
+                    .font(isSelected ? DesignFonts.body.weight(.medium) : DesignFonts.body)
+                    .foregroundStyle(isSelected ? theme.textPrimary : theme.textSecondary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Spacing.p8)
-            .frame(height: 28)
+            .frame(height: 30)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
         .focusable()
         .focusEffectDisabled()
         .focused($focusedSection, equals: section)
-        // Tab moves keyboard focus without triggering the row action, so
-        // focus drives selection too; the selection face is the indicator.
         .onChange(of: focusedSection) { _, next in
-            if let next { selection = next }
+            if let next {
+                withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
+                    selection = next
+                }
+            }
         }
         .onKeyPress(.downArrow) { moveSelection(from: section, offset: 1) }
         .onKeyPress(.upArrow) { moveSelection(from: section, offset: -1) }
         .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
         .background {
             ZStack {
-                // Hover layer: always rendered, opacity only. It fades out
-                // when the hovered row becomes selected instead of snapping.
                 shape
                     .fill(theme.hoverColor)
                     .opacity(isHovered && !isSelected ? 1 : 0)
                     .animation(Motion.hoverAnimation(isHovered), value: isHovered)
-                    .animation(Motion.hover, value: isSelected)
-                selectionLayer
-                    .opacity(isSelected ? 1 : 0)
-                    .animation(Motion.hover, value: isSelected)
+                if isSelected {
+                    shape
+                        .fill(theme.raisedColor)
+                        .overlay(
+                            TopSpecularHighlight(
+                                cornerRadius: Radius.md,
+                                highlightColor: theme.innerHighlightColor
+                            )
+                        )
+                        .overlay(
+                            shape.strokeBorder(
+                                theme.isDarkAppearance ? theme.borderStrongColor.opacity(0.65) : theme.hairlineColor,
+                                lineWidth: 0.75
+                            )
+                        )
+                        .shadow(
+                            color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
+                            radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,
+                            y: theme.isDarkAppearance ? 0 : Shadow.selection.y
+                        )
+                        .matchedGeometryEffect(id: "settings-nav-pill", in: navSliderNamespace)
+                }
             }
-            // Vertical inset so neighbouring faces never touch: the row stays
-            // 28pt, the face is 24pt (the main sidebar's (8, 2) inset).
-            .padding(.vertical, Spacing.p2)
         }
         .onHover { setHovered($0, for: section) }
     }
 
-    /// Raised card with a soft shadow in the light skin; the dark skin
-    /// separates surfaces by tone and draws no shadow.
-    @ViewBuilder
-    private var selectionLayer: some View {
-        if theme.isDarkAppearance {
-            shape.fill(theme.raisedColor)
-        } else {
-            shape
-                .fill(theme.raisedColor)
-                .shadow(color: Shadow.selection.color, radius: Shadow.selection.radius, y: Shadow.selection.y)
-        }
-    }
-
-    // MARK: Interaction
-
-    /// Arrow keys move the selection to the neighbouring section (wrapping at
-    /// the ends) and carry keyboard focus with it, so the list is usable
-    /// without a mouse.
     private func moveSelection(from current: SettingsSection, offset: Int) -> KeyPress.Result {
         let all = SettingsSection.allCases
         guard let index = all.firstIndex(of: current) else { return .ignored }
         let next = all[(index + offset + all.count) % all.count]
-        selection = next
+        withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
+            selection = next
+        }
         focusedSection = next
         return .handled
     }
@@ -301,8 +302,6 @@ private struct SettingsSidebar: View {
         if isHovered {
             hovered = section
         } else if hovered == section {
-            // Only clear when this row is still the hovered one; another row
-            // may already have taken over.
             hovered = nil
         }
     }
@@ -312,50 +311,67 @@ private struct SettingsSidebar: View {
 
 private struct GeneralSettingsView: View {
     @Binding var settings: AppSettings
-    @Environment(ThemeManager.self) private var theme
 
     var body: some View {
-        Form {
-            Picker("Language", selection: $settings.language) {
-                Text("Follow System").tag("system")
-                Text("English").tag("en")
-                Text("中文").tag("zh-Hans")
-            }
-
-            Picker("On startup", selection: $settings.startup.restoreLastSession) {
-                Text("Restore Last Session").tag(true)
-                Text("Blank Window").tag(false)
-            }
-
-            Section {
-                Toggle("Show default terminal (~)", isOn: $settings.showDefaultTerminal)
-            } footer: {
-                Text("Always shown when no other workspace exists.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
-            Section {
-                Toggle("Enable code completion in the editor", isOn: $settings.enableCodeCompletion)
-            } footer: {
-                Text("Suggestions are drawn from words already present in the buffer. LSP-based completion is not yet supported.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
-            Section {
-                Picker("File tree density", selection: $settings.fileTree.density) {
-                    ForEach(TreeDensity.allCases) { density in
-                        Text(densityTitle(density)).tag(density)
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(title: "Language & Startup") {
+                TreemuxSettingsRow(title: "Language") {
+                    Picker("Language", selection: $settings.language) {
+                        Text("Follow System").tag("system")
+                        Text("English").tag("en")
+                        Text("中文").tag("zh-Hans")
                     }
+                    .labelsHidden()
+                    .frame(width: 170)
                 }
-            } footer: {
-                Text("Row height and font size in the file browser tree.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
+
+                TreemuxSettingsRow(title: "On startup", showsDivider: false) {
+                    Picker("On startup", selection: $settings.startup.restoreLastSession) {
+                        Text("Restore Last Session").tag(true)
+                        Text("Blank Window").tag(false)
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+            }
+
+            TreemuxSettingsSection(title: "Workspace & Editor") {
+                TreemuxSettingsRow(
+                    title: "Show default terminal (~)",
+                    subtitle: "Always shown when no other workspace exists."
+                ) {
+                    Toggle("", isOn: $settings.showDefaultTerminal)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+
+                TreemuxSettingsRow(
+                    title: "Enable code completion in the editor",
+                    subtitle: "Suggestions are drawn from words already present in the buffer. LSP-based completion is not yet supported."
+                ) {
+                    Toggle("", isOn: $settings.enableCodeCompletion)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+
+                TreemuxSettingsRow(
+                    title: "File tree density",
+                    subtitle: "Row height and font size in the file browser tree.",
+                    showsDivider: false
+                ) {
+                    TreemuxSegmentedControl(
+                        options: TreeDensity.allCases,
+                        selection: $settings.fileTree.density,
+                        compact: true
+                    ) { density in
+                        densityTitle(density)
+                    }
+                    .frame(width: 240)
+                }
             }
         }
-        .formStyle(.grouped)
     }
 
     private func densityTitle(_ density: TreeDensity) -> LocalizedStringKey {
@@ -393,8 +409,6 @@ private struct TerminalSettingsView: View {
         )
     }
 
-    // Bridges the integer offset to Slider's Double API; the setter rounds and
-    // clamps through the single source of truth so drags never escape the range.
     private var offsetSliderBinding: Binding<Double> {
         Binding(
             get: { Double(settings.terminal.fontSizeOffset) },
@@ -403,80 +417,94 @@ private struct TerminalSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            TextField("Default shell", text: $settings.terminal.defaultShell)
-
-            Section {
-                // One row: the slider, icon steppers around the mono offset,
-                // and a quiet Reset. The steppers keep their text labels for
-                // accessibility and tooltips.
-                HStack(spacing: Spacing.p8) {
-                    Slider(
-                        value: offsetSliderBinding,
-                        in: Double(AdaptiveFontSizeCalculator.offsetRange.lowerBound)
-                            ... Double(AdaptiveFontSizeCalculator.offsetRange.upperBound),
-                        step: 1
-                    )
-
-                    Button {
-                        settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset - 1)
-                    } label: {
-                        Image(systemName: "minus.magnifyingglass")
-                    }
-                    .buttonStyle(.iconSmall)
-                    .disabled(!canDecrease)
-                    .accessibilityLabel(Text("Smaller"))
-                    .help(Text("Smaller"))
-
-                    Text(offsetLabel)
-                        .font(DesignFonts.dataMeta)
-                        .frame(minWidth: Spacing.p32)
-                        .multilineTextAlignment(.center)
-
-                    Button {
-                        settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset + 1)
-                    } label: {
-                        Image(systemName: "plus.magnifyingglass")
-                    }
-                    .buttonStyle(.iconSmall)
-                    .disabled(!canIncrease)
-                    .accessibilityLabel(Text("Larger"))
-                    .help(Text("Larger"))
-
-                    Spacer()
-
-                    Button("Reset") {
-                        settings.terminal.fontSizeOffset = 0
-                    }
-                    .buttonStyle(.ghost)
-                    .disabled(settings.terminal.fontSizeOffset == 0)
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(title: "Shell & Cursor") {
+                TreemuxSettingsRow(title: "Default shell") {
+                    TextField("Default shell", text: $settings.terminal.defaultShell)
+                        .treemuxField(height: 28)
+                        .frame(width: 220)
                 }
-            } header: {
-                Text("Terminal Font Size")
-            } footer: {
-                VStack(alignment: .leading, spacing: Spacing.p2) {
+
+                TreemuxSettingsRow(title: "Cursor style", showsDivider: false) {
+                    Picker("Cursor style", selection: $settings.terminal.cursorStyle) {
+                        Text("Block").tag("block")
+                        Text("Bar").tag("bar")
+                        Text("Underline").tag("underline")
+                    }
+                    .labelsHidden()
+                    .frame(width: 160)
+                }
+            }
+
+            TreemuxSettingsSection(
+                title: "Terminal Font Size",
+                footer: "The font size adjusts automatically per display so physical size stays consistent. Use ⌘= / ⌘- / ⌘0 to adjust quickly."
+            ) {
+                VStack(alignment: .leading, spacing: Spacing.p8) {
+                    HStack(spacing: Spacing.p8) {
+                        Slider(
+                            value: offsetSliderBinding,
+                            in: Double(AdaptiveFontSizeCalculator.offsetRange.lowerBound)
+                                ... Double(AdaptiveFontSizeCalculator.offsetRange.upperBound),
+                            step: 1
+                        )
+
+                        Button {
+                            settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset - 1)
+                        } label: {
+                            Image(systemName: "minus.magnifyingglass")
+                        }
+                        .buttonStyle(.iconSmall)
+                        .disabled(!canDecrease)
+                        .accessibilityLabel(Text("Smaller"))
+                        .help(Text("Smaller"))
+
+                        Text(offsetLabel)
+                            .font(DesignFonts.dataMeta)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.textPrimary)
+                            .frame(minWidth: Spacing.p32)
+                            .multilineTextAlignment(.center)
+
+                        Button {
+                            settings.terminal.fontSizeOffset = TerminalSettings.clamp(settings.terminal.fontSizeOffset + 1)
+                        } label: {
+                            Image(systemName: "plus.magnifyingglass")
+                        }
+                        .buttonStyle(.iconSmall)
+                        .disabled(!canIncrease)
+                        .accessibilityLabel(Text("Larger"))
+                        .help(Text("Larger"))
+
+                        Button("Reset") {
+                            settings.terminal.fontSizeOffset = 0
+                        }
+                        .buttonStyle(.treemux(.ghost, size: .compact))
+                        .disabled(settings.terminal.fontSizeOffset == 0)
+                    }
+
                     Text("Currently \(currentDisplayPointSize) pt on this display.")
-                    Text("The font size adjusts automatically per display so physical size stays consistent. Use ⌘= / ⌘- / ⌘0 to adjust quickly.")
+                        .font(DesignFonts.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textSecondary)
                 }
-                .font(DesignFonts.callout)
-                .foregroundStyle(theme.textSecondary)
+                .padding(.horizontal, Spacing.p16)
+                .padding(.vertical, Spacing.p12)
             }
 
-            Picker("Cursor style", selection: $settings.terminal.cursorStyle) {
-                Text("Block").tag("block")
-                Text("Bar").tag("bar")
-                Text("Underline").tag("underline")
-            }
-
-            Section {
-                Toggle("Pause rendering of hidden terminals", isOn: $settings.terminal.suspendHiddenSurfaces)
-            } footer: {
-                Text("Reduces memory and GPU usage for terminals not currently visible on screen.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
+            TreemuxSettingsSection(title: "Performance") {
+                TreemuxSettingsRow(
+                    title: "Pause rendering of hidden terminals",
+                    subtitle: "Reduces memory and GPU usage for terminals not currently visible on screen.",
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: $settings.terminal.suspendHiddenSurfaces)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
             }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -488,67 +516,73 @@ private struct SessionSettingsView: View {
     @Environment(ThemeManager.self) private var theme
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Keep terminals running when Treemux quits", isOn: $settings.sessions.keepSessionsAlive)
-            } footer: {
-                Text("Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(
+                title: "Persistence",
+                footer: "Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly."
+            ) {
+                TreemuxSettingsRow(
+                    title: "Keep terminals running when Treemux quits",
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: $settings.sessions.keepSessionsAlive)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
             }
 
-            // Only the dependent sections follow the switch. Disabling the
-            // whole Form also disabled the Toggle above, so the page locked
-            // the moment "Keep terminals running" was turned off.
             Group {
-                Section {
-                    Toggle("Reopen panes on next launch", isOn: $settings.sessions.keepRunningOnQuit)
-                } footer: {
-                    Text("Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.")
-                        .font(DesignFonts.callout)
-                        .foregroundStyle(theme.textSecondary)
+                TreemuxSettingsSection(
+                    title: "Lifecycle & Remote",
+                    footer: "SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh."
+                ) {
+                    TreemuxSettingsRow(
+                        title: "Reopen panes on next launch",
+                        subtitle: "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu."
+                    ) {
+                        Toggle("", isOn: $settings.sessions.keepRunningOnQuit)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+
+                    TreemuxSettingsRow(title: "Keep remote sessions alive", showsDivider: false) {
+                        Picker("Keep remote sessions alive", selection: $settings.sessions.remotePersistence) {
+                            Text("Ask once per server about tmux").tag(RemotePersistenceMode.ask)
+                            Text("Always use tmux when available").tag(RemotePersistenceMode.always)
+                            Text("Never").tag(RemotePersistenceMode.never)
+                        }
+                        .labelsHidden()
+                        .frame(width: 220)
+                    }
                 }
 
-                Section {
-                    Picker("Keep remote sessions alive", selection: $settings.sessions.remotePersistence) {
-                        Text("Ask once per server about tmux").tag(RemotePersistenceMode.ask)
-                        Text("Always use tmux when available").tag(RemotePersistenceMode.always)
-                        Text("Never").tag(RemotePersistenceMode.never)
+                TreemuxSettingsSection(
+                    title: "Service",
+                    footer: "Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches."
+                ) {
+                    TreemuxSettingsRow(title: "Background service exits after \(settings.sessions.daemonIdleMinutes) idle minutes") {
+                        Stepper("", value: $settings.sessions.daemonIdleMinutes, in: 1...240)
+                            .labelsHidden()
                     }
-                } footer: {
-                    Text("SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh.")
-                        .font(DesignFonts.callout)
-                        .foregroundStyle(theme.textSecondary)
-                }
 
-                Section {
-                    Stepper(value: $settings.sessions.daemonIdleMinutes, in: 1...240) {
-                        Text("Background service exits after \(settings.sessions.daemonIdleMinutes) idle minutes")
+                    TreemuxSettingsRow(
+                        title: "Replay log limit: \(settings.sessions.replayLogMiB) MiB per session",
+                        showsDivider: false
+                    ) {
+                        Stepper("", value: $settings.sessions.replayLogMiB, in: 1...256)
+                            .labelsHidden()
                     }
-                    Stepper(value: $settings.sessions.replayLogMiB, in: 1...256) {
-                        Text("Replay log limit: \(settings.sessions.replayLogMiB) MiB per session")
-                    }
-                } header: {
-                    Text("Service")
-                } footer: {
-                    Text("Idle means no running sessions and no connected windows. The replay log is the output re-played when a pane re-attaches.")
-                        .font(DesignFonts.callout)
-                        .foregroundStyle(theme.textSecondary)
                 }
 
                 if let daemonStatus {
-                    Section {
-                        Label(daemonStatus, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(theme.warningColor)
-                            .font(DesignFonts.callout)
-                    } header: {
-                        Text("Service Status")
-                    }
+                    TreemuxInlineBanner(severity: .warning, verbatim: daemonStatus, rounded: true)
                 }
             }
             .disabled(!settings.sessions.keepSessionsAlive)
+            .opacity(settings.sessions.keepSessionsAlive ? 1 : 0.55)
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -556,7 +590,6 @@ private struct SessionSettingsView: View {
 
 private struct NotificationSettingsView: View {
     @Binding var settings: AppSettings
-    @Environment(ThemeManager.self) private var theme
 
     private var anyEnabled: Bool {
         settings.notifications.notifyOnDone
@@ -566,50 +599,80 @@ private struct NotificationSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Notify when a task finishes", isOn: $settings.notifications.notifyOnDone)
-                Toggle("Notify when input or confirmation is required", isOn: $settings.notifications.notifyOnBlocked)
-                Toggle("Notify on errors", isOn: $settings.notifications.notifyOnError)
-            } header: {
-                Text("AI Agent Activity")
-            } footer: {
-                Text("State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
-            }
-
-            Section {
-                Toggle("Notify when long commands finish", isOn: $settings.notifications.notifyLongCommands)
-                Stepper(
-                    value: $settings.notifications.longCommandThreshold,
-                    in: 1...3600,
-                    step: settings.notifications.longCommandThreshold >= 60 ? 30 : 5
-                ) {
-                    Text("Minimum duration: \(Int(settings.notifications.longCommandThreshold)) s")
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(
+                title: "AI Agent Activity",
+                footer: "State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration."
+            ) {
+                TreemuxSettingsRow(title: "Notify when a task finishes") {
+                    Toggle("", isOn: $settings.notifications.notifyOnDone)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
-                .disabled(!settings.notifications.notifyLongCommands)
-            } header: {
-                Text("Shell Commands")
-            } footer: {
-                Text("Applies to plain shell commands. AI tools that report their own state are not notified twice.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
+                TreemuxSettingsRow(title: "Notify when input or confirmation is required") {
+                    Toggle("", isOn: $settings.notifications.notifyOnBlocked)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                TreemuxSettingsRow(title: "Notify on errors", showsDivider: false) {
+                    Toggle("", isOn: $settings.notifications.notifyOnError)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
             }
 
-            Section {
-                Toggle("Only when the pane is not visible", isOn: $settings.notifications.onlyWhenNotVisible)
-                Toggle("Play a sound", isOn: $settings.notifications.playSound)
-                Toggle("Show unread count on the Dock icon", isOn: $settings.notifications.dockBadge)
-            } header: {
-                Text("Delivery")
-            } footer: {
-                Text("Clicking a notification reveals the pane it came from.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
+            TreemuxSettingsSection(
+                title: "Shell Commands",
+                footer: "Applies to plain shell commands. AI tools that report their own state are not notified twice."
+            ) {
+                TreemuxSettingsRow(title: "Notify when long commands finish") {
+                    Toggle("", isOn: $settings.notifications.notifyLongCommands)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                TreemuxSettingsRow(
+                    title: "Minimum duration: \(Int(settings.notifications.longCommandThreshold)) s",
+                    showsDivider: false
+                ) {
+                    Stepper(
+                        "",
+                        value: $settings.notifications.longCommandThreshold,
+                        in: 1...3600,
+                        step: settings.notifications.longCommandThreshold >= 60 ? 30 : 5
+                    )
+                    .labelsHidden()
+                    .disabled(!settings.notifications.notifyLongCommands)
+                }
+            }
+
+            TreemuxSettingsSection(
+                title: "Delivery",
+                footer: "Clicking a notification reveals the pane it came from."
+            ) {
+                TreemuxSettingsRow(title: "Only when the pane is not visible") {
+                    Toggle("", isOn: $settings.notifications.onlyWhenNotVisible)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                TreemuxSettingsRow(title: "Play a sound") {
+                    Toggle("", isOn: $settings.notifications.playSound)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                TreemuxSettingsRow(title: "Show unread count on the Dock icon", showsDivider: false) {
+                    Toggle("", isOn: $settings.notifications.dockBadge)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
             }
         }
-        .formStyle(.grouped)
         .task {
             if anyEnabled {
                 await UserNotificationService.shared.requestAuthorizationIfNeeded()
@@ -625,48 +688,92 @@ private struct NotificationSettingsView: View {
 
 // MARK: - Appearance Settings
 
-/// Light / Dark / Auto selector. Every card is drawn with the tokens of the
-/// appearance it represents (never the active theme), so the previews stay
-/// stable while the user previews another look. Clicking a card switches all
-/// windows immediately; the sheet's Cancel rolls that live preview back.
 private struct AppearanceSettingsView: View {
     @Binding var settings: AppSettings
     let themeManager: ThemeManager
 
     @Namespace private var ringNamespace
+    @Namespace private var presetRingNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let ringID = "appearance-ring"
+    private var ringAnimation: Animation { Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion) }
 
-    /// Reduce Motion keeps the ring in place and crossfades it (spec §6.5).
-    private var matchedRingID: String? { reduceMotion ? nil : Self.ringID }
-    private var ringAnimation: Animation { reduceMotion ? Motion.reduced : Motion.move }
-
-    /// Plain layout (no `Form`): the page title already says "Appearance", so
-    /// a grouped section header would repeat it, and the cards sit directly on
-    /// the Form canvas with the Auto hint beneath them.
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.p16) {
-            HStack(spacing: Spacing.p16) {
-                ForEach(AppearanceMode.allCases) { mode in
-                    appearanceCard(for: mode)
+            TreemuxSettingsSection(
+                title: "Mode",
+                footer: settings.appearance == .system
+                    ? "Auto follows the macOS appearance in System Settings."
+                    : nil
+            ) {
+                HStack(spacing: Spacing.p12) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        appearanceCard(for: mode)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(Spacing.p12)
+                .animation(ringAnimation, value: settings.appearance)
+            }
+
+            TreemuxSettingsSection(title: "Theme Palette") {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: Spacing.p12), GridItem(.flexible(), spacing: Spacing.p12)],
+                    spacing: Spacing.p8
+                ) {
+                    ForEach(ThemePreset.allCases) { preset in
+                        presetCard(for: preset)
+                    }
+                }
+                .padding(Spacing.p12)
+                .animation(ringAnimation, value: settings.themePreset)
+            }
+
+            TreemuxSettingsSection(title: "Workspace Surfaces") {
+                TreemuxSettingsRow(
+                    title: "Sidebar surface",
+                    subtitle: "Choose subtle tinted separation or blend seamlessly with the workspace canvas."
+                ) {
+                    TreemuxSegmentedControl(
+                        options: SidebarSurfaceStyle.allCases,
+                        selection: Binding(
+                            get: { settings.sidebarSurfaceStyle },
+                            set: { newValue in
+                                settings.sidebarSurfaceStyle = newValue
+                                themeManager.setSidebarSurfaceStyle(newValue)
+                            }
+                        ),
+                        compact: true
+                    ) { style in
+                        switch style {
+                        case .tinted: return "Tinted"
+                        case .matchCanvas: return "Seamless"
+                        }
+                    }
+                    .frame(width: 180)
+                }
+
+                TreemuxSettingsRow(
+                    title: "Dim unfocused split panes",
+                    subtitle: "Softly lowers contrast on inactive panes so keyboard focus stays obvious without heavy borders.",
+                    showsDivider: false
+                ) {
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { settings.dimInactivePanes },
+                            set: { newValue in
+                                settings.dimInactivePanes = newValue
+                                themeManager.setDimInactivePanes(newValue)
+                            }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                 }
             }
-            // The row spans the column and keeps the cards leading. At the
-            // sheet's 660pt minimum the 392pt of cards still clear the
-            // Spacing.p12 padding on both sides.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .animation(ringAnimation, value: settings.appearance)
-
-            if settings.appearance == .system {
-                Text("Auto follows the macOS appearance in System Settings.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(themeManager.textSecondary)
-            }
         }
-        .padding(.horizontal, Spacing.p12)
-        .padding(.top, Spacing.p24)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func appearanceCard(for mode: AppearanceMode) -> some View {
@@ -677,34 +784,92 @@ private struct AppearanceSettingsView: View {
             themeManager.setAppearance(mode)
         } label: {
             VStack(spacing: Spacing.p8) {
-                AppearancePreview(mode: mode, borderColor: themeManager.borderStrongColor)
-                    .padding(Spacing.p2)
-                    .background { selectionRing(isSelected: isSelected) }
+                AppearancePreview(
+                    mode: mode,
+                    preset: settings.themePreset,
+                    borderColor: themeManager.borderStrongColor
+                )
+                .padding(Spacing.p2)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: Radius.md + Spacing.p2, style: .continuous)
+                            .strokeBorder(themeManager.accentColor, lineWidth: 2)
+                            .matchedGeometryEffect(id: reduceMotion ? nil : "appearance-ring", in: ringNamespace)
+                    }
+                }
 
                 Text(label)
-                    .font(DesignFonts.caption)
-                    .foregroundStyle(themeManager.textPrimary)
+                    .font(isSelected ? DesignFonts.caption.weight(.semibold) : DesignFonts.caption)
+                    .foregroundStyle(isSelected ? themeManager.textPrimary : themeManager.textSecondary)
             }
         }
         .buttonStyle(.plain)
-        // The custom accent ring is the focus indicator; the system halo
-        // would draw a second ring around the card and its caption.
         .focusEffectDisabled()
         .accessibilityLabel(Text(label))
         .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
     }
 
-    /// 2pt accent ring around the selected card, concentric with it
-    /// (Radius.md + the Spacing.p2 padding around the Radius.md card). The ring
-    /// exists only on the selected card so `matchedGeometryEffect` slides it
-    /// between cards; without a matched id it simply fades in place.
-    @ViewBuilder
-    private func selectionRing(isSelected: Bool) -> some View {
-        if isSelected {
-            RoundedRectangle(cornerRadius: Radius.md + Spacing.p2, style: .continuous)
-                .strokeBorder(themeManager.accentColor, lineWidth: 2)
-                .matchedGeometryEffect(id: matchedRingID, in: ringNamespace)
+    private func presetCard(for preset: ThemePreset) -> some View {
+        let isSelected = settings.themePreset == preset
+        let resolvedAppearance = BuiltInThemes.theme(
+            for: settings.appearance,
+            preset: preset,
+            systemAppearance: NSApp?.effectiveAppearance
+        )
+        let cardShape = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+
+        return Button {
+            settings.themePreset = preset
+            themeManager.setThemePreset(preset)
+        } label: {
+            HStack(spacing: Spacing.p12) {
+                // Four-swatch strip showing sidebar, canvas, raised, and accent
+                HStack(spacing: 0) {
+                    Color(hex: resolvedAppearance.ui.sidebar)
+                    Color(hex: resolvedAppearance.terminal.background)
+                    Color(hex: resolvedAppearance.ui.raised)
+                    Color(hex: resolvedAppearance.ui.accentSolid)
+                }
+                .frame(width: 48, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .strokeBorder(themeManager.hairlineColor, lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: Spacing.p2) {
+                    Text(Self.presetTitle(for: preset))
+                        .font(DesignFonts.callout.weight(.medium))
+                        .foregroundStyle(themeManager.textPrimary)
+                    Text(Self.presetSubtitle(for: preset))
+                        .font(DesignFonts.footnote)
+                        .foregroundStyle(themeManager.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(DesignFonts.glyph(14))
+                        .foregroundStyle(themeManager.accentColor)
+                }
+            }
+            .padding(Spacing.p8)
+            .background(themeManager.paneBackground, in: cardShape)
+            .overlay {
+                if isSelected {
+                    cardShape
+                        .strokeBorder(themeManager.accentColor, lineWidth: 1.5)
+                        .matchedGeometryEffect(id: reduceMotion ? nil : "preset-ring", in: presetRingNamespace)
+                } else {
+                    cardShape.strokeBorder(themeManager.hairlineColor, lineWidth: 1)
+                }
+            }
+            .contentShape(cardShape)
         }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 
     private static func label(for mode: AppearanceMode) -> LocalizedStringKey {
@@ -714,17 +879,31 @@ private struct AppearanceSettingsView: View {
         case .system: return "Auto"
         }
     }
+
+    private static func presetTitle(for preset: ThemePreset) -> LocalizedStringKey {
+        switch preset {
+        case .studio: return "Studio"
+        case .sand: return "Warm Sand"
+        case .nordic: return "Nordic Mist"
+        case .midnight: return "Midnight"
+        }
+    }
+
+    private static func presetSubtitle(for preset: ThemePreset) -> LocalizedStringKey {
+        switch preset {
+        case .studio: return "Crisp graphite & cobalt"
+        case .sand: return "Warm paper & espresso"
+        case .nordic: return "Cool arctic slate"
+        case .midnight: return "True-black OLED indigo"
+        }
+    }
 }
 
-/// Miniature window for one appearance, drawn only from that appearance's own
-/// `BuiltInThemes` tokens (so `Color(hex:)` never sees a non-token value). The
-/// Auto card is two half-width windows side by side: Light left, Dark right.
 private struct AppearancePreview: View {
-    /// Preview size from the design spec (§4.1 "外观预览卡").
-    static let size = CGSize(width: 120, height: 76)
+    static let size = CGSize(width: 120, height: 68)
 
     let mode: AppearanceMode
-    /// Card stroke; the active theme's `borderStrong` is shared by all cards.
+    let preset: ThemePreset
     let borderColor: Color
 
     var body: some View {
@@ -742,20 +921,17 @@ private struct AppearancePreview: View {
         if mode == .system {
             let half = Self.size.width / 2
             HStack(spacing: 0) {
-                miniWindow(BuiltInThemes.light, width: half).frame(width: half)
-                miniWindow(BuiltInThemes.dark, width: half).frame(width: half)
+                miniWindow(BuiltInThemes.theme(for: .light, preset: preset), width: half).frame(width: half)
+                miniWindow(BuiltInThemes.theme(for: .dark, preset: preset), width: half).frame(width: half)
             }
         } else {
             miniWindow(
-                BuiltInThemes.theme(for: mode, systemAppearance: NSApp?.effectiveAppearance),
+                BuiltInThemes.theme(for: mode, preset: preset, systemAppearance: NSApp?.effectiveAppearance),
                 width: Self.size.width
             )
         }
     }
 
-    /// Sidebar strip on the left, terminal area with a tab strip and two text
-    /// lines on the right. Horizontal metrics scale with `width` so the
-    /// half-width Auto card keeps the same proportions.
     private func miniWindow(_ palette: Theme, width: CGFloat) -> some View {
         let scale = width / Self.size.width
         let sidebarWidth = 28 * scale
@@ -771,10 +947,13 @@ private struct AppearancePreview: View {
 
                 VStack(alignment: .leading, spacing: Spacing.p8) {
                     Capsule()
-                        .fill(Color(hex: palette.ui.textSecondary))
-                        .frame(width: textWidth * 0.6, height: 3)
+                        .fill(Color(hex: palette.ui.accentSolid))
+                        .frame(width: textWidth * 0.45, height: 3)
                     Capsule()
                         .fill(Color(hex: palette.ui.textSecondary))
+                        .frame(width: textWidth * 0.65, height: 3)
+                    Capsule()
+                        .fill(Color(hex: palette.ui.textMuted))
                         .frame(width: textWidth * 0.4, height: 3)
                 }
                 .padding(.leading, inset)
@@ -808,33 +987,70 @@ private struct SSHSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section("SSH Servers") {
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(title: "SSH Servers") {
                 if entries.isEmpty {
                     Text("No SSH hosts found")
+                        .font(DesignFonts.body)
                         .foregroundStyle(theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Spacing.p16)
+                        .padding(.vertical, Spacing.p12)
+                } else {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        serverRow(entry)
+                            .padding(.horizontal, Spacing.p16)
+                            .padding(.vertical, Spacing.p12)
+                        if index + 1 < entries.count {
+                            theme.hairlineColor.frame(height: 1).padding(.leading, Spacing.p16)
+                        }
+                    }
                 }
-                ForEach(entries) { entry in
-                    serverRow(entry)
+
+                theme.hairlineColor.frame(height: 1)
+
+                HStack {
+                    Button {
+                        editSheet = .add
+                    } label: {
+                        Label("New Server", systemImage: "plus")
+                    }
+                    .buttonStyle(.treemux(.secondary, size: .regular))
+                    Spacer()
                 }
-                Button {
-                    editSheet = .add
-                } label: {
-                    Label("New Server", systemImage: "plus")
-                }
+                .padding(.horizontal, Spacing.p16)
+                .padding(.vertical, Spacing.p12)
             }
 
-            Section("SSH Config Paths") {
+            TreemuxSettingsSection(title: "SSH Config Paths") {
                 ForEach(settings.ssh.configPaths.indices, id: \.self) { index in
-                    TextField("Path", text: $settings.ssh.configPaths[index])
+                    VStack(spacing: 0) {
+                        HStack(spacing: Spacing.p12) {
+                            Text("Path")
+                                .font(DesignFonts.body)
+                                .foregroundStyle(theme.textPrimary)
+                            Spacer()
+                            TextField("Path", text: $settings.ssh.configPaths[index])
+                                .treemuxField(height: 28)
+                                .frame(width: 280)
+                        }
+                        .padding(.horizontal, Spacing.p16)
+                        .padding(.vertical, Spacing.p12)
+
+                        if index + 1 < settings.ssh.configPaths.count {
+                            theme.hairlineColor.frame(height: 1).padding(.leading, Spacing.p16)
+                        }
+                    }
                 }
             }
 
-            Section("Advanced") {
-                Button("Edit Raw Config File…") { showRawEditor = true }
+            TreemuxSettingsSection(title: "Advanced") {
+                TreemuxSettingsRow(title: "Raw SSH Configuration", showsDivider: false) {
+                    Button("Edit Raw Config File…") { showRawEditor = true }
+                        .buttonStyle(.treemux(.secondary, size: .regular))
+                }
             }
         }
-        .formStyle(.grouped)
         .task { await reload() }
         .sheet(item: $editSheet) { mode in
             SSHServerEditSheet(
@@ -877,8 +1093,6 @@ private struct SSHSettingsView: View {
 
     @ViewBuilder
     private func serverRow(_ entry: ManagedSSHEntry) -> some View {
-        // Read-only rows are marked by muted text only: the former 0.55
-        // opacity pulled the alias down to ≈2.3:1 on the Form canvas.
         let primary = entry.isEditable ? theme.textPrimary : theme.textMuted
         let secondary = entry.isEditable ? theme.textSecondary : theme.textMuted
         HStack {
@@ -926,27 +1140,47 @@ private struct SSHSettingsView: View {
 
 private struct ShortcutsSettingsView: View {
     @Binding var settings: AppSettings
+    @Environment(ThemeManager.self) private var theme
+    @State private var filterText: String = ""
+
+    private var visibleCategories: [(category: ShortcutCategory, actions: [ShortcutAction])] {
+        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ShortcutCategory.allCases.compactMap { category in
+            let actions = ShortcutAction.allCases.filter { action in
+                guard action.category == category else { return false }
+                guard !query.isEmpty else { return true }
+                return action.title.lowercased().contains(query)
+                    || action.subtitle.lowercased().contains(query)
+            }
+            return actions.isEmpty ? nil : (category, actions)
+        }
+    }
 
     var body: some View {
-        Form {
-            ForEach(ShortcutCategory.allCases.filter { cat in
-                ShortcutAction.allCases.contains { $0.category == cat }
-            }) { category in
-                Section(LocalizedStringKey(category.title)) {
-                    let actions = ShortcutAction.allCases.filter { $0.category == category }
-                    ForEach(actions) { action in
-                        ShortcutRow(action: action, settings: $settings)
-                    }
-                }
-            }
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            HStack(spacing: Spacing.p8) {
+                TextField("Filter shortcuts…", text: $filterText)
+                    .treemuxField(height: 28)
 
-            Section {
                 Button("Reset All to Defaults") {
                     TreemuxKeyboardShortcuts.resetAll(in: &settings)
                 }
+                .buttonStyle(.treemux(.secondary, size: .regular))
+            }
+
+            ForEach(visibleCategories, id: \.category.id) { item in
+                TreemuxSettingsSection(title: LocalizedStringKey(item.category.title)) {
+                    ForEach(Array(item.actions.enumerated()), id: \.element.id) { index, action in
+                        ShortcutRow(action: action, settings: $settings)
+                            .padding(.horizontal, Spacing.p16)
+                            .padding(.vertical, Spacing.p8)
+                        if index + 1 < item.actions.count {
+                            theme.hairlineColor.frame(height: 1).padding(.leading, Spacing.p16)
+                        }
+                    }
+                }
             }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -964,12 +1198,11 @@ private struct ShortcutRow: View {
     }
 
     var body: some View {
-        // One row: title, secondary actions, then the 120pt recorder they act
-        // on, so Reset / Disable never drift away from the binding.
         HStack(spacing: Spacing.p8) {
             VStack(alignment: .leading, spacing: Spacing.p2) {
                 Text(LocalizedStringKey(action.title))
                     .font(DesignFonts.body)
+                    .foregroundStyle(theme.textPrimary)
                 Text(LocalizedStringKey(action.subtitle))
                     .font(DesignFonts.caption)
                     .foregroundStyle(theme.textSecondary)
@@ -978,23 +1211,17 @@ private struct ShortcutRow: View {
             Spacer(minLength: 0)
 
             if state == .custom {
-                Button {
+                Button("Reset") {
                     TreemuxKeyboardShortcuts.resetShortcut(for: action, in: &settings)
-                } label: {
-                    Text("Reset")
-                        .font(DesignFonts.callout)
                 }
-                .buttonStyle(.ghost)
+                .buttonStyle(.treemux(.ghost, size: .compact))
             }
 
             if state != .disabled {
-                Button {
+                Button("Disable") {
                     TreemuxKeyboardShortcuts.disableShortcut(for: action, in: &settings)
-                } label: {
-                    Text("Disable")
-                        .font(DesignFonts.callout)
                 }
-                .buttonStyle(.ghost)
+                .buttonStyle(.treemux(.ghost, size: .compact))
             }
 
             ShortcutRecorderButton(
@@ -1006,8 +1233,6 @@ private struct ShortcutRow: View {
                         }
                     }
                 ),
-                // A disabled binding is nil, so the recorder has to say so
-                // instead of reading like an unbound action.
                 emptyTitle: state == .disabled
                     ? String(localized: "Disabled", bundle: L10n.bundle)
                     : String(localized: "Not Set", bundle: L10n.bundle),
@@ -1030,30 +1255,40 @@ private struct UpdateSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Automatically check for updates",
-                       isOn: $settings.updates.automaticallyChecksForUpdates)
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(title: "Automatic Updates") {
+                TreemuxSettingsRow(title: "Automatically check for updates") {
+                    Toggle("", isOn: $settings.updates.automaticallyChecksForUpdates)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
 
-                Toggle("Automatically download updates",
-                       isOn: $settings.updates.automaticallyDownloadsUpdates)
-                    .disabled(!settings.updates.automaticallyChecksForUpdates)
+                TreemuxSettingsRow(title: "Automatically download updates", showsDivider: false) {
+                    Toggle("", isOn: $settings.updates.automaticallyDownloadsUpdates)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(!settings.updates.automaticallyChecksForUpdates)
+                }
             }
 
-            Section {
-                HStack {
-                    Text("Version")
-                    Spacer()
+            TreemuxSettingsSection(title: "About") {
+                TreemuxSettingsRow(title: "Version") {
                     Text(appVersion)
+                        .font(DesignFonts.dataMeta)
+                        .monospacedDigit()
                         .foregroundStyle(theme.textSecondary)
                 }
 
-                Button("Check for Updates…") {
-                    AppUpdaterController.shared.checkForUpdates()
+                TreemuxSettingsRow(title: "Software Updates", showsDivider: false) {
+                    Button("Check for Updates…") {
+                        AppUpdaterController.shared.checkForUpdates()
+                    }
+                    .buttonStyle(.treemux(.secondary, size: .regular))
                 }
             }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -1062,42 +1297,42 @@ private struct UpdateSettingsView: View {
 private struct SidebarIconsSettingsView: View {
     @Binding var settings: AppSettings
     @Environment(WorkspaceStore.self) private var store
+    @Environment(ThemeManager.self) private var theme
 
-    /// Repository workspaces (non-archived) for the instance-level icon list.
     private var repositoryWorkspaces: [WorkspaceModel] {
         store.workspaces.filter { !$0.isArchived && $0.kind == .repository }
     }
 
     var body: some View {
-        Form {
-            // Global default: Terminal only
-            Section("Default") {
+        VStack(alignment: .leading, spacing: Spacing.p16) {
+            TreemuxSettingsSection(title: "Default") {
                 SidebarIconEditorCard(
                     title: "Terminal",
                     subtitle: "Default icon for local terminals",
                     icon: $settings.defaultLocalTerminalIcon,
                     randomizer: SidebarItemIcon.random
                 )
+                .padding(Spacing.p16)
             }
 
-            // Per-repository instance icons
             ForEach(repositoryWorkspaces) { workspace in
-                Section(workspace.name) {
-                    // Workspace icon row
+                TreemuxSettingsSection(title: LocalizedStringKey(workspace.name)) {
                     WorkspaceIconRow(workspace: workspace)
+                        .padding(.horizontal, Spacing.p12)
+                        .padding(.vertical, Spacing.p4)
 
-                    // Worktree icon rows
                     ForEach(workspace.worktrees) { worktree in
+                        theme.hairlineColor.frame(height: 1).padding(.leading, Spacing.p16)
                         WorktreeIconRow(workspace: workspace, worktree: worktree)
+                            .padding(.horizontal, Spacing.p12)
+                            .padding(.vertical, Spacing.p4)
                     }
                 }
             }
         }
-        .formStyle(.grouped)
     }
 }
 
-/// A clickable row showing a workspace's current icon. Tapping opens the customization sheet.
 private struct WorkspaceIconRow: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
@@ -1110,14 +1345,21 @@ private struct WorkspaceIconRow: View {
             )
         } label: {
             HStack(spacing: Spacing.p8) {
-                SidebarItemIconView(icon: store.sidebarIcon(for: workspace), size: 22)
+                SidebarItemIconView(
+                    icon: store.sidebarIcon(for: workspace),
+                    size: 22,
+                    appearance: theme.activeTheme.appearance
+                )
                 Text(workspace.name)
                     .font(DesignFonts.callout.weight(.medium))
+                    .foregroundStyle(theme.textPrimary)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(DesignFonts.glyph(10, weight: .semibold))
                     .foregroundStyle(theme.textMuted)
             }
+            .padding(.horizontal, Spacing.p8)
+            .padding(.vertical, Spacing.p4)
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -1125,7 +1367,6 @@ private struct WorkspaceIconRow: View {
     }
 }
 
-/// A clickable row showing a worktree's current icon. Tapping opens the customization sheet.
 private struct WorktreeIconRow: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
@@ -1139,15 +1380,23 @@ private struct WorktreeIconRow: View {
             )
         } label: {
             HStack(spacing: Spacing.p8) {
-                SidebarItemIconView(icon: store.sidebarIcon(for: worktree, in: workspace), size: 18)
-                    .padding(.leading, Spacing.p12)
+                SidebarItemIconView(
+                    icon: store.sidebarIcon(for: worktree, in: workspace),
+                    size: 18,
+                    usesCircularShape: true,
+                    appearance: theme.activeTheme.appearance
+                )
+                .padding(.leading, Spacing.p12)
                 Text(worktree.branch ?? worktree.path.lastPathComponent)
                     .font(DesignFonts.callout)
+                    .foregroundStyle(theme.textPrimary)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(DesignFonts.glyph(10, weight: .semibold))
                     .foregroundStyle(theme.textMuted)
             }
+            .padding(.horizontal, Spacing.p8)
+            .padding(.vertical, Spacing.p4)
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -1155,9 +1404,6 @@ private struct WorktreeIconRow: View {
     }
 }
 
-/// Hover feedback for the plain-styled sidebar-icon rows: an always-rendered
-/// r8 `hover` face whose opacity animates (spec §2.3), inset Spacing.p2
-/// vertically so it never touches the section box edges.
 private struct IconRowHover: ViewModifier {
     @Environment(ThemeManager.self) private var theme
     @State private var isHovered = false

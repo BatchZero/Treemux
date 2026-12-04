@@ -42,19 +42,42 @@ struct TreemuxEmptyState<Footer: View>: View {
 
     var body: some View {
         VStack(spacing: Spacing.p16) {
-            Image(systemName: systemImage)
-                .font(DesignFonts.emptyGlyph)
-                .foregroundStyle(theme.textMuted)
-
-            Text(title)
-                .font(DesignFonts.emptyTitle)
-                .foregroundStyle(theme.textPrimary)
-
-            if let description {
-                Text(description)
-                    .font(DesignFonts.body)
+            ZStack {
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                    .fill(theme.raisedColor)
+                    .overlay(
+                        TopSpecularHighlight(
+                            cornerRadius: Radius.lg,
+                            highlightColor: theme.innerHighlightColor
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                            .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                    )
+                    .shadow(
+                        color: Shadow.selection.resolvedColor(isDark: theme.isDarkAppearance),
+                        radius: Shadow.selection.radius,
+                        y: Shadow.selection.y
+                    )
+                Image(systemName: systemImage)
+                    .font(DesignFonts.glyph(22, weight: .medium))
                     .foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.center)
+            }
+            .frame(width: 52, height: 52)
+
+            VStack(spacing: Spacing.p4) {
+                Text(title)
+                    .font(DesignFonts.emptyTitle)
+                    .foregroundStyle(theme.textPrimary)
+
+                if let description {
+                    Text(description)
+                        .font(DesignFonts.body)
+                        .foregroundStyle(theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                }
             }
 
             if let action {

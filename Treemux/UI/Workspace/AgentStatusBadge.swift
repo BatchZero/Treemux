@@ -7,49 +7,99 @@ import SwiftUI
 
 /// Compact status glyph for one agent state, drawn with theme tokens only.
 ///
-/// working → accent ring (pie slice when a progress value is known),
-/// blocked → warning `!`, done → success `✓`, error → danger `✕`,
-/// idle → neutral hollow dot, bell → neutral bell. No breathing animation
-/// (the 2026-05 decision to drop pulses stands); everything is static.
+/// working → accent ring (pie slice when progress is known; soft breathing core
+///           when indeterminate),
+/// blocked → amber attention marker with a calm pulse ring,
+/// done    → success `✓`, error → danger `✕`,
+/// idle    → neutral hollow dot.
+/// All ambient motion pauses automatically when the window is inactive or when
+/// Reduce Motion is enabled.
 struct AgentStatusGlyph: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
     let status: AgentStatusRecord
     var size: CGFloat = 10
+    @State private var pulsing = false
+
+    private var shouldAnimate: Bool {
+        !reduceMotion && controlActiveState != .inactive
+    }
 
     var body: some View {
+        Group {
+            switch status.state {
+            case .working:
+                workingRing
+            case .blocked:
+                blockedMarker
+            case .done:
+                AgentStatusGlyph.marker("checkmark", color: theme.successColor, size: size)
+            case .error:
+                AgentStatusGlyph.marker("xmark", color: theme.dangerColor, size: size)
+            case .idle:
+                Circle()
+                    .strokeBorder(theme.textMuted, lineWidth: 1)
+                    .frame(width: size, height: size)
+            }
+        }
+        .onAppear { syncPulse() }
+        .onChange(of: status.state) { _, _ in syncPulse() }
+        .onChange(of: shouldAnimate) { _, _ in syncPulse() }
+    }
+
+    private func syncPulse() {
+        guard shouldAnimate else {
+            pulsing = false
+            return
+        }
         switch status.state {
-        case .working:
-            workingRing
+        case .working where status.progress == nil:
+            pulsing = false
+            withAnimation(Motion.breathing) { pulsing = true }
         case .blocked:
-            AgentStatusGlyph.marker("exclamationmark", color: theme.warningColor, size: size)
-        case .done:
-            AgentStatusGlyph.marker("checkmark", color: theme.successColor, size: size)
-        case .error:
-            AgentStatusGlyph.marker("xmark", color: theme.dangerColor, size: size)
-        case .idle:
-            Circle()
-                .strokeBorder(theme.textMuted, lineWidth: 1)
-                .frame(width: size, height: size)
+            pulsing = false
+            withAnimation(Motion.attention) { pulsing = true }
+        default:
+            pulsing = false
         }
     }
 
-    /// Static ring; a known progress value is shown as a filled pie sector.
+    /// Accent ring; shows a smooth pie arc when progress is known, or a gentle
+    /// breathing core when working without a numeric percentage.
     private var workingRing: some View {
         ZStack {
             Circle()
-                .strokeBorder(theme.accentColor.opacity(0.35), lineWidth: 1.5)
+                .strokeBorder(theme.accentColor.opacity(0.32), lineWidth: 1.5)
             if let progress = status.progress {
                 Circle()
                     .trim(from: 0, to: max(0.001, min(1, progress / 100)))
                     .stroke(theme.accentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(Motion.snappy, value: progress)
             } else {
                 Circle()
-                    .fill(theme.accentColor.opacity(0.6))
-                    .frame(width: size * 0.5, height: size * 0.5)
+                    .fill(theme.accentColor)
+                    .frame(width: size * 0.48, height: size * 0.48)
+                    .scaleEffect(pulsing ? 1.18 : 0.72)
+                    .opacity(pulsing ? 0.95 : 0.42)
             }
         }
         .frame(width: size, height: size)
+    }
+
+    /// Calm amber attention marker with a soft pulsing halo while active.
+    private var blockedMarker: some View {
+        ZStack {
+            if shouldAnimate {
+                Circle()
+                    .stroke(theme.warningColor.opacity(0.45), lineWidth: 1)
+                    .frame(width: size, height: size)
+                    .scaleEffect(pulsing ? 1.55 : 1.0)
+                    .opacity(pulsing ? 0.0 : 0.85)
+            }
+            AgentStatusGlyph.marker("exclamationmark", color: theme.warningColor, size: size)
+        }
     }
 
     /// Filled circle with an SF Symbol marker (`!`, `✓`, `✕`). Below 14pt the

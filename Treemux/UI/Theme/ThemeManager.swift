@@ -30,17 +30,24 @@ final class ThemeManager {
 
     /// The user-facing mode (light / dark / system) this window renders with.
     private(set) var appearance: AppearanceMode
+    /// The selected curated palette preset.
+    private(set) var preset: ThemePreset
+    /// Sidebar surface style (`tinted` vs `matchCanvas`).
+    private(set) var sidebarSurfaceStyle: SidebarSurfaceStyle
+    /// Whether unfocused split panes softly dim.
+    private(set) var dimInactivePanes: Bool
 
-    /// The resolved theme for `appearance`. Only changes when the colors change.
+    /// The resolved theme for `appearance` + `preset`. Only changes when the colors change.
     private(set) var activeTheme: Theme {
         didSet { activeThemeSubject.send(activeTheme) }
     }
 
-    /// Mode shared by every window. New windows start from this instead of the
-    /// persisted setting so a preview in one window is not undone by opening
-    /// another. Nil until the first instance is created (the main window, which
-    /// seeds it from `AppSettings`).
+    /// Shared values across every window so newly opened detached windows inherit
+    /// live previews immediately.
     private(set) static var currentAppearance: AppearanceMode?
+    private(set) static var currentPreset: ThemePreset?
+    private(set) static var currentSidebarSurfaceStyle: SidebarSurfaceStyle?
+    private(set) static var currentDimInactivePanes: Bool?
 
     @ObservationIgnored private let activeThemeSubject = PassthroughSubject<Theme, Never>()
     /// Bridge for non-SwiftUI observers (WindowContext window chrome).
@@ -54,10 +61,26 @@ final class ThemeManager {
     ///   - appearance: the mode to render with.
     ///   - systemAppearance: the system appearance used to resolve `.system`;
     ///     injectable for tests. Defaults to the application's effective appearance.
-    init(appearance: AppearanceMode, systemAppearance: NSAppearance? = NSApp?.effectiveAppearance) {
+    init(
+        appearance: AppearanceMode,
+        preset: ThemePreset = .studio,
+        sidebarSurfaceStyle: SidebarSurfaceStyle = .tinted,
+        dimInactivePanes: Bool = true,
+        systemAppearance: NSAppearance? = NSApp?.effectiveAppearance
+    ) {
         self.appearance = appearance
-        self.activeTheme = BuiltInThemes.theme(for: appearance, systemAppearance: systemAppearance)
+        self.preset = preset
+        self.sidebarSurfaceStyle = sidebarSurfaceStyle
+        self.dimInactivePanes = dimInactivePanes
+        self.activeTheme = BuiltInThemes.theme(
+            for: appearance,
+            preset: preset,
+            systemAppearance: systemAppearance
+        )
         Self.currentAppearance = appearance
+        Self.currentPreset = preset
+        Self.currentSidebarSurfaceStyle = sidebarSurfaceStyle
+        Self.currentDimInactivePanes = dimInactivePanes
         Self.liveInstances.removeAll { $0.value == nil }
         Self.liveInstances.append(WeakBox(self))
         if appearance == .system { Self.installSystemObservation() }
@@ -72,26 +95,50 @@ final class ThemeManager {
         guard mode != appearance else { return }
         let system = NSApp?.effectiveAppearance
         Self.currentAppearance = mode
-        // 1. Every window first: each instance re-renders from its own
-        //    activeTheme (SwiftUI observation) and re-applies its window chrome.
         for instance in Self.liveInstances where instance.value != nil {
-            instance.value?.apply(mode, system: system)
+            instance.value?.apply(mode, preset: preset, system: system)
         }
-        // 2. One notification for the non-SwiftUI observers.
         NotificationCenter.default.post(name: .themeDidChange, object: activeTheme)
-        // 3. App-level appearance last: forced modes pin menus/sheets to the
-        //    theme, system mode hands control back to macOS.
         NSApp?.appearance = Self.nsAppAppearance(for: mode)
     }
 
-    private func apply(_ mode: AppearanceMode, system: NSAppearance?) {
-        let resolved = BuiltInThemes.theme(for: mode, systemAppearance: system)
+    /// Switches every window to a curated theme preset and notifies Ghostty + AppKit observers.
+    func setThemePreset(_ newPreset: ThemePreset) {
+        guard newPreset != preset else { return }
+        let system = NSApp?.effectiveAppearance
+        Self.currentPreset = newPreset
+        for instance in Self.liveInstances where instance.value != nil {
+            instance.value?.apply(appearance, preset: newPreset, system: system)
+        }
+        NotificationCenter.default.post(name: .themeDidChange, object: activeTheme)
+    }
+
+    /// Switches the sidebar surface treatment across all windows.
+    func setSidebarSurfaceStyle(_ style: SidebarSurfaceStyle) {
+        guard style != sidebarSurfaceStyle else { return }
+        Self.currentSidebarSurfaceStyle = style
+        for instance in Self.liveInstances where instance.value != nil {
+            instance.value?.sidebarSurfaceStyle = style
+        }
+        NotificationCenter.default.post(name: .themeDidChange, object: activeTheme)
+    }
+
+    /// Toggles unfocused split-pane soft dimming across all windows.
+    func setDimInactivePanes(_ enabled: Bool) {
+        guard enabled != dimInactivePanes else { return }
+        Self.currentDimInactivePanes = enabled
+        for instance in Self.liveInstances where instance.value != nil {
+            instance.value?.dimInactivePanes = enabled
+        }
+    }
+
+    private func apply(_ mode: AppearanceMode, preset newPreset: ThemePreset, system: NSAppearance?) {
+        let resolved = BuiltInThemes.theme(for: mode, preset: newPreset, systemAppearance: system)
         appearance = mode
+        preset = newPreset
         if activeTheme != resolved {
             activeTheme = resolved
         } else {
-            // Same colors, but the window chrome may still change (forced vs.
-            // system); make sure WindowContext re-evaluates its appearance.
             activeThemeSubject.send(activeTheme)
         }
         if mode == .system { Self.installSystemObservation() }
@@ -123,7 +170,7 @@ final class ThemeManager {
         guard !followers.isEmpty else { return }
         let before = Set(followers.map(\.activeTheme.id))
         for instance in followers {
-            instance.apply(.system, system: system)
+            instance.apply(.system, preset: instance.preset, system: system)
         }
         let after = Set(followers.map(\.activeTheme.id))
         if before != after {
@@ -137,6 +184,9 @@ final class ThemeManager {
     /// Drops the shared state so tests can start from a known mode.
     static func _resetForTesting() {
         currentAppearance = nil
+        currentPreset = nil
+        currentSidebarSurfaceStyle = nil
+        currentDimInactivePanes = nil
         liveInstances.removeAll()
         systemObservation = nil
     }
@@ -146,9 +196,18 @@ final class ThemeManager {
 
     // Surfaces
     var windowBackground: Color { Color(hex: activeTheme.ui.window) }
-    var sidebarBackground: Color { Color(hex: activeTheme.ui.sidebar) }
+    var sidebarBackground: Color {
+        switch sidebarSurfaceStyle {
+        case .tinted:
+            return Color(hex: activeTheme.ui.sidebar)
+        case .matchCanvas:
+            return Color(hex: activeTheme.ui.window)
+        }
+    }
     var raisedColor: Color { Color(hex: activeTheme.ui.raised) }
+    var elevatedColor: Color { Color(hex: activeTheme.ui.elevated) }
     var paneBackground: Color { Color(hex: activeTheme.ui.pane) }
+    var terminalBackgroundColor: Color { Color(hex: activeTheme.terminal.background) }
 
     /// Whether the resolved skin is the dark one. Used where an overlay has
     /// to flip direction between skins (shadows, filled-button washes).
@@ -157,6 +216,9 @@ final class ThemeManager {
     // Structure
     var hairlineColor: Color { Color(hex: activeTheme.ui.hairline) }
     var borderStrongColor: Color { Color(hex: activeTheme.ui.borderStrong) }
+    var innerHighlightColor: Color { Color(hex: activeTheme.ui.innerHighlight) }
+    var scrimColor: Color { Color(hex: activeTheme.ui.scrim) }
+    var dropTargetColor: Color { Color(hex: activeTheme.ui.dropTarget) }
 
     // Overlays
     var controlColor: Color { Color(hex: activeTheme.ui.control) }

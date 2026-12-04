@@ -41,8 +41,11 @@ final class TreemuxGhosttyRuntime: NSObject {
         // surfaces match the UI.
         let loadedSettings = AppSettingsPersistence().load()
         let startupAppearance = ThemeManager.currentAppearance ?? loadedSettings.appearance
+        let startupPreset = ThemeManager.currentPreset ?? loadedSettings.themePreset
         self.activeTheme = BuiltInThemes.theme(
-            for: startupAppearance, systemAppearance: NSApp?.effectiveAppearance)
+            for: startupAppearance,
+            preset: startupPreset,
+            systemAppearance: NSApp?.effectiveAppearance)
 
         super.init()
         TreemuxGhosttyBootstrap.initialize()

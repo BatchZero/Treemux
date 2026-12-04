@@ -55,6 +55,8 @@ struct DocumentViewerView: View {
     /// Shared only by the Markdown source/render pair while Split mode is
     /// visible. The single-pane modes deliberately receive nil.
     @State var scrollSync: ScrollSync
+    @State private var splitFraction: Double = 0.5
+    @Environment(ThemeManager.self) private var theme
 
     init(
         subTabID: UUID,
@@ -122,19 +124,26 @@ struct DocumentViewerView: View {
     // MARK: - Subviews
 
     private var modePicker: some View {
-        Picker("View Mode", selection: $mode) {
-            Text("Source").tag(FileViewMode.source)
-            Text("Split").tag(FileViewMode.split)
-            Text("Render").tag(FileViewMode.render)
+        HStack {
+            Spacer(minLength: 0)
+            TreemuxSegmentedControl(
+                options: FileViewMode.allCases,
+                selection: $mode,
+                compact: true
+            ) { option in
+                switch option {
+                case .source: return "Source"
+                case .split: return "Split"
+                case .render: return "Render"
+                }
+            }
+            .frame(width: 210)
+            Spacer(minLength: 0)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        // 32pt strip, matching the sub-tab bar above it.
         .padding(.horizontal, Spacing.p12)
         .frame(maxWidth: .infinity)
-        .frame(height: Spacing.p32)
-        // Persist the chosen mode back to the controller so pinned tabs remember it.
+        .frame(height: Spacing.p32 + Spacing.p4)
+        .background(theme.paneBackground)
         .onChange(of: mode) { _, newMode in
             controller.setViewMode(newMode, forSubTab: subTabID)
         }
@@ -148,11 +157,24 @@ struct DocumentViewerView: View {
         case .render:
             renderedSide()
         case .split:
-            // `HSplitView` is kept: the source/render split is user-resizable
-            // and SwiftUI offers no token-driven styling for its divider.
-            HSplitView {
-                sourceEditor(scrollSync: kind == .markdown ? scrollSync : nil)
-                renderedSide(scrollSync: kind == .markdown ? scrollSync : nil)
+            GeometryReader { geo in
+                let total = max(1, geo.size.width - SplitDivider.thickness)
+                let clamped = min(max(splitFraction, 0.2), 0.8)
+                HStack(spacing: 0) {
+                    sourceEditor(scrollSync: kind == .markdown ? scrollSync : nil)
+                        .frame(width: total * clamped)
+                    SplitDivider(
+                        axis: .horizontal,
+                        fraction: clamped,
+                        availableLength: total,
+                        onUpdate: { splitFraction = min(max($0, 0.2), 0.8) }
+                    )
+                    .background(theme.paneBackground)
+                    .overlay(alignment: .leading) { theme.hairlineColor.frame(width: 1) }
+                    .overlay(alignment: .trailing) { theme.hairlineColor.frame(width: 1) }
+                    renderedSide(scrollSync: kind == .markdown ? scrollSync : nil)
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
     }
@@ -187,4 +209,8 @@ struct DocumentViewerView: View {
             HardenedWebView(html: debouncedContent)
         }
     }
+}
+
+extension FileViewMode: Identifiable {
+    var id: String { rawValue }
 }

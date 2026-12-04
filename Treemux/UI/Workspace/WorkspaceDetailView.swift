@@ -25,7 +25,12 @@ struct WorkspaceDetailView: View {
 /// `WorkspaceDetailView` uses in the main window.
 struct WorkspaceTabContainerView: View {
     @Environment(WorkspaceStore.self) private var store
+    @Environment(ThemeManager.self) private var theme
     @Bindable var workspace: WorkspaceModel
+
+    private var stageShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,6 +64,17 @@ struct WorkspaceTabContainerView: View {
                     case .fileBrowser:
                         if let controller = workspace.fileBrowserController(forTabID: tabID) {
                             FileBrowserTabContentView(controller: controller)
+                                .clipShape(stageShape)
+                                .overlay(
+                                    TopSpecularHighlight(
+                                        cornerRadius: Radius.lg,
+                                        highlightColor: theme.innerHighlightColor.opacity(0.75)
+                                    )
+                                )
+                                .overlay(stageShape.strokeBorder(theme.hairlineColor, lineWidth: 1))
+                                .padding(.top, Spacing.p4)
+                                .padding(.horizontal, Spacing.p8)
+                                .padding(.bottom, Spacing.p8)
                         }
                     }
                 }

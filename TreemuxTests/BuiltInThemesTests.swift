@@ -15,10 +15,14 @@ final class BuiltInThemesTests: XCTestCase {
 
     // MARK: - Identity
 
-    func testAllContainsExactlyTheTwoBuiltIns() {
-        XCTAssertEqual(BuiltInThemes.all.count, 2)
+    func testAllContainsAllCuratedPresetsLightAndDark() {
+        XCTAssertEqual(BuiltInThemes.all.count, ThemePreset.allCases.count * 2)
         XCTAssertTrue(BuiltInThemes.all.contains(BuiltInThemes.light))
         XCTAssertTrue(BuiltInThemes.all.contains(BuiltInThemes.dark))
+        for preset in ThemePreset.allCases {
+            XCTAssertTrue(BuiltInThemes.all.contains(BuiltInThemes.theme(for: .light, preset: preset)))
+            XCTAssertTrue(BuiltInThemes.all.contains(BuiltInThemes.theme(for: .dark, preset: preset)))
+        }
     }
 
     func testIDsAreStable() {
@@ -95,6 +99,7 @@ final class BuiltInThemesTests: XCTestCase {
             ("window", theme.ui.window),
             ("sidebar", theme.ui.sidebar),
             ("raised", theme.ui.raised),
+            ("elevated", theme.ui.elevated),
             ("pane", theme.ui.pane),
             ("terminal.background", theme.terminal.background),
         ]

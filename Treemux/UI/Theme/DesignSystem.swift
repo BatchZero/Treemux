@@ -2,9 +2,8 @@
 //  DesignSystem.swift
 //  Treemux
 //
-//  Fixed, theme-independent layout tokens. Colors come from the built-in
-//  themes (ThemeManager); these do not. See
-//  docs/plans/2026-12-01-visual-refresh-light-dark-design.md §4–§6.
+//  Fixed, theme-independent layout, radius, motion, and elevation tokens.
+//  All colors come from `BuiltInThemes` through `ThemeManager`.
 //
 
 import CoreGraphics
@@ -25,23 +24,23 @@ enum Spacing {
     static let p64: CGFloat = 64
 }
 
-/// Corner-radius scale, aligned with the macOS control radii (4 / 6 / 8 / 12 /
-/// 16) plus the pill. Concentric shapes subtract their inset from the outer
-/// radius (pane r12 with a 4pt inset -> inner r8).
+/// Corner-radius scale, aligned with macOS continuous squircle geometry
+/// (4 / 6 / 8 / 12 / 16) plus pill. Concentric shapes subtract their inset
+/// from the outer radius (e.g. r12 stage with 4pt inset -> r8 inner).
 enum Radius {
-    static let xs: CGFloat = 4     // count badges, kbd keys, drag previews
-    static let sm: CGFloat = 6     // buttons, sidebar icon tiles, sub-tab chips
-    static let md: CGFloat = 8     // tab hover, sidebar selection, tree rows, palette rows
-    static let lg: CGFloat = 12    // terminal pane card, appearance preview cards
-    static let xl: CGFloat = 16    // command palette, popovers
+    static let xs: CGFloat = 4     // count badges, kbd keys, compact icon buttons, drag previews
+    static let sm: CGFloat = 6     // standard buttons, inputs, sidebar icon tiles, sub-tab chips
+    static let md: CGFloat = 8     // tab segments, sidebar selection, segmented shells, palette rows
+    static let lg: CGFloat = 12    // unified stage frame (terminal & file browser), settings cards, popovers
+    static let xl: CGFloat = 16    // command palette, prominent floating panels
     static let pill: CGFloat = 9999
 }
 
-/// Motion tokens. Durations are fixed; curves are chosen per property class
-/// (opacity/color -> hover, position/size -> move, large surfaces ->
-/// emphasized). Every fade animates opacity on an always-rendered layer so
-/// the interpolation is linear and cheap; Reduce Motion keeps the opacity
-/// fades (they are not motion) and drops displacement/scale.
+/// Motion tokens engineered for desktop precision:
+/// - High-frequency terminal & keyboard focus changes stay instant (0ms).
+/// - Micro-interactions use fast, crisp curves (100-180ms, zero overshoot).
+/// - Spatial indicators (tab segments, segmented controls) use crisp springs (220ms).
+/// - Ambient agent states breathe slowly and pause when inactive or under Reduce Motion.
 enum Motion {
     enum Duration {
         static let fast: Double = 0.12
@@ -49,55 +48,116 @@ enum Motion {
         static let slow: Double = 0.24
     }
 
-    /// Hover / press / state fades in.
+    /// Hover / focus state fades in.
     static let hover = Animation.easeOut(duration: Duration.fast)
     /// Hover fades out faster so there is no trailing smear.
     static let hoverOut = Animation.easeOut(duration: 0.08)
-    /// Selection indicators changing position.
-    static let move = Animation.spring(duration: 0.25, bounce: 0.2)
-    /// Drag-reorder settling.
-    static let reorder = Animation.spring(duration: 0.25, bounce: 0.3)
-    /// Large surfaces appearing (command palette, pane insert).
-    static let emphasized = Animation.easeInOut(duration: Duration.slow)
-    /// Dismissals (palette, popover content).
-    static let exit = Animation.easeIn(duration: 0.16)
-    /// Hero button press.
+    /// Tactile button press.
     static let press = Animation.easeOut(duration: 0.10)
-    /// Reduce Motion fallback: same duration, opacity only.
-    static let reduced = Animation.easeInOut(duration: Duration.fast)
+    /// Crisp micro-transitions: chevron rotation, segmented switches, icon swaps.
+    static let snappy = Animation.snappy(duration: Duration.base, extraBounce: 0.0)
+    /// Spatial indicator sliding: tab segments, sidebar selection, settings nav.
+    static let indicator = Animation.spring(duration: 0.22, bounce: 0.08)
+    /// Legacy alias kept for call sites migrating to `indicator`.
+    static let move = indicator
+    /// Drag-reorder settling.
+    static let reorder = Animation.spring(duration: 0.24, bounce: 0.16)
+    /// Structural transitions: banners, toasts, pane headers, list insertions.
+    static let smooth = Animation.smooth(duration: 0.22, extraBounce: 0.0)
+    /// Floating surface entrance (command palette, modal overlays).
+    static let overlayIn = Animation.spring(duration: 0.22, bounce: 0.04)
+    /// Floating surface dismissal.
+    static let overlayOut = Animation.easeIn(duration: 0.14)
+    /// Legacy aliases for surface appearance/dismissal.
+    static let emphasized = overlayIn
+    static let exit = overlayOut
+    /// Ambient breathing pulse for running agents (paused when window is inactive).
+    static let breathing = Animation.easeInOut(duration: 1.8).repeatForever(autoreverses: true)
+    /// Slightly quicker pulse for attention-needed agents.
+    static let attention = Animation.easeInOut(duration: 1.0).repeatForever(autoreverses: true)
+    /// Reduce Motion fallback: brief crossfade only.
+    static let reduced = Animation.easeInOut(duration: 0.08)
 
     /// Picks the animation for a hover flag flipping to `hovered`.
     static func hoverAnimation(_ hovered: Bool) -> Animation {
         hovered ? hover : hoverOut
     }
+
+    /// Returns `reduced` when Reduce Motion is enabled, otherwise `animation`.
+    static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? reduced : animation
+    }
 }
 
-/// Elevation. Shadows are the only non-token color exception: they are
-/// derived from the light appearance's text color at a fixed alpha (8% for
-/// the sidebar selection face, 12% for floating panels), and the dark
-/// appearance draws none (dark surfaces separate by tone, not shadow).
+/// Elevation shadows derived from theme-consistent neutral ink alphas.
+/// Light skins use delicate ambient shadows; dark skins use deeper grounding
+/// shadows only on floating overlays (command palette, popovers, toasts).
 enum Shadow {
     case selection
+    case control
     case popover
 
     var color: Color {
         switch self {
-        case .selection: return Color(hex: "#1F232814")
-        case .popover: return Color(hex: "#1F23281F")
+        case .selection: return Color(hex: "#161A2212")
+        case .control: return Color(hex: "#161A220E")
+        case .popover: return Color(hex: "#161A2220")
+        }
+    }
+
+    /// Deep dark-mode drop shadow for floating overlays so they lift cleanly
+    /// off obsidian canvases.
+    var darkColor: Color {
+        switch self {
+        case .selection: return Color(hex: "#00000028")
+        case .control: return .clear
+        case .popover: return Color(hex: "#0000006B")
         }
     }
 
     var radius: CGFloat {
         switch self {
-        case .selection: return 2
-        case .popover: return 12
+        case .selection: return 3
+        case .control: return 2
+        case .popover: return 18
         }
     }
 
     var y: CGFloat {
         switch self {
         case .selection: return 1
-        case .popover: return 4
+        case .control: return 1
+        case .popover: return 8
         }
+    }
+
+    func resolvedColor(isDark: Bool) -> Color {
+        isDark ? darkColor : color
+    }
+}
+
+// MARK: - Specular Top Inner Highlight
+
+/// Renders a crisp 1px top-lit inner bevel along a continuous rounded shape,
+/// giving buttons, cards, and floating panels tactile macOS hardware precision.
+struct TopSpecularHighlight: View {
+    let cornerRadius: CGFloat
+    let highlightColor: Color
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        shape
+            .strokeBorder(
+                LinearGradient(
+                    colors: [highlightColor, highlightColor.opacity(0.0)],
+                    startPoint: .top,
+                    endPoint: .center
+                ),
+                lineWidth: 1
+            )
+            .allowsHitTesting(false)
     }
 }

@@ -12,9 +12,10 @@ struct OpenProjectSheet: View {
     @Environment(LanguageManager.self) private var languageManager
     @Environment(\.dismiss) private var dismiss
 
-    enum ProjectMode: String, CaseIterable {
+    enum ProjectMode: String, CaseIterable, Identifiable {
         case local
         case remote
+        var id: String { rawValue }
     }
 
     @State private var mode: ProjectMode = .local
@@ -32,31 +33,20 @@ struct OpenProjectSheet: View {
     @State private var serverEditMode: SSHServerEditSheet.Mode?
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            VStack(alignment: .leading, spacing: Spacing.p4) {
-                Text("Open Project")
-                    .font(DesignFonts.pageTitle)
-                    .tracking(DesignFonts.pageTitleTracking)
-                Text("Open a directory as a project.")
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p20)
-            .padding(.bottom, Spacing.p12)
-
-            // Content: one leading-aligned column on the header's left edge
-            // (the 24pt inset); fields fill the column so nothing floats in
-            // the middle of the sheet.
+        TreemuxSheetContainer(
+            title: "Open Project",
+            subtitle: "Open a directory as a project."
+        ) {
             VStack(alignment: .leading, spacing: Spacing.p16) {
-                Picker("", selection: $mode) {
-                    Text("Local Project").tag(ProjectMode.local)
-                    Text("Remote Server").tag(ProjectMode.remote)
+                TreemuxSegmentedControl(
+                    options: ProjectMode.allCases,
+                    selection: $mode
+                ) { item in
+                    switch item {
+                    case .local: return "Local Project"
+                    case .remote: return "Remote Server"
+                    }
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
 
                 if mode == .local {
                     localModeView
@@ -65,30 +55,23 @@ struct OpenProjectSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.p24)
-
-            // Footer
-            HStack(spacing: Spacing.p8) {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .buttonStyle(.treemux(.secondary, size: .large))
-
-                Button("Open") {
-                    openProject()
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canOpen)
-                .buttonStyle(.treemux(.primary, size: .large))
+        } footer: {
+            Spacer()
+            Button("Cancel") {
+                dismiss()
             }
-            .padding(.horizontal, Spacing.p24)
-            .padding(.top, Spacing.p16)
-            .padding(.bottom, Spacing.p20)
+            .keyboardShortcut(.cancelAction)
+            .buttonStyle(.treemux(.secondary, size: .large))
+
+            Button("Open") {
+                openProject()
+                dismiss()
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canOpen)
+            .buttonStyle(.treemux(.primary, size: .large))
         }
-        .frame(width: 420)
+        .frame(width: 440)
         .task {
             await loadSSHTargets()
         }
@@ -115,7 +98,7 @@ struct OpenProjectSheet: View {
                 Button("Choose…") {
                     chooseLocalFolder()
                 }
-                .buttonStyle(.ghost)
+                .buttonStyle(.treemux(.secondary, size: .regular))
             }
         }
     }
@@ -186,7 +169,7 @@ struct OpenProjectSheet: View {
                     Button("Choose…") {
                         showRemoteBrowser = true
                     }
-                    .buttonStyle(.ghost)
+                    .buttonStyle(.treemux(.secondary, size: .regular))
                     .disabled(sshTargets.isEmpty)
                 }
             }

@@ -18,6 +18,7 @@ struct FileSubTabBarView: View {
     let controller: FileBrowserTabController
     @State private var hoveredID: UUID?
     @State private var draggedID: UUID?
+    @Namespace private var subTabSliderNamespace
     @State private var viewportWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 0
     @State private var scrollPosition = ScrollPosition()
@@ -45,10 +46,21 @@ struct FileSubTabBarView: View {
                         isActive: tab.id == controller.activeSubTabID,
                         isHovered: hoveredID == tab.id,
                         isDirty: dirtyState(for: tab),
-                        onSelect: { controller.activateSubTab(tab.id) },
+                        sliderNamespace: subTabSliderNamespace,
+                        onSelect: {
+                            withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
+                                controller.activateSubTab(tab.id)
+                            }
+                        },
                         onClose: { controller.closeSubTab(tab.id) },
-                        onCopyAbsolute: { controller.copyPath(tab.path, mode: .absolute) },
-                        onCopyRelative: { controller.copyPath(tab.path, mode: .relative) },
+                        onCopyAbsolute: {
+                            controller.copyPath(tab.path, mode: .absolute)
+                            TreemuxToastCenter.shared.show(String(localized: "Copied absolute path", bundle: L10n.bundle))
+                        },
+                        onCopyRelative: {
+                            controller.copyPath(tab.path, mode: .relative)
+                            TreemuxToastCenter.shared.show(String(localized: "Copied relative path", bundle: L10n.bundle))
+                        },
                         onPin: { controller.pinActiveSubTab() },
                         onCloseOthers: { closeAllExcept(tab.id) },
                         onCloseAll: { closeAll() }
@@ -154,6 +166,7 @@ private struct SubTabButton: View {
     let isActive: Bool
     let isHovered: Bool
     let isDirty: Bool
+    let sliderNamespace: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCopyAbsolute: () -> Void
@@ -180,39 +193,55 @@ private struct SubTabButton: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if isDirty {
-                    Circle()
-                        .fill(theme.accentColor)
-                        .frame(width: 5, height: 5)
+                // Dirty dot morphs cleanly into the close × on hover.
+                ZStack {
+                    if isDirty && !isHovered {
+                        Circle()
+                            .fill(theme.accentColor)
+                            .frame(width: 6, height: 6)
+                            .transition(.scale.combined(with: .opacity))
+                    } else {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(DesignFonts.glyph(10, weight: .semibold))
+                                .foregroundStyle(theme.textSecondary)
+                                .frame(width: 14, height: 14)
+                                .contentShape(Rectangle().inset(by: -2))
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(showsClose ? 1 : 0)
+                        .allowsHitTesting(showsClose)
+                    }
                 }
-                // Close button: always laid out (14pt frame, 18pt hit area) so the
-                // title width never shifts; an invisible button must not eat clicks.
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(DesignFonts.glyph(10, weight: .semibold))
-                        .foregroundStyle(theme.textSecondary)
-                        .frame(width: 14, height: 14)
-                        .contentShape(Rectangle().inset(by: -2))
-                }
-                .buttonStyle(.plain)
-                .opacity(showsClose ? 1 : 0)
-                .allowsHitTesting(showsClose)
-                .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                .frame(width: 14, height: 14)
+                .animation(Motion.hoverAnimation(showsClose), value: showsClose)
+                .animation(Motion.hover, value: isDirty)
             }
             .padding(.horizontal, Spacing.p8)
-            .frame(height: 22)
+            .frame(height: 24)
             .background {
-                // Both fills are always rendered; only opacity animates (spec §2.3).
-                // The hover layer is suppressed on the active chip so the two
-                // overlays never stack.
                 ZStack {
-                    shape
-                        .fill(theme.selectedColor)
-                        .opacity(isActive ? 1 : 0)
                     shape
                         .fill(theme.hoverColor)
                         .opacity(isHovered && !isActive ? 1 : 0)
                         .animation(Motion.hoverAnimation(isHovered), value: isHovered)
+                    if isActive {
+                        shape
+                            .fill(theme.raisedColor)
+                            .overlay(
+                                TopSpecularHighlight(
+                                    cornerRadius: Radius.sm,
+                                    highlightColor: theme.innerHighlightColor
+                                )
+                            )
+                            .overlay(shape.strokeBorder(theme.hairlineColor, lineWidth: 0.75))
+                            .shadow(
+                                color: theme.isDarkAppearance ? .clear : Shadow.selection.color,
+                                radius: theme.isDarkAppearance ? 0 : Shadow.selection.radius,
+                                y: theme.isDarkAppearance ? 0 : Shadow.selection.y
+                            )
+                            .matchedGeometryEffect(id: "active-subtab-chip", in: sliderNamespace)
+                    }
                 }
             }
             .clipShape(shape)
