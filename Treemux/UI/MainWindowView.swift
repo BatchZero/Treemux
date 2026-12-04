@@ -41,6 +41,9 @@ struct MainWindowView: View {
         .overlay {
             TreemuxToastOverlay()
         }
+        .overlay(alignment: .topTrailing) {
+            AgentNotificationBannerOverlay()
+        }
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet()
                 .environment(\.locale, languageManager.locale)

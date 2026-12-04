@@ -374,6 +374,16 @@
         }
       }
     },
+    "Agent alerts, banners, and sounds are working.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 提醒、弹窗横幅和提示音均正常工作。"
+          }
+        }
+      }
+    },
     "Agent finished": {
       "localizations": {
         "zh-Hans": {
@@ -424,12 +434,32 @@
         }
       }
     },
+    "Allow Notifications": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许通知"
+          }
+        }
+      }
+    },
     "Allow clipboard access?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "允许访问剪贴板？"
+          }
+        }
+      }
+    },
+    "Allow macOS notifications to receive banners while Treemux is in the background.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 macOS 通知后，Treemux 在后台时也能收到系统横幅提醒。"
           }
         }
       }
@@ -450,6 +480,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许终端修改剪贴板？"
+          }
+        }
+      }
+    },
+    "Allowed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许"
           }
         }
       }
@@ -1948,12 +1988,32 @@
         }
       }
     },
+    "Disabled in macOS": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 macOS 中关闭"
+          }
+        }
+      }
+    },
     "Discard": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "丢弃"
+          }
+        }
+      }
+    },
+    "Dismiss notification": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭通知"
           }
         }
       }
@@ -3544,6 +3604,16 @@
         }
       }
     },
+    "Not requested": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未请求"
+          }
+        }
+      }
+    },
     "Nothing needs your attention": {
       "localizations": {
         "zh-Hans": {
@@ -3754,6 +3824,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开服务日志"
+          }
+        }
+      }
+    },
+    "Open System Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开系统设置"
           }
         }
       }
@@ -4064,6 +4144,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "播放提示音"
+          }
+        }
+      }
+    },
+    "Play sound even when visible": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前分屏可见时也播放提示音"
           }
         }
       }
@@ -5045,6 +5135,16 @@
         }
       }
     },
+    "Send Test": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送测试"
+          }
+        }
+      }
+    },
     "Server": {
       "localizations": {
         "zh-Hans": {
@@ -5928,6 +6028,26 @@
         }
       }
     },
+    "Test Notification": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试通知"
+          }
+        }
+      }
+    },
+    "Test notification": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试通知"
+          }
+        }
+      }
+    },
     "Testing…": {
       "localizations": {
         "zh-Hans": {
@@ -6338,6 +6458,16 @@
         }
       }
     },
+    "Unknown": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知"
+          }
+        }
+      }
+    },
     "Unknown: %@": {
       "localizations": {
         "zh-Hans": {
@@ -6696,6 +6826,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "example.com 或 10.0.0.1"
+          }
+        }
+      }
+    },
+    "macOS Notification Permission": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 通知权限"
+          }
+        }
+      }
+    },
+    "macOS notifications are turned off for Treemux. In-app banners and sounds still work.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 中已关闭 Treemux 的系统通知。应用内弹窗和提示音仍可正常使用。"
           }
         }
       }

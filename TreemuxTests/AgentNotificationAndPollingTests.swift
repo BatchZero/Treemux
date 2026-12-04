@@ -254,11 +254,12 @@ final class AgentNotificationAndPollingTests: XCTestCase {
         controller.terminateAll()
     }
 
-    // MARK: - Notification settings defaults
+    // MARK: - Notification settings defaults & legacy decoding
 
     func testNotificationSettingsDefaultsEnableSoundAndAnyEnabled() {
         var settings = NotificationSettings()
         XCTAssertTrue(settings.playSound)
+        XCTAssertTrue(settings.playSoundWhenVisible)
         XCTAssertTrue(settings.anyEnabled)
 
         settings.notifyOnDone = false
@@ -266,5 +267,132 @@ final class AgentNotificationAndPollingTests: XCTestCase {
         settings.notifyOnError = false
         settings.notifyLongCommands = false
         XCTAssertFalse(settings.anyEnabled)
+    }
+
+    func testNotificationSettingsDecodesLegacyJSONWithoutPlaySoundWhenVisible() throws {
+        let legacyJSON = Data("""
+        {
+          "notifyOnDone": true,
+          "notifyOnBlocked": true,
+          "notifyOnError": false,
+          "notifyLongCommands": true,
+          "longCommandThreshold": 15,
+          "onlyWhenNotVisible": true,
+          "playSound": false,
+          "dockBadge": true,
+          "perPaneRateLimit": 30
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(NotificationSettings.self, from: legacyJSON)
+        XCTAssertFalse(decoded.notifyOnError)
+        XCTAssertFalse(decoded.playSound)
+        XCTAssertTrue(decoded.playSoundWhenVisible)
+        XCTAssertEqual(decoded.longCommandThreshold, 15)
+        XCTAssertEqual(decoded.perPaneRateLimit, 30)
+    }
+
+    // MARK: - Delivery channel decisions & sound mapping
+
+    @MainActor
+    func testDeliveryDecisionChannels() {
+        let defaults = NotificationSettings()
+
+        // Watching active pane with defaults: banners suppressed, sound still plays.
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: defaults, isPaneVisible: true, isAppActive: true, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: true
+            )
+        )
+
+        // Watching active pane with `playSoundWhenVisible == false`: everything silent.
+        var silentWhenVisible = defaults
+        silentWhenVisible.playSoundWhenVisible = false
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: silentWhenVisible, isPaneVisible: true, isAppActive: true, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: false
+            )
+        )
+
+        // Hidden tab while Treemux is frontmost: system banner + in-app banner + sound.
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .blocked, settings: defaults, isPaneVisible: false, isAppActive: true, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: true,
+                shouldShowInAppBanner: true,
+                shouldPlaySound: true
+            )
+        )
+
+        // Treemux in background: system banner + sound, no in-app banner.
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: defaults, isPaneVisible: true, isAppActive: false, isRateLimited: false
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: true,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: true
+            )
+        )
+
+        // Rate-limited: all channels suppressed.
+        XCTAssertEqual(
+            AgentActivityCoordinator.deliveryDecision(
+                for: .done, settings: defaults, isPaneVisible: false, isAppActive: false, isRateLimited: true
+            ),
+            AgentActivityCoordinator.DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: false
+            )
+        )
+    }
+
+    @MainActor
+    func testSystemSoundNameMapping() {
+        XCTAssertEqual(UserNotificationService.systemSoundName(for: .done), NSSound.Name("Glass"))
+        XCTAssertEqual(UserNotificationService.systemSoundName(for: .longCommand), NSSound.Name("Glass"))
+        XCTAssertEqual(UserNotificationService.systemSoundName(for: .blocked), NSSound.Name("Ping"))
+        XCTAssertEqual(UserNotificationService.systemSoundName(for: .error), NSSound.Name("Basso"))
+    }
+
+    @MainActor
+    func testInAppBannerStackDeduplicatesSamePaneAndCapsAtThree() {
+        let coordinator = AgentActivityCoordinator.shared
+        for existing in coordinator.activeBanners {
+            coordinator.dismissBanner(existing.id)
+        }
+
+        let pane1 = UUID()
+        let pane2 = UUID()
+        let pane3 = UUID()
+        let pane4 = UUID()
+
+        coordinator.presentBanner(.init(paneID: pane1, kind: .done, tool: .pi, title: "First", body: nil, workspaceName: "ws"))
+        coordinator.presentBanner(.init(paneID: pane1, kind: .blocked, tool: .pi, title: "Updated", body: nil, workspaceName: "ws"))
+        XCTAssertEqual(coordinator.activeBanners.count, 1)
+        XCTAssertEqual(coordinator.activeBanners.first?.title, "Updated")
+
+        coordinator.presentBanner(.init(paneID: pane2, kind: .done, tool: .codex, title: "Two", body: nil, workspaceName: "ws"))
+        coordinator.presentBanner(.init(paneID: pane3, kind: .done, tool: .claudeCode, title: "Three", body: nil, workspaceName: "ws"))
+        coordinator.presentBanner(.init(paneID: pane4, kind: .error, tool: .gemini, title: "Four", body: nil, workspaceName: "ws"))
+        XCTAssertEqual(coordinator.activeBanners.count, 3)
+        XCTAssertEqual(coordinator.activeBanners.map(\.title), ["Four", "Three", "Two"])
+
+        for existing in coordinator.activeBanners {
+            coordinator.dismissBanner(existing.id)
+        }
     }
 }

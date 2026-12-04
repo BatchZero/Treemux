@@ -81,6 +81,9 @@ struct RemoteGroupWindowView: View {
         }
         .navigationSplitViewStyle(.prominentDetail)
         .treemuxWindowToolbar()
+        .overlay(alignment: .topTrailing) {
+            AgentNotificationBannerOverlay()
+        }
         .onAppear { normalizeSelection() }
         .onChange(of: localSelection) { _, _ in updateCommandSelection() }
         .onChange(of: workspaces.map(\.id)) { _, _ in normalizeSelection() }

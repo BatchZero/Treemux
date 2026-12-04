@@ -122,6 +122,9 @@ struct SingleWorkspaceWindowView: View {
         }
         .navigationSplitViewStyle(.prominentDetail)
         .treemuxWindowToolbar()
+        .overlay(alignment: .topTrailing) {
+            AgentNotificationBannerOverlay()
+        }
         .onAppear {
             normalizeSelection()
         }

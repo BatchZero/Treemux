@@ -243,6 +243,17 @@ final class ShellSession: Identifiable {
 
     // MARK: - Activity
 
+    /// Live screen-visibility check backed by the Ghostty view hierarchy
+    /// (falling back to the cached activity state for headless test stubs).
+    var isCurrentlyVisibleOnScreen: Bool {
+        (surfaceController as? TreemuxGhosttyController)?.isViewVisibleOnScreen ?? activity.isPaneVisible
+    }
+
+    /// Live app-active check aligned with `isCurrentlyVisibleOnScreen`.
+    var isCurrentlyAppActive: Bool {
+        surfaceController is TreemuxGhosttyController ? NSApp.isActive : activity.isAppActive
+    }
+
     /// Feeds one signal into the activity engine and forwards any attention
     /// requests (notifications) to the coordinator. Only bumps the coordinator's
     /// revision when UI-visible activity metadata actually changed.
@@ -255,6 +266,20 @@ final class ShellSession: Identifiable {
         let previousTool = activity.tool
         let previousUnread = activity.hasUnreadAttention
         let previousBell = activity.bellPending
+
+        // Refresh visibility/focus before applying the event so notifications
+        // never read a stale 1-second poll snapshot when the user just switched
+        // tabs or apps.
+        if case .contextChanged = event {
+            // Caller is already supplying context directly.
+        } else if let ghostty = surfaceController as? TreemuxGhosttyController {
+            let visible = ghostty.isViewVisibleOnScreen
+            let active = NSApp.isActive
+            if visible != activity.isPaneVisible || active != activity.isAppActive {
+                _ = activity.apply(.contextChanged(isPaneVisible: visible, isAppActive: active))
+            }
+        }
+
         let requests = activity.apply(event)
         AgentActivityCoordinator.shared.submit(requests, from: self)
         if activity.status != previousStatus

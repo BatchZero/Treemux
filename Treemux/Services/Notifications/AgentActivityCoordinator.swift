@@ -39,8 +39,14 @@ final class AgentActivityCoordinator {
     /// status change refreshes dots without structural reloads.
     private(set) var activityRevision: Int = 0
 
+    /// Floating in-app notification cards shown at the top-trailing corner of
+    /// frontmost Treemux windows when a background pane finishes or needs input.
+    private(set) var activeBanners: [AgentBannerItem] = []
+
     @ObservationIgnored private var sessions: [UUID: WeakShellSessionBox] = [:]
     @ObservationIgnored private var lastNotificationAt: [UUID: Date] = [:]
+    @ObservationIgnored private var bannerDismissTasks: [UUID: Task<Void, Never>] = [:]
+    private static let maxVisibleBanners = 3
 
     // MARK: - Registration
 
@@ -124,47 +130,215 @@ final class AgentActivityCoordinator {
         UserNotificationService.shared.setDockBadge(enabled ? unreadCount : 0)
     }
 
+    // MARK: - In-app notification banners
+
+    struct AgentBannerItem: Identifiable, Equatable {
+        let id: UUID
+        var paneID: UUID?
+        var kind: AgentAttentionKind
+        var tool: AgentTool?
+        var title: String
+        var body: String?
+        var workspaceName: String
+
+        init(
+            id: UUID = UUID(),
+            paneID: UUID?,
+            kind: AgentAttentionKind,
+            tool: AgentTool?,
+            title: String,
+            body: String?,
+            workspaceName: String
+        ) {
+            self.id = id
+            self.paneID = paneID
+            self.kind = kind
+            self.tool = tool
+            self.title = title
+            self.body = body
+            self.workspaceName = workspaceName
+        }
+    }
+
+    /// Presents a floating in-app notification card, deduplicating any earlier
+    /// card for the same pane and capping the visible stack.
+    func presentBanner(_ item: AgentBannerItem, duration: TimeInterval? = nil) {
+        if let paneID = item.paneID {
+            let replaced = activeBanners.filter { $0.paneID == paneID }
+            for old in replaced {
+                bannerDismissTasks.removeValue(forKey: old.id)?.cancel()
+            }
+            activeBanners.removeAll { $0.paneID == paneID }
+        }
+        activeBanners.insert(item, at: 0)
+        while activeBanners.count > Self.maxVisibleBanners {
+            let overflow = activeBanners.removeLast()
+            bannerDismissTasks.removeValue(forKey: overflow.id)?.cancel()
+        }
+        let lifetime = duration ?? (item.kind == .blocked || item.kind == .error ? 8.0 : 5.0)
+        bannerDismissTasks[item.id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.5, lifetime) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.dismissBanner(item.id)
+        }
+    }
+
+    func dismissBanner(_ id: UUID) {
+        bannerDismissTasks.removeValue(forKey: id)?.cancel()
+        activeBanners.removeAll { $0.id == id }
+    }
+
+    /// Reveals the banner's source pane (when any) and dismisses the card.
+    func activateBanner(_ item: AgentBannerItem) {
+        dismissBanner(item.id)
+        guard let paneID = item.paneID, let store else { return }
+        onEnsureMainWindowVisible?()
+        store.revealPane(paneID)
+        sessions[paneID]?.session?.markAttentionViewed()
+    }
+
     // MARK: - Notifications
 
-    /// Applies user settings, visibility suppression and a per-pane rate limit,
-    /// then posts the surviving requests as system notifications.
+    /// Decides which delivery channels fire for a single attention request.
+    struct DeliveryDecision: Equatable {
+        var shouldPostSystemNotification: Bool
+        var shouldShowInAppBanner: Bool
+        var shouldPlaySound: Bool
+
+        var anyChannel: Bool {
+            shouldPostSystemNotification || shouldShowInAppBanner || shouldPlaySound
+        }
+    }
+
+    static func deliveryDecision(
+        for kind: AgentAttentionKind,
+        settings: NotificationSettings,
+        isPaneVisible: Bool,
+        isAppActive: Bool,
+        isRateLimited: Bool
+    ) -> DeliveryDecision {
+        guard isEnabled(kind, settings: settings), !isRateLimited else {
+            return DeliveryDecision(
+                shouldPostSystemNotification: false,
+                shouldShowInAppBanner: false,
+                shouldPlaySound: false
+            )
+        }
+        let isWatching = isPaneVisible && isAppActive
+        let suppressVisual = settings.onlyWhenNotVisible && isWatching
+        return DeliveryDecision(
+            shouldPostSystemNotification: !suppressVisual,
+            shouldShowInAppBanner: !suppressVisual && isAppActive,
+            shouldPlaySound: settings.playSound && (!suppressVisual || settings.playSoundWhenVisible)
+        )
+    }
+
+    /// Applies user settings, live visibility suppression and a per-pane rate
+    /// limit, then dispatches surviving requests to sound, in-app banner, and
+    /// macOS Notification Center channels.
     func submit(_ requests: [AgentAttentionRequest], from session: ShellSession) {
         guard !requests.isEmpty else { return }
         let settings = (store?.settings.notifications ?? NotificationSettings()).clamped()
-        let activity = session.activity
+        let isPaneVisible = session.isCurrentlyVisibleOnScreen
+        let isAppActive = session.isCurrentlyAppActive
 
         for request in requests {
-            guard isEnabled(request.kind, settings: settings) else { continue }
-            if settings.onlyWhenNotVisible, activity.isPaneVisible, activity.isAppActive {
-                continue
-            }
             let now = Date()
+            let isRateLimited: Bool
             if let last = lastNotificationAt[session.id] {
                 let limit = request.kind == .blocked
                     ? min(settings.perPaneRateLimit, 30)
                     : settings.perPaneRateLimit
-                if now.timeIntervalSince(last) < limit { continue }
+                isRateLimited = now.timeIntervalSince(last) < limit
+            } else {
+                isRateLimited = false
             }
+
+            let decision = Self.deliveryDecision(
+                for: request.kind,
+                settings: settings,
+                isPaneVisible: isPaneVisible,
+                isAppActive: isAppActive,
+                isRateLimited: isRateLimited
+            )
+            guard decision.anyChannel else { continue }
             lastNotificationAt[session.id] = now
 
+            if decision.shouldPlaySound {
+                UserNotificationService.shared.playSound(for: request.kind)
+            }
+
             let workspaceName = store?.workspaceName(containingPane: session.id) ?? "Treemux"
-            let info: [String: String] = [
-                NotificationRoutingKey.paneID: session.id.uuidString,
-                NotificationRoutingKey.kind: request.kind.rawIdentifier
-            ]
             let (title, body) = Self.localizedText(for: request, tool: session.activity.tool)
-            let payload = UserNotificationService.Payload(
+            let resolvedTool = request.appID.flatMap { ProgramCatalog.tool(forAppID: $0) } ?? session.activity.tool
+
+            if decision.shouldShowInAppBanner {
+                presentBanner(
+                    AgentBannerItem(
+                        paneID: session.id,
+                        kind: request.kind,
+                        tool: resolvedTool,
+                        title: title,
+                        body: body.isEmpty ? nil : body,
+                        workspaceName: workspaceName
+                    )
+                )
+            }
+
+            if decision.shouldPostSystemNotification {
+                let info: [String: String] = [
+                    NotificationRoutingKey.paneID: session.id.uuidString,
+                    NotificationRoutingKey.kind: request.kind.rawIdentifier
+                ]
+                // Audio is played independently via `NSSound` so we never
+                // double-chime when macOS also delivers the system banner.
+                let payload = UserNotificationService.Payload(
+                    title: title,
+                    body: body,
+                    threadIdentifier: workspaceName,
+                    userInfo: info,
+                    sound: false
+                )
+                UserNotificationService.shared.post(
+                    identifier: "\(session.id.uuidString)-\(request.kind.rawIdentifier)-\(Int(now.timeIntervalSince1970))",
+                    payload: payload
+                )
+            }
+        }
+    }
+
+    /// Fires a one-shot test alert across sound, in-app banner, and macOS
+    /// Notification Center so the user can verify delivery from Settings.
+    func sendTestNotification(using settings: NotificationSettings) {
+        Task {
+            await UserNotificationService.shared.requestAuthorizationIfNeeded()
+        }
+        if settings.playSound {
+            UserNotificationService.shared.playSound(for: .done)
+        }
+        let title = String(localized: "Test notification", bundle: L10n.bundle)
+        let body = String(localized: "Agent alerts, banners, and sounds are working.", bundle: L10n.bundle)
+        presentBanner(
+            AgentBannerItem(
+                paneID: nil,
+                kind: .done,
+                tool: .genericAgent,
                 title: title,
                 body: body,
-                threadIdentifier: workspaceName,
-                userInfo: info,
-                sound: settings.playSound
+                workspaceName: "Treemux"
             )
-            UserNotificationService.shared.post(
-                identifier: "\(session.id.uuidString)-\(request.kind.rawIdentifier)-\(Int(now.timeIntervalSince1970))",
-                payload: payload
-            )
-        }
+        )
+        let payload = UserNotificationService.Payload(
+            title: title,
+            body: body,
+            threadIdentifier: "Treemux",
+            userInfo: [:],
+            sound: false
+        )
+        UserNotificationService.shared.post(
+            identifier: "treemux-test-\(Int(Date().timeIntervalSince1970))",
+            payload: payload
+        )
     }
 
     /// Localized notification copy. Program-sent notifications (OSC 9 / 777)
@@ -219,7 +393,7 @@ final class AgentActivityCoordinator {
         }
     }
 
-    private func isEnabled(_ kind: AgentAttentionKind, settings: NotificationSettings) -> Bool {
+    private static func isEnabled(_ kind: AgentAttentionKind, settings: NotificationSettings) -> Bool {
         switch kind {
         case .done: return settings.notifyOnDone
         case .error: return settings.notifyOnError
