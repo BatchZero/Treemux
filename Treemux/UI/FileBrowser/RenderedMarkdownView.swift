@@ -759,7 +759,9 @@ struct RenderedMarkdownView: View {
     }
 
     var body: some View {
+        #if DEBUG
         Self.debugBodyCount += 1
+        #endif
         let activeTheme = theme.activeTheme
         return ScrollView {
             MarkdownThemeSurface(
