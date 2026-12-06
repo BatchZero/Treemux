@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 PROJECT_FILE="${PROJECT_FILE:-$ROOT_DIR/Treemux.xcodeproj/project.pbxproj}"
+PROJECT_YML="${PROJECT_YML:-$ROOT_DIR/project.yml}"
 APP_NAME="${APP_NAME:-Treemux}"
 PROJECT_PATH="${PROJECT_PATH:-$ROOT_DIR/Treemux.xcodeproj}"
 SCHEME="${SCHEME:-Treemux}"
@@ -190,7 +191,7 @@ PREVIOUS_TAG="$(git tag -l 'v*' --sort=-version:refname | head -n 1 || true)"
 
 cleanup() {
   if [[ "$RELEASE_DONE" -eq 0 ]]; then
-    git restore --source=HEAD --staged --worktree -- "$PROJECT_FILE" "$APPCAST_FILE" >/dev/null 2>&1 || true
+    git restore --source=HEAD --staged --worktree -- "$PROJECT_FILE" "$PROJECT_YML" "$APPCAST_FILE" >/dev/null 2>&1 || true
   fi
   if [[ -n "$RELEASE_NOTES_FILE" && -f "$RELEASE_NOTES_FILE" ]]; then
     rm -f "$RELEASE_NOTES_FILE"
@@ -298,6 +299,9 @@ rm -rf "$APPCAST_STAGING_DIR"
 
 # Step 4: Commit, tag, push
 git add -- "$PROJECT_FILE" "$APPCAST_FILE"
+if [[ -f "$PROJECT_YML" ]]; then
+  git add -- "$PROJECT_YML"
+fi
 if ! git diff --cached --quiet; then
   git commit -m "chore: release $VERSION"
   git push origin "$(git branch --show-current)"
