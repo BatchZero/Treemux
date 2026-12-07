@@ -30,9 +30,16 @@ final class SparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate {
     /// Sparkle's installer after another round of IPC, when they are gone.
     nonisolated func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         MainActor.assumeIsolated {
+            AppUpdaterController.shared.markRelaunchingForUpdate()
             SheetDismisser.dismissAll()
         }
         return true
+    }
+
+    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated {
+            AppUpdaterController.shared.markRelaunchingForUpdate()
+        }
     }
 
     /// First attempt: hold the relaunch until the sheets are actually gone.
@@ -77,6 +84,27 @@ final class AppUpdaterController {
         updaterDelegate: delegate,
         userDriverDelegate: nil
     )
+
+    /// True while Sparkle is relaunching Treemux to install an update so
+    /// `QuitSessionsPolicy` keeps daemon-managed terminals alive across the update.
+    private(set) var isRelaunchingForUpdate = false
+    private var relaunchResetWork: DispatchWorkItem?
+
+    func markRelaunchingForUpdate(resetAfter seconds: TimeInterval = 30) {
+        isRelaunchingForUpdate = true
+        relaunchResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.isRelaunchingForUpdate = false
+        }
+        relaunchResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    func clearRelaunchingForUpdate() {
+        relaunchResetWork?.cancel()
+        relaunchResetWork = nil
+        isRelaunchingForUpdate = false
+    }
 
     func configure(
         automaticallyChecks: Bool,

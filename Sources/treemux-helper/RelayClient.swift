@@ -464,6 +464,17 @@ enum RelaySupport {
     /// when it does not. Returns once the socket accepts connections.
     static func ensureServer(stateDirectory: URL, socketPath: String) throws {
         if isServerReachable(socketPath: socketPath) { return }
+        #if !canImport(Darwin)
+        // Prefer systemd user service when installed so the remote daemon stays
+        // supervised inside systemd's cgroup instead of an SSH session cgroup.
+        if startSystemdUserServiceIfInstalled() {
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline {
+                if isServerReachable(socketPath: socketPath) { return }
+                usleep(50_000)
+            }
+        }
+        #endif
         guard let executable = executablePath() else {
             throw DaemonControlError.serverError(code: "no_server", message: "no server answers on \(socketPath) and the helper path is unknown")
         }
@@ -475,6 +486,24 @@ enum RelaySupport {
         }
         throw DaemonControlError.serverError(code: "no_server", message: "server did not come up on \(socketPath)")
     }
+
+    #if !canImport(Darwin)
+    private static func startSystemdUserServiceIfInstalled() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["systemctl", "--user", "start", "\(ServerInstaller.serviceName).service"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+    #endif
 
     static func isServerReachable(socketPath: String) -> Bool {
         let (fd, _) = Platform.connectUnixSocket(path: socketPath)

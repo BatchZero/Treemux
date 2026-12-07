@@ -273,7 +273,7 @@ final class HelperCLI {
         DaemonLog.isDebug = global.debug
         var configuration = DaemonConfiguration(stateDirectory: global.stateDirectory)
         configuration.appVersion = global.appVersion
-        configuration.idleMinutes = parsed.int("idle-minutes") ?? 10
+        configuration.idleMinutes = max(0, parsed.int("idle-minutes") ?? 10)
         configuration.logMiB = max(1, parsed.int("log-mib") ?? 16)
         if environment["TREEMUX_SERVER"] == nil {
             DaemonLog.debug("started by hand (TREEMUX_SERVER not set); stderr is the log")

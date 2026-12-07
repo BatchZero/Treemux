@@ -21,6 +21,25 @@ struct HelloMessage: Codable, Equatable, Sendable {
     var uid: UInt32
     /// `"gui"` | `"attach"` | `"cli"`
     var client: String
+    /// Optional current `SSH_AUTH_SOCK` from the GUI so a long-lived daemon
+    /// can refresh its agent socket for SSH relays without a restart.
+    var sshAuthSock: String?
+
+    init(
+        protocolVersion: Int,
+        clientVersion: String,
+        pid: Int32,
+        uid: UInt32,
+        client: String,
+        sshAuthSock: String? = nil
+    ) {
+        self.protocolVersion = protocolVersion
+        self.clientVersion = clientVersion
+        self.pid = pid
+        self.uid = uid
+        self.client = client
+        self.sshAuthSock = sshAuthSock
+    }
 }
 
 /// `HELLO_ACK` — sent by the server once the protocol version is accepted.
@@ -333,6 +352,10 @@ struct PingMessage: Codable, Equatable, Sendable {}
 
 /// `PONG`
 struct PongMessage: Codable, Equatable, Sendable {}
+
+/// `WAKE` — sent by the GUI after macOS wakes from sleep or network connectivity
+/// recovers, prompting the daemon to probe or reconnect SSH relays immediately.
+struct WakeMessage: Codable, Equatable, Sendable {}
 
 // MARK: - Coding
 

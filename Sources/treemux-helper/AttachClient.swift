@@ -113,8 +113,12 @@ private final class AttachRunner {
 
     private func openAttachLog() {
         guard DaemonPaths.ensureServerDirectory(stateDirectory: options.stateDirectory) != nil else { return }
-        let path = DaemonPaths.attachLogURL(stateDirectory: options.stateDirectory).path
-        attachLogFD = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode_t(0o600))
+        let url = DaemonPaths.attachLogURL(stateDirectory: options.stateDirectory)
+        _ = DaemonLogMaintenance.rotateIfExceeding(
+            url: url,
+            maxBytes: DaemonLogMaintenance.defaultAttachLogMaxBytes
+        )
+        attachLogFD = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode_t(0o600))
     }
 
     /// Appends one line; a missing / unwritable log is never fatal.

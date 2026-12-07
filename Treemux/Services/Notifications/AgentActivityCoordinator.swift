@@ -34,6 +34,16 @@ final class AgentActivityCoordinator {
     /// Number of panes with unviewed attention (blocked / done / error / bell).
     private(set) var unreadCount = 0
 
+    /// Highest-priority attention kind among panes with unread attention.
+    private(set) var highestUnreadAttentionKind: AgentAttentionKind?
+
+    /// True while at least one registered pane has a running process or active agent.
+    private(set) var hasActiveSessions = false
+
+    /// Notified whenever `(unreadCount, highestUnreadAttentionKind, hasActiveSessions)` changes,
+    /// allowing the menu bar badge and background App Nap guard to stay in sync without polling.
+    @ObservationIgnored var onAttentionSummaryChanged: ((Int, AgentAttentionKind?, Bool) -> Void)?
+
     /// Bumped on every activity mutation of any registered pane. Read by the
     /// sidebar / tab bar update paths (which do not observe sessions) so a
     /// status change refreshes dots without structural reloads.
@@ -168,14 +178,27 @@ final class AgentActivityCoordinator {
 
     private func refreshUnreadCount() {
         var count = 0
+        var highestKind: AgentAttentionKind?
+        var anyActive = false
         var deadKeys: [UUID]?
         for (id, box) in sessions {
             guard let session = box.session else {
                 if deadKeys == nil { deadKeys = [id] } else { deadKeys?.append(id) }
                 continue
             }
+            if session.lifecycle.hasActiveProcess || session.activity.status?.state == .working {
+                anyActive = true
+            }
             if session.activity.hasUnreadAttention || session.activity.bellPending {
                 count += 1
+                let kind = session.activity.attentionKind ?? .done
+                if let current = highestKind {
+                    if kind.priority > current.priority {
+                        highestKind = kind
+                    }
+                } else {
+                    highestKind = kind
+                }
             }
         }
         if let deadKeys {
@@ -183,9 +206,17 @@ final class AgentActivityCoordinator {
                 sessions.removeValue(forKey: id)
             }
         }
-        guard count != unreadCount else { return }
+        let unreadChanged = count != unreadCount
+        let summaryChanged = unreadChanged || highestKind != highestUnreadAttentionKind || anyActive != hasActiveSessions
         unreadCount = count
-        applyDockBadge()
+        highestUnreadAttentionKind = highestKind
+        hasActiveSessions = anyActive
+        if unreadChanged {
+            applyDockBadge()
+        }
+        if summaryChanged {
+            onAttentionSummaryChanged?(count, highestKind, anyActive)
+        }
     }
 
     func applyDockBadge() {

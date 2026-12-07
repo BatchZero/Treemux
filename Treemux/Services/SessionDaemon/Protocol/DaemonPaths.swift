@@ -22,7 +22,9 @@ enum DaemonPaths {
     static let attachLogFileName = "attach.log"
     static let serverDirectoryName = "server"
     static let stagedBinDirectoryName = "bin"
+    static let stagedServerAppName = "Treemux Server.app"
     static let helperFileName = "treemux-helper"
+    static let launchAgentLabelPrefix = "com.batchzero.treemux.server."
 
     /// State directory used when the helper runs standalone (`treemux-helper server`
     /// from a terminal) without an explicit `--state-dir`.
@@ -68,13 +70,43 @@ enum DaemonPaths {
         serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(stagedBinDirectoryName, isDirectory: true)
     }
 
-    /// Versioned staged path for `treemux-helper`, e.g.
-    /// `<stateDirectory>/server/bin/0.0.30/treemux-helper`.
-    static func stagedHelperURL(stateDirectory: URL, version: String) -> URL {
+    /// Lightweight staged `.app` bundle hosting the daemon binary so macOS
+    /// attributes TCC privacy permissions and launchd identity cleanly to
+    /// `Treemux Server.app` instead of an unbundled binary or `Treemux.app`.
+    static func stagedServerAppURL(stateDirectory: URL, version: String) -> URL {
         let sanitized = sanitizedVersionComponent(version)
         return stagedBinDirectory(stateDirectory: stateDirectory)
             .appendingPathComponent(sanitized, isDirectory: true)
+            .appendingPathComponent(stagedServerAppName, isDirectory: true)
+    }
+
+    /// Versioned staged executable path for `treemux-helper`, e.g.
+    /// `<stateDirectory>/server/bin/0.0.33/Treemux Server.app/Contents/MacOS/treemux-helper`.
+    static func stagedHelperURL(stateDirectory: URL, version: String) -> URL {
+        stagedServerAppURL(stateDirectory: stateDirectory, version: version)
+            .appendingPathComponent("Contents/MacOS", isDirectory: true)
             .appendingPathComponent(helperFileName)
+    }
+
+    /// Deterministic per-state-directory LaunchAgent label (FNV-1a 64-bit hash
+    /// of the standardized state directory path) so Release (`~/.treemux`),
+    /// Debug (`~/.treemux-debug`), and test state directories never collide.
+    static func launchAgentLabel(stateDirectory: URL) -> String {
+        let canonical = stateDirectory.standardizedFileURL.path
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in canonical.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x100000001b3
+        }
+        return "\(launchAgentLabelPrefix)\(String(format: "%016llx", hash))"
+    }
+
+    /// LaunchAgent plist path inside `<stateDirectory>/server/` (loaded via
+    /// `launchctl bootstrap gui/<uid> <plist>` without polluting
+    /// `~/Library/LaunchAgents/`).
+    static func launchAgentPlistURL(stateDirectory: URL) -> URL {
+        serverDirectory(stateDirectory: stateDirectory)
+            .appendingPathComponent("\(launchAgentLabel(stateDirectory: stateDirectory)).plist")
     }
 
     static func sanitizedVersionComponent(_ raw: String) -> String {

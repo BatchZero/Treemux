@@ -5012,6 +5012,26 @@
         }
       }
     },
+    "Restart Server to Update to %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启服务以更新至 %@"
+          }
+        }
+      }
+    },
+    "Restart Server to Update to %@…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启服务以更新至 %@…"
+          }
+        }
+      }
+    },
     "Restart Server…": {
       "localizations": {
         "zh-Hans": {
@@ -6786,6 +6806,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Treemux 可以在 %@ 完成或需要输入时提示"
+          }
+        }
+      }
+    },
+    "Treemux — %lld notifications": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux — %lld 条通知"
+          }
+        }
+      }
+    },
+    "Treemux — Server unavailable": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treemux — 服务不可用"
           }
         }
       }

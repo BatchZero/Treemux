@@ -22,6 +22,16 @@ struct MenuBarStatusSnapshot: Equatable {
     var serverPID: Int32?
     var hasOpenWindows: Bool
 
+    /// True when the daemon is running a different version than the bundled app.
+    var hasVersionUpdate: Bool {
+        guard case .running = serverState,
+              let running = runningServerVersion,
+              !running.isEmpty else {
+            return false
+        }
+        return running != bundledServerVersion
+    }
+
     /// Compact server version summary displayed in the Version row.
     /// Matches Rex's "X running, Y included" wording when versions diverge.
     var serverVersionDisplay: String {
@@ -62,27 +72,107 @@ struct MenuBarStatusSnapshot: Equatable {
     }
 }
 
+/// Visual indicator state overlaid on the macOS menu bar icon so background
+/// agent attention and server health remain visible even when the Dock icon
+/// is hidden (`menuBarOnly`).
+enum MenuBarIconBadgeState: Equatable {
+    case none
+    case attention(kind: AgentAttentionKind, count: Int)
+    case serverIssue
+
+    static func resolve(
+        unreadCount: Int,
+        highestKind: AgentAttentionKind?,
+        serverHasIssue: Bool
+    ) -> MenuBarIconBadgeState {
+        if unreadCount > 0 {
+            return .attention(kind: highestKind ?? .done, count: unreadCount)
+        }
+        if serverHasIssue {
+            return .serverIssue
+        }
+        return .none
+    }
+
+    var toolTip: String {
+        switch self {
+        case .none:
+            return String(localized: "Treemux", bundle: L10n.bundle)
+        case .attention(_, let count):
+            let format = String(localized: "Treemux — %lld notifications", bundle: L10n.bundle)
+            return String(format: format, Int64(count))
+        case .serverIssue:
+            return String(localized: "Treemux — Server unavailable", bundle: L10n.bundle)
+        }
+    }
+}
+
 /// Draws the monochrome template glyph used in the macOS menu bar (`NSStatusItem`),
-/// echoing Treemux's iconic `Λ` mark from `AppIcon.appiconset`.
+/// echoing Treemux's iconic `Λ` mark from `AppIcon.appiconset`, with an optional
+/// semantic status dot when background attention or server issues need visibility.
 enum TreemuxMenuBarIcon {
     static func makeTemplateImage() -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: 9.0, y: 15.4))
-            path.line(to: NSPoint(x: 15.0, y: 2.6))
-            path.line(to: NSPoint(x: 11.6, y: 2.6))
-            path.line(to: NSPoint(x: 9.0, y: 8.2))
-            path.line(to: NSPoint(x: 6.4, y: 2.6))
-            path.line(to: NSPoint(x: 3.0, y: 2.6))
-            path.close()
             NSColor.black.setFill()
-            path.fill()
+            drawLambdaPath().fill()
             return true
         }
         image.isTemplate = true
         image.accessibilityDescription = "Treemux"
         return image
+    }
+
+    @MainActor
+    static func makeImage(badge: MenuBarIconBadgeState, theme: ThemeManager) -> NSImage {
+        guard badge != .none else { return makeTemplateImage() }
+        let dotColor: Color = switch badge {
+        case .none:
+            theme.accentColor
+        case .attention(let kind, _):
+            switch kind {
+            case .blocked: theme.warningColor
+            case .error: theme.dangerColor
+            case .done, .longCommand: theme.successColor
+            }
+        case .serverIssue:
+            theme.dangerColor
+        }
+        let nsDotColor = NSColor(dotColor)
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            NSColor.labelColor.setFill()
+            drawLambdaPath().fill()
+
+            // Punch a subtle cutout around the top-right badge dot so it stays crisp
+            // against both Light and Dark macOS menu bars.
+            let dotDiameter: CGFloat = 5.5
+            let dotOrigin = NSPoint(x: 18.0 - dotDiameter - 0.75, y: 18.0 - dotDiameter - 0.75)
+            let dotRect = NSRect(origin: dotOrigin, size: NSSize(width: dotDiameter, height: dotDiameter))
+            let cutoutRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(ovalIn: cutoutRect).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+
+            nsDotColor.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = badge.toolTip
+        return image
+    }
+
+    private static func drawLambdaPath() -> NSBezierPath {
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: 9.0, y: 15.4))
+        path.line(to: NSPoint(x: 15.0, y: 2.6))
+        path.line(to: NSPoint(x: 11.6, y: 2.6))
+        path.line(to: NSPoint(x: 9.0, y: 8.2))
+        path.line(to: NSPoint(x: 6.4, y: 2.6))
+        path.line(to: NSPoint(x: 3.0, y: 2.6))
+        path.close()
+        return path
     }
 }
 
@@ -104,6 +194,7 @@ final class TreemuxMenuBarController: NSObject, NSMenuDelegate {
     private let actions: Actions
     private let daemon: SessionDaemonController
     private var statusItem: NSStatusItem?
+    private var badgeState: MenuBarIconBadgeState = .none
     private let menu = NSMenu()
 
     init(
@@ -128,15 +219,26 @@ final class TreemuxMenuBarController: NSObject, NSMenuDelegate {
         if visible {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-                item.button?.image = TreemuxMenuBarIcon.makeTemplateImage()
-                item.button?.toolTip = String(localized: "Treemux", bundle: L10n.bundle)
                 item.menu = menu
                 statusItem = item
+                applyStatusItemIcon()
             }
         } else if let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
         }
+    }
+
+    func updateBadgeState(_ newState: MenuBarIconBadgeState) {
+        guard newState != badgeState else { return }
+        badgeState = newState
+        applyStatusItemIcon()
+    }
+
+    private func applyStatusItemIcon() {
+        guard let button = statusItem?.button else { return }
+        button.image = TreemuxMenuBarIcon.makeImage(badge: badgeState, theme: actions.currentThemeManager())
+        button.toolTip = badgeState.toolTip
     }
 
     // MARK: - NSMenuDelegate
@@ -307,9 +409,17 @@ final class TreemuxMenuBarController: NSObject, NSMenuDelegate {
 
             submenu.addItem(.separator())
 
-            let restartTitle = activeSessions > 0
-                ? String(localized: "Restart Server…", bundle: L10n.bundle)
-                : String(localized: "Restart Server", bundle: L10n.bundle)
+            let restartTitle: String
+            if snapshot.hasVersionUpdate {
+                let format = activeSessions > 0
+                    ? String(localized: "Restart Server to Update to %@…", bundle: L10n.bundle)
+                    : String(localized: "Restart Server to Update to %@", bundle: L10n.bundle)
+                restartTitle = String(format: format, snapshot.bundledServerVersion)
+            } else {
+                restartTitle = activeSessions > 0
+                    ? String(localized: "Restart Server…", bundle: L10n.bundle)
+                    : String(localized: "Restart Server", bundle: L10n.bundle)
+            }
             let restartItem = NSMenuItem(title: restartTitle, action: #selector(handleRestartServer), keyEquivalent: "")
             restartItem.target = self
             submenu.addItem(restartItem)

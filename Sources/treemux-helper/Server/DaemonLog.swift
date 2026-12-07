@@ -55,6 +55,40 @@ enum DaemonLog {
         write(level: "DEBUG", message)
     }
 
+    /// Reopens `url` and redirects stdout/stderr onto it atomically under the
+    /// log lock. Used on SIGHUP and right after log rotation so detached
+    /// servers keep writing to the active log file.
+    @discardableResult
+    static func reopenLogFile(at url: URL) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return reopenLogFileLocked(at: url)
+    }
+
+    /// Rotates `url` to `<url>.1` when it reaches `maxBytes` and immediately
+    /// reopens `url` onto stdout/stderr so subsequent writes land in the new file.
+    @discardableResult
+    static func rotateIfNeeded(
+        at url: URL,
+        maxBytes: UInt64 = DaemonLogMaintenance.defaultServerLogMaxBytes
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard DaemonLogMaintenance.rotateIfExceeding(url: url, maxBytes: maxBytes) else {
+            return false
+        }
+        return reopenLogFileLocked(at: url)
+    }
+
+    private static func reopenLogFileLocked(at url: URL) -> Bool {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode_t(0o600))
+        guard fd >= 0 else { return false }
+        let dupOut = dup2(fd, STDOUT_FILENO)
+        let dupErr = dup2(fd, STDERR_FILENO)
+        Sys.close(fd)
+        return dupOut >= 0 && dupErr >= 0
+    }
+
     private static func write(level: String, _ message: String) {
         let now = Date()
         lock.lock()

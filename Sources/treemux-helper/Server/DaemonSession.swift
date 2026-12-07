@@ -85,6 +85,8 @@ final class DaemonSession {
     var resumeRecord: DaemonResumeRecord? { oscResumeRecord ?? detectedResumeRecord }
     /// Shared hot-reloading store for `<stateDirectory>/resume-rules.json`.
     private let rulesStore: ResumeRulesStore
+    /// Supplies the server's latest `SSH_AUTH_SOCK` for outgoing SSH relays.
+    private let sshAuthSockProvider: () -> String?
     /// Foreground process group last observed on the PTY (`tcgetpgrp`).
     private var lastForegroundPID: pid_t = 0
     /// Executable name of `lastForegroundPID`, surfaced in `ATTACHING.meta` for relays.
@@ -121,6 +123,10 @@ final class DaemonSession {
     /// Exit code reported by the remote server's `exited` event (relay only).
     private var remoteExitCode: Int32?
     private var reconnectAttempt = 0
+    /// Cancellable timer for the next relay reconnect attempt (short-circuited on wake).
+    private var relayReconnectWorkItem: DispatchWorkItem?
+    /// Cancellable deadline for an active wake-triggered relay liveness probe.
+    private var relayWakeProbeWorkItem: DispatchWorkItem?
     private var terminateRequested = false
     /// Reader thread wake-up pipe (closed together with the master).
     private var cancelPipe: [Int32] = [-1, -1]
@@ -154,10 +160,12 @@ final class DaemonSession {
         cols: UInt16,
         logMiB: Int,
         stateDirectory: URL,
-        rulesStore: ResumeRulesStore? = nil
+        rulesStore: ResumeRulesStore? = nil,
+        sshAuthSockProvider: @escaping () -> String? = { ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] }
     ) throws {
         self.relayLogURL = DaemonPaths.serverDirectory(stateDirectory: stateDirectory).appendingPathComponent("relay-\(id.uuidString).log")
         self.rulesStore = rulesStore ?? ResumeRulesStore(stateDirectory: stateDirectory)
+        self.sshAuthSockProvider = sshAuthSockProvider
         self.id = id
         self.backend = backend
         self.bindingValue = binding
@@ -170,7 +178,12 @@ final class DaemonSession {
         self.ring = RingByteBuffer(capacity: max(1, logMiB) << 20)
         self.resumeToken = ProgramResumeTrust.token()
         if backend.isRelay {
-            let link = try Self.makeRelayLink(backend: backend, logURL: relayLogURL, sessionID: id)
+            let link = try Self.makeRelayLink(
+                backend: backend,
+                logURL: relayLogURL,
+                sessionID: id,
+                sshAuthSock: sshAuthSockProvider()
+            )
             relay = link
             pid = link.pid
             masterFD = -1
@@ -601,11 +614,83 @@ final class DaemonSession {
 
     // MARK: Relay transport
 
-    private static func makeRelayLink(backend: DaemonSpawnBackend, logURL: URL, sessionID: UUID) throws -> RelayLink {
+    private static func makeRelayLink(
+        backend: DaemonSpawnBackend,
+        logURL: URL,
+        sessionID: UUID,
+        sshAuthSock: String?
+    ) throws -> RelayLink {
         guard let command = backend.relayCommand else {
             throw RelayLink.SpawnError.runFailed("relay backend without a command")
         }
-        return try RelayLink(spec: RelayLink.Spec(command: DaemonSpawnBackend.substitute(command, sessionID: sessionID), environment: nil, logURL: logURL))
+        var env = ProcessInfo.processInfo.environment
+        for (key, value) in backend.environment where !value.isEmpty {
+            env[key] = value
+        }
+        if let sshAuthSock, !sshAuthSock.isEmpty {
+            env["SSH_AUTH_SOCK"] = sshAuthSock
+        }
+        return try RelayLink(spec: RelayLink.Spec(
+            command: DaemonSpawnBackend.substitute(command, sessionID: sessionID),
+            environment: env,
+            logURL: logURL
+        ))
+    }
+
+    /// Called on `WAKE` from the GUI after sleep/wake or network recovery:
+    /// - If waiting on a reconnect backoff timer, cancels the delay and retries immediately.
+    /// - If currently holding a relay link, sends a `PING` probe and tears down the link
+    ///   if no frame arrives within 5 seconds (avoiding the 90 s SSH ServerAlive wait).
+    func nudgeRelayAfterWake() {
+        guard backend.isRelay else { return }
+        lock.lock()
+        guard alive, !terminateRequested else {
+            lock.unlock()
+            return
+        }
+        if let pendingReconnect = relayReconnectWorkItem {
+            pendingReconnect.cancel()
+            relayReconnectWorkItem = nil
+            reconnectAttempt = 0
+            lock.unlock()
+            DaemonLog.info("session \(id): wake short-circuited relay reconnect backoff")
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.reconnectRelay()
+            }
+            return
+        }
+        relayWakeProbeWorkItem?.cancel()
+        let link = currentRelay()
+        guard let link else {
+            lock.unlock()
+            return
+        }
+        let expectedPID = link.pid
+        let probeWork = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let stillAlive = self.alive && !self.terminateRequested
+            self.relayWakeProbeWorkItem = nil
+            self.lock.unlock()
+            guard stillAlive, let current = self.currentRelay(), current.pid == expectedPID else { return }
+            DaemonLog.info("session \(self.id): relay did not answer wake probe within 5 s; restarting ssh link")
+            current.terminate(grace: 1)
+        }
+        relayWakeProbeWorkItem = probeWork
+        lock.unlock()
+
+        let ping = DaemonFrame(type: .ping, payload: (try? DaemonMessageCoding.encode(PingMessage())) ?? Data())
+        if !link.send(ping) {
+            probeWork.cancel()
+            link.terminate(grace: 1)
+            return
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5, execute: probeWork)
+    }
+
+    private func clearWakeProbeLocked() {
+        relayWakeProbeWorkItem?.cancel()
+        relayWakeProbeWorkItem = nil
     }
 
     private func currentRelay() -> RelayLink? {
@@ -659,6 +744,11 @@ final class DaemonSession {
     private enum RelayOutcome { case `continue`, stop }
 
     private func handleRelayFrames(_ frames: [DaemonFrame]) -> RelayOutcome {
+        if !frames.isEmpty {
+            lock.lock()
+            clearWakeProbeLocked()
+            lock.unlock()
+        }
         for frame in frames {
             switch frame.type {
             case .output:
@@ -774,6 +864,7 @@ final class DaemonSession {
     /// terminate request the remote session is presumed alive: reconnect.
     private func handleRelayExit(of link: RelayLink?) {
         lock.lock()
+        clearWakeProbeLocked()
         let remoteCode = remoteExitCode
         let requested = terminateRequested
         let alive = self.alive
@@ -794,15 +885,22 @@ final class DaemonSession {
             lock.unlock()
             return
         }
+        relayReconnectWorkItem?.cancel()
         reconnectAttempt += 1
         let delay = Self.relayReconnectDelays[min(reconnectAttempt - 1, Self.relayReconnectDelays.count - 1)]
         let hook = hooks
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.relayReconnectWorkItem = nil
+            self.lock.unlock()
+            self.reconnectRelay()
+        }
+        relayReconnectWorkItem = work
         lock.unlock()
         DaemonLog.info("session \(id): relay link lost; reconnecting in \(Int(delay)) s (attempt \(reconnectAttempt))")
         hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "disconnected"), nil)
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.reconnectRelay()
-        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func reconnectRelay() {
@@ -811,10 +909,17 @@ final class DaemonSession {
             lock.unlock()
             return
         }
+        relayReconnectWorkItem?.cancel()
+        relayReconnectWorkItem = nil
         let hook = hooks
         lock.unlock()
         hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "connecting"), nil)
-        guard let link = try? Self.makeRelayLink(backend: backend, logURL: relayLogURL, sessionID: id) else {
+        guard let link = try? Self.makeRelayLink(
+            backend: backend,
+            logURL: relayLogURL,
+            sessionID: id,
+            sshAuthSock: sshAuthSockProvider()
+        ) else {
             DaemonLog.error("session \(id): cannot restart the relay process: \(backend.relayCommand?.first ?? "?")")
             scheduleRelayReconnect()
             return
@@ -836,6 +941,9 @@ final class DaemonSession {
     private func terminateRelay() {
         lock.lock()
         terminateRequested = true
+        relayReconnectWorkItem?.cancel()
+        relayReconnectWorkItem = nil
+        clearWakeProbeLocked()
         lock.unlock()
         DaemonLog.info("session \(id): terminating remote session via relay")
         if let link = currentRelay(), link.send(DaemonFrame(type: .kill, payload: (try? DaemonMessageCoding.encode(KillMessage(sessionID: id))) ?? Data())) {
