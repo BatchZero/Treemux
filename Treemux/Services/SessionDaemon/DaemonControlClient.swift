@@ -59,6 +59,10 @@ final class DaemonControlClient: NSObject {
     var onDisconnect: (() -> Void)?
     /// Unsolicited `SESSIONS` broadcasts (the daemon pushes these on changes).
     var onSessions: (([SessionSummary]) -> Void)?
+    /// Unsolicited `LAYOUT_STATE` broadcasts when another client mutates server layout.
+    var onLayoutState: ((ServerLayoutSnapshot) -> Void)?
+    /// Unsolicited `OPEN_REQUEST` broadcasts from remote `treemux-helper open`.
+    var onOpenRequest: ((OpenRequestMessage) -> Void)?
 
     private let socketPath: String
     private let clientVersion: String
@@ -277,6 +281,16 @@ final class DaemonControlClient: NSObject {
                     resolvePending(expecting: .sessions, .success(frame.payload))
                 } else if let message = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
                     onSessions?(message.sessions)
+                }
+            case .layoutState:
+                if pending?.expectation == .layoutState {
+                    resolvePending(expecting: .layoutState, .success(frame.payload))
+                } else if let snapshot = try? DaemonMessageCoding.decode(ServerLayoutSnapshot.self, from: frame.payload) {
+                    onLayoutState?(snapshot)
+                }
+            case .openRequest:
+                if let req = try? DaemonMessageCoding.decode(OpenRequestMessage.self, from: frame.payload) {
+                    onOpenRequest?(req)
                 }
             default:
                 resolvePending(expecting: frame.type, .success(frame.payload))

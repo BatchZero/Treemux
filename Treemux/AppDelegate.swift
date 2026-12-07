@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         TreemuxGhosttyBootstrap.initialize()
+        SSHAskpassBroker.shared.start()
         let app = TreemuxApp()
         app.launch()
         self.treemuxApp = app
@@ -135,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hasOpenWindows: initialHasWindows,
             onRecovery: { reason in
                 SessionDaemonController.shared.handleWakeOrNetworkRecovery(reason: reason)
+                RemoteTunnelManager.shared.handleWakeOrNetworkRecovery(reason: reason)
             }
         )
         monitor.start()
@@ -168,11 +170,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SessionDaemonController.shared.onStatusChanged = {
             syncBackgroundIndicators()
         }
+        SessionDaemonController.shared.onOpenRequest = { request in
+            Self.handleRemoteOpenRequest(request)
+        }
+        RemoteTunnelManager.shared.onOpenRequest = { request in
+            Self.handleRemoteOpenRequest(request)
+        }
+        RemoteTunnelManager.shared.onStatusChanged = {
+            syncBackgroundIndicators()
+        }
         syncBackgroundIndicators()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         lifecycleMonitor?.stop()
+        RemoteTunnelManager.shared.shutdownAllTunnels()
+        SSHAskpassBroker.shared.stop()
         treemuxApp?.shutdown()
     }
 
@@ -226,7 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             daemonEnabled: daemon.configuration.enabled,
             restoreLastSession: store.settings.startup.restoreLastSession,
             terminateAllRequested: terminateAllOnQuit,
-            isUpdateRelaunch: isUpdateRelaunch
+            isUpdateRelaunch: isUpdateRelaunch,
+            serverLayoutAuthoritative: daemon.supportsServerLayout
         )
         terminateAllOnQuit = false
         AppUpdaterController.shared.clearRelaunchingForUpdate()
@@ -234,6 +248,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ClosedPaneHistory.shared.terminateHeld()
         if decision == .killAttached { daemon.killAllAttachedSync() }
         if decision != .daemonDisabled { daemon.stopIfIdleSync() }
+    }
+
+    /// Handles a `treemux-helper open` request broadcast from local or remote
+    /// terminals over the daemon protocol. Strictly allow-lists URL schemes so
+    /// untrusted terminal output cannot invoke arbitrary macOS URL handlers.
+    static func handleRemoteOpenRequest(_ request: OpenRequestMessage) {
+        let trimmed = request.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if request.kind == "url" {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https", "mailto"].contains(scheme) else { return }
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if request.kind == "file" {
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded)
+            if FileManager.default.fileExists(atPath: url.path) {
+                NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -321,10 +321,20 @@ final class ShellSession: Identifiable {
         AgentActivityCoordinator.shared.sessionActivityDidChange()
     }
 
+    /// Set when this pane attaches directly over a single-host SSH Unix-socket
+    /// tunnel (P2-4) instead of a per-pane local daemon relay process.
+    @ObservationIgnored private var remoteTunnelSocketPath: String?
+    @ObservationIgnored private var remoteTunnelTarget: SSHTarget?
+
+    /// True while all GUI windows are closed and this daemon-backed pane has
+    /// released its local libghostty surface + `treemux-helper attach` process.
+    /// Re-attaches transparently when a window displays this pane again.
+    private(set) var isSurfaceSuspended = false
+
     /// True while this pane has an active Ghostty surface and should be driven
     /// by `AgentActivityCoordinator`'s shared 1 Hz timer.
     var needsActivityPolling: Bool {
-        hasActiveProcess && surfaceController is TreemuxGhosttyController
+        !isSurfaceSuspended && hasActiveProcess && surfaceController is TreemuxGhosttyController
     }
 
     /// Invoked by `AgentActivityCoordinator`'s shared 1 Hz timer.
@@ -449,10 +459,29 @@ final class ShellSession: Identifiable {
             if ready {
                 let spec = self.daemonBackend(for: directLaunch, launchBackend: launchBackend)
                 if spec.isRelay {
-                    // Remote Treemux Server owns the real PTY: preserve the previous
-                    // `sessionID` across local reboots so the relay re-attaches to
-                    // the live remote session (or triggers remote resume if the
-                    // remote host also rebooted).
+                    // Prefer the single-host SSH Unix-socket tunnel (P2-4): all
+                    // panes for this host share 1 ssh -N -T -L tunnel instead of
+                    // spawning a per-pane ssh relay child inside the local daemon.
+                    if case .ssh(let sshConfig) = launchBackend {
+                        let remoteDir = sshConfig.target.remotePath ?? self.preferredWorkingDirectory
+                        if let tunneled = await RemoteTunnelManager.shared.spawnOrReuseRemoteSession(
+                            target: sshConfig.target,
+                            identityArguments: sshConfig.sshIdentityArguments,
+                            workingDirectory: remoteDir,
+                            rows: UInt16(clamping: self.rows),
+                            cols: UInt16(clamping: self.cols),
+                            existingSessionID: sessionID,
+                            replacesSessionID: sessionID
+                        ), self.attachToRemoteTunnelSession(
+                            tunneled.sessionID,
+                            socketPath: tunneled.socketPath,
+                            target: sshConfig.target,
+                            baseEnvironment: baseEnv
+                        ) {
+                            return
+                        }
+                    }
+                    // Fallback: legacy per-pane relay transport.
                     if let id = try? await daemon.spawn(
                         backend: spec,
                         binding: self.daemonBindingProvider?(),
@@ -553,11 +582,19 @@ final class ShellSession: Identifiable {
     private func finish(killProcess: Bool) -> UUID? {
         cancelReattach()
         stopActivityPolling()
+        isSurfaceSuspended = false
         let sessionID = daemonSessionID
+        let tunnelTarget = remoteTunnelTarget
+        remoteTunnelSocketPath = nil
+        remoteTunnelTarget = nil
         if let sessionID {
             SessionDaemonController.shared.detachPane(sessionID)
             if killProcess {
-                Task { await SessionDaemonController.shared.kill(sessionID) }
+                if let tunnelTarget {
+                    Task { await RemoteTunnelManager.shared.killRemoteSession(target: tunnelTarget, sessionID: sessionID) }
+                } else {
+                    Task { await SessionDaemonController.shared.kill(sessionID) }
+                }
             }
             daemonSessionID = nil
         }
@@ -572,10 +609,18 @@ final class ShellSession: Identifiable {
     /// Kills the daemon session (if any) in preparation for a restart.
     private func teardownDaemonSession() {
         cancelReattach()
+        isSurfaceSuspended = false
+        let tunnelTarget = remoteTunnelTarget
+        remoteTunnelSocketPath = nil
+        remoteTunnelTarget = nil
         guard let sessionID = daemonSessionID else { return }
         SessionDaemonController.shared.detachPane(sessionID)
         daemonSessionID = nil
-        Task { await SessionDaemonController.shared.kill(sessionID) }
+        if let tunnelTarget {
+            Task { await RemoteTunnelManager.shared.killRemoteSession(target: tunnelTarget, sessionID: sessionID) }
+        } else {
+            Task { await SessionDaemonController.shared.kill(sessionID) }
+        }
     }
 
     /// The daemon spawn spec for a pane: the launch command as-is, except SSH
@@ -746,12 +791,36 @@ final class ShellSession: Identifiable {
 
     /// Points the surface at `treemux-helper attach <sessionID>` and creates it.
     private func attachToDaemonSession(_ sessionID: UUID, baseEnvironment: [String: String]) -> Bool {
+        remoteTunnelSocketPath = nil
+        remoteTunnelTarget = nil
         guard let launch = SessionDaemonController.shared.attachLaunchConfiguration(
             sessionID: sessionID,
             baseEnvironment: baseEnvironment,
             workingDirectory: preferredWorkingDirectory
         ) else { return false }
         adoptDaemonSession(sessionID)
+        beginSurface(with: launch)
+        onDaemonSessionChanged?()
+        return true
+    }
+
+    /// Points the surface at `treemux-helper attach <sessionID> --socket <tunnelSock>`
+    /// multiplexed over the host's single SSH Unix-socket tunnel (P2-4).
+    private func attachToRemoteTunnelSession(
+        _ sessionID: UUID,
+        socketPath: String,
+        target: SSHTarget,
+        baseEnvironment: [String: String]
+    ) -> Bool {
+        guard let launch = SessionDaemonController.shared.attachLaunchConfiguration(
+            sessionID: sessionID,
+            socketPath: socketPath,
+            baseEnvironment: baseEnvironment,
+            workingDirectory: preferredWorkingDirectory
+        ) else { return false }
+        remoteTunnelSocketPath = socketPath
+        remoteTunnelTarget = target
+        daemonSessionID = sessionID
         beginSurface(with: launch)
         onDaemonSessionChanged?()
         return true
@@ -1035,11 +1104,40 @@ final class ShellSession: Identifiable {
         startActivityPolling()
     }
 
+    /// Releases the local libghostty surface and `treemux-helper attach` child
+    /// process when the GUI enters windowless menu-bar residency, while keeping
+    /// the daemon session alive and subscribed to daemon control events.
+    func suspendSurfaceForBackground() {
+        guard daemonSessionID != nil, hasActiveProcess, !isSurfaceSuspended else { return }
+        isSurfaceSuspended = true
+        cancelReattach()
+        stopActivityPolling()
+        surfaceController.terminateManagedSession()
+    }
+
+    /// Re-attaches a previously suspended daemon-backed pane to the daemon's
+    /// headless VT emulator when a window brings this pane back on screen.
+    func resumeSurfaceFromBackground() {
+        guard isSurfaceSuspended, let sessionID = daemonSessionID else { return }
+        isSurfaceSuspended = false
+        shouldRecreateSurface = true
+        if let socketPath = remoteTunnelSocketPath, let target = remoteTunnelTarget {
+            _ = attachToRemoteTunnelSession(
+                sessionID,
+                socketPath: socketPath,
+                target: target,
+                baseEnvironment: Self.baseEnvironment(paneID: id)
+            )
+        } else {
+            _ = attachToDaemonSession(sessionID, baseEnvironment: Self.baseEnvironment(paneID: id))
+        }
+    }
+
     /// libghostty reported that the process behind the surface (for daemon
     /// panes: the `treemux-helper attach` client) exited. A daemon session that
     /// is still alive is re-attached with backoff instead of showing "exited".
     private func applyProcessExit(_ exitCode: Int32?) {
-        guard lifecycle != .exited else { return }
+        guard lifecycle != .exited, !isSurfaceSuspended else { return }
         if let sessionID = daemonSessionID {
             beginReattach(to: sessionID, attachExitCode: exitCode)
             return

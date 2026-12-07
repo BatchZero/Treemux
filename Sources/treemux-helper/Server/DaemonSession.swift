@@ -135,6 +135,10 @@ final class DaemonSession {
     // MARK: Stream state (guarded by `lock`)
 
     private var ring: RingByteBuffer
+    private let vt: VTEmulator
+    private var lastSavedVTRevision: UInt64 = 0
+    private var lastSnapshotSavedAt: Date = .distantPast
+    private static let snapshotMinInterval: TimeInterval = 15
     private var tokenizer = ControlSequenceTokenizer()
     private var liveFilter = ReplayFilter(isReplay: false)
     private var observerFilter = ReplayFilter(isReplay: true)
@@ -161,6 +165,7 @@ final class DaemonSession {
         logMiB: Int,
         stateDirectory: URL,
         rulesStore: ResumeRulesStore? = nil,
+        restoredSnapshot: VTEmulator? = nil,
         sshAuthSockProvider: @escaping () -> String? = { ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] }
     ) throws {
         self.relayLogURL = DaemonPaths.serverDirectory(stateDirectory: stateDirectory).appendingPathComponent("relay-\(id.uuidString).log")
@@ -176,6 +181,12 @@ final class DaemonSession {
         self.workingDirectory = backend.workingDirectory
         self.title = backend.displayName.isEmpty ? nil : backend.displayName
         self.ring = RingByteBuffer(capacity: max(1, logMiB) << 20)
+        self.vt = VTEmulator(rows: Int(self.rows), cols: Int(self.cols))
+        if let restoredSnapshot {
+            self.vt.seedFromRestoredSnapshot(restoredSnapshot, dividerLabel: "─── Session restored ───")
+            if self.title == nil { self.title = restoredSnapshot.title }
+            if self.workingDirectory == nil { self.workingDirectory = restoredSnapshot.workingDirectory }
+        }
         self.resumeToken = ProgramResumeTrust.token()
         if backend.isRelay {
             let link = try Self.makeRelayLink(
@@ -303,26 +314,12 @@ final class DaemonSession {
     func attach(_ client: ClientConnection, rows: UInt16, cols: UInt16) -> AttachingMessage {
         let now = Date()
 
-        // Stage 1 (locked, fast): capture the ring range and metadata snapshot.
+        // Stage 1 (locked, fast): serialize authoritative VT emulator state so
+        // reattaching clients get an exact screen + scrollback + mode restoration
+        // without ring-buffer truncation drift.
         lock.lock()
-        let inAltScreen = liveFilter.inAlternateScreen
-        let start: UInt64
-        let prefix: Data?
-        if ring.oldestOffset == 0 {
-            start = 0
-            prefix = nil
-        } else {
-            let checkpoint = liveFilter.lastCheckpointOffset
-            if checkpoint >= ring.oldestOffset && checkpoint <= ring.newestOffset {
-                start = checkpoint
-            } else {
-                start = ring.oldestOffset
-            }
-            prefix = inAltScreen ? Self.alternateScreenPrefix : Self.clearScreenPrefix
-        }
-        let pendingTail = ring.newestOffset - min(ring.newestOffset, livePendingBytesLocked())
-        let snapshotEnd = max(start, pendingTail)
-        let slice = snapshotEnd > start ? ring.slice(from: start, length: Int(snapshotEnd - start)) : Data()
+        let snapshotEnd = ring.newestOffset - min(ring.newestOffset, livePendingBytesLocked())
+        let vtReplay: Data = vt.dirtyRevision > 0 ? vt.serializeReplay() : Data()
         let snapshotRows = self.rows
         let snapshotCols = self.cols
         let snapshotAlive = self.alive
@@ -335,20 +332,11 @@ final class DaemonSession {
         )
         lock.unlock()
 
-        // Stage 2 (unlocked): filter the ring slice into a pre-sized buffer.
-        var output = Data()
-        output.reserveCapacity(slice.count + (prefix?.count ?? 0))
-        if let prefix { output.append(prefix) }
+        // Stage 2 (unlocked): prepare delta tokenizer/filter for any output that
+        // arrives while the VT replay is streaming.
         var replayTokenizer = ControlSequenceTokenizer()
         var replayFilter = ReplayFilter(isReplay: true)
-        let consume: (ControlSequenceToken) -> Void = { token in
-            replayFilter.process(token) { decision in
-                if case .replay(let bytes) = decision {
-                    output.append(bytes)
-                }
-            }
-        }
-        replayTokenizer.feed(slice, emit: consume)
+        let output = vtReplay
 
         let message = AttachingMessage(
             sessionID: id,
@@ -487,6 +475,7 @@ final class DaemonSession {
         lock.lock()
         self.rows = rows
         self.cols = cols
+        vt.resize(rows: Int(rows), cols: Int(cols))
         lock.unlock()
         if backend.isRelay {
             if let message = try? DaemonMessageCoding.encode(ResizeMessage(rows: rows, cols: cols)) {
@@ -499,6 +488,78 @@ final class DaemonSession {
         guard masterFD >= 0 else { return }
         var size = winsize(ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0)
         _ = Platform.ioctl(masterFD, UInt(TIOCSWINSZ), &size)
+    }
+
+    /// Captures plain UTF-8 screen text (and optionally scrollback) directly
+    /// from the server VT emulator without needing any attached GUI client.
+    func captureText(includeScrollback: Bool = false, maxLines: Int? = nil) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return vt.captureText(includeScrollback: includeScrollback, maxLines: maxLines)
+    }
+
+    /// Persists the session's VT screen snapshot to disk when dirty (throttled
+    /// unless `force` is true, e.g. on exit or daemon shutdown).
+    func persistSnapshotIfDirty(to store: VTSnapshotStore, force: Bool) {
+        let now = Date()
+        lock.lock()
+        let rev = vt.dirtyRevision
+        guard rev > 0, rev != lastSavedVTRevision else {
+            lock.unlock()
+            return
+        }
+        if !force && now.timeIntervalSince(lastSnapshotSavedAt) < Self.snapshotMinInterval {
+            lock.unlock()
+            return
+        }
+        let payload = vt.encodeSnapshot()
+        let entry = VTSnapshotIndexEntry(
+            sessionID: id,
+            updatedAt: now,
+            rows: vt.rows,
+            cols: vt.cols,
+            inAlternateScreen: vt.inAlternateScreen,
+            title: title ?? vt.title,
+            workingDirectory: workingDirectory ?? vt.workingDirectory,
+            snapFile: "\(id.uuidString.lowercased()).snap",
+            byteSize: payload.count
+        )
+        lastSavedVTRevision = rev
+        lastSnapshotSavedAt = now
+        lock.unlock()
+        _ = store.saveEncodedSnapshot(entry: entry, payload: payload)
+    }
+
+    /// Sends a serialized snapshot of a dead/ghost session (reloaded from disk
+    /// on `--restore`) to an attach client and closes it with `exited`.
+    static func replayGhostSnapshot(
+        sessionID: UUID,
+        emulator: VTEmulator,
+        meta: DaemonSessionMeta,
+        to client: ClientConnection
+    ) {
+        let replay = emulator.serializeReplay()
+        let msg = AttachingMessage(
+            sessionID: sessionID,
+            replayBytes: UInt64(replay.count),
+            rows: UInt16(clamping: emulator.rows),
+            cols: UInt16(clamping: emulator.cols),
+            alive: false,
+            exitCode: nil,
+            meta: meta
+        )
+        client.send(DaemonFrame(type: .attaching, payload: encoded(msg)))
+        var offset = 0
+        while offset < replay.count && !client.isClosed {
+            let chunkEnd = min(replay.count, offset + replayChunkBytes)
+            let chunk = (offset == 0 && chunkEnd == replay.count) ? replay : replay.subdata(in: offset..<chunkEnd)
+            client.send(DaemonFrame(type: .output, payload: chunk))
+            offset = chunkEnd
+        }
+        client.send(DaemonFrame(type: .replayEnd, payload: encoded(ReplayEndMessage(pendingEvents: []))))
+        let exited = DaemonEventMessage(type: .exited, timestamp: Date(), sessionID: sessionID, exitCode: nil)
+        client.send(DaemonFrame(type: .event, payload: encoded(exited)))
+        client.finish()
     }
 
     private func nudgeAlternateScreenRedraw() {
@@ -1055,7 +1116,9 @@ final class DaemonSession {
         // clients have seen every byte of the stream.
         var pendingBroadcasts: [DaemonEventMessage] = []
         let hasClients = !attached.isEmpty
+        var unusedReplies: [Data] = []
         tokenizer.flush { [self] token in
+            vt.apply(token, generateOfflineReplies: false, replies: &unusedReplies)
             var sawProbe = false
             _ = processLive(token, at: now, collectOutput: hasClients, sawProbe: &sawProbe, broadcasts: &pendingBroadcasts)
         }
@@ -1115,6 +1178,7 @@ final class DaemonSession {
         let now = Date()
         var metaChanged = false
         var pendingBroadcasts: [DaemonEventMessage] = []
+        var offlineReplies: [Data] = []
         var fgEvent: DaemonEventMessage?
         var changedForegroundPID: pid_t?
         lock.lock()
@@ -1129,7 +1193,9 @@ final class DaemonSession {
             var useDirectForward = hasClients && tokenizer.state == .idle
             var directEmittedBytes = 0
             var sawProbe = false
+            let shouldAnswerOfflineQueries = !hasClients && !backend.isRelay
             tokenizer.feed(data) { token in
+                vt.apply(token, generateOfflineReplies: shouldAnswerOfflineQueries, replies: &offlineReplies)
                 var tokenSawProbe = false
                 let changed = processLive(
                     token,
@@ -1171,6 +1237,11 @@ final class DaemonSession {
         }
         let hook = hooks
         lock.unlock()
+        // Write offline VT query replies (DA1/DA2/DSR/CPR/OSC 10/11/DECRQM/Kitty)
+        // outside `lock` so PTY writes never contend with session state.
+        for reply in offlineReplies {
+            _ = writePTY(reply)
+        }
         // All external hooks and kernel process queries must run strictly outside
         // `lock` to prevent AB-BA deadlocks with `SessionRegistry` locks.
         if let pgid = changedForegroundPID {

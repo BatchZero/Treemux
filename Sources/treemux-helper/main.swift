@@ -113,12 +113,17 @@ final class HelperCLI {
         "state-dir", "app-version", "socket", "idle-minutes", "log-mib",
         "exec", "arg", "env", "cwd", "rows", "cols", "name", "backend-json",
         "session", "replaces", "count", "timeout", "state", "spawn", "binaries-dir",
+        "host", "lines", "workspace", "worktree", "tab",
     ]
-    private static let flagOptions: Set<String> = ["debug", "help", "version", "relay", "if-idle"]
+    private static let flagOptions: Set<String> = [
+        "debug", "help", "version", "relay", "if-idle", "restore", "no-restore",
+        "scrollback", "enter",
+    ]
 
     private let environment: [String: String]
     private let stdout = FileHandle.standardOutput
     private let stderrHandle = FileHandle.standardError
+    private var resolvedHostSocketPath: String?
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.environment = environment
@@ -127,6 +132,13 @@ final class HelperCLI {
     // MARK: - Dispatch
 
     func run(arguments: [String]) -> Int32 {
+        // Short-circuit `__internal askpass <prompt...>` before generic flag
+        // parsing because OpenSSH prompts can contain arbitrary text or hyphens.
+        if arguments.count >= 2, arguments[0] == "__internal", arguments[1] == "askpass" {
+            let prompt = arguments.dropFirst(2).joined(separator: " ")
+            return AskpassClient.run(prompt: prompt, environment: environment)
+        }
+
         let parsed: ParsedOptions
         do {
             parsed = try Self.parse(arguments)
@@ -156,6 +168,36 @@ final class HelperCLI {
         switch command {
         case "server":
             return runServer(parsed, global: global)
+        case "cp":
+            guard rest.count >= 2 else {
+                stderr("treemux-helper cp: needs <source> <destination>")
+                return 2
+            }
+            return CrossHostCLI.runCopy(
+                source: rest[0],
+                destination: rest[1],
+                explicitHost: parsed.value("host"),
+                explicitSocket: parsed.value("socket"),
+                stateDirectory: global.stateDirectory,
+                appVersion: global.appVersion
+            )
+        default:
+            return withResolvedEndpoint(parsed, global: global) { sock in
+                self.resolvedHostSocketPath = sock
+                defer { self.resolvedHostSocketPath = nil }
+                return self.dispatchConnectedCommand(command, rest: rest, parsed: parsed, global: global, socketPath: sock)
+            }
+        }
+    }
+
+    private func dispatchConnectedCommand(
+        _ command: String,
+        rest: [String],
+        parsed: ParsedOptions,
+        global: GlobalOptions,
+        socketPath sock: String
+    ) -> Int32 {
+        switch command {
         case "attach":
             guard let sessionID = rest.first else {
                 stderr("treemux-helper: attach needs a session ID")
@@ -184,11 +226,76 @@ final class HelperCLI {
                 return 2
             }
             return runWait(id, parsed: parsed, global: global)
+        case "capture":
+            guard let sessionID = rest.first, let id = UUID(uuidString: sessionID) else {
+                stderr("treemux-helper: capture needs a session ID")
+                return 2
+            }
+            return CrossHostCLI.runCapture(
+                sessionID: id,
+                includeScrollback: parsed.has("scrollback"),
+                maxLines: parsed.int("lines"),
+                socketPath: sock,
+                appVersion: global.appVersion
+            )
+        case "send":
+            guard rest.count >= 2, let id = UUID(uuidString: rest[0]) else {
+                stderr("treemux-helper: send needs <sessionID> <text>")
+                return 2
+            }
+            let text = rest.dropFirst().joined(separator: " ")
+            return CrossHostCLI.runSend(
+                sessionID: id,
+                text: text,
+                appendNewline: parsed.has("enter"),
+                socketPath: sock,
+                appVersion: global.appVersion
+            )
+        case "layout":
+            guard let sub = rest.first else {
+                stderr("treemux-helper: layout needs a subcommand (get|select-tab|close-tab|rename-tab|focus-pane|zoom-pane|close-pane)")
+                return 2
+            }
+            return CrossHostCLI.runLayout(
+                subcommand: sub,
+                args: Array(rest.dropFirst()),
+                parsed: parsed,
+                socketPath: sock,
+                appVersion: global.appVersion
+            )
+        case "open":
+            guard let target = rest.first else {
+                stderr("treemux-helper: open needs a URL or file path")
+                return 2
+            }
+            return CrossHostCLI.runOpen(target: target, socketPath: sock, appVersion: global.appVersion)
+        case "forward":
+            guard let spec = rest.first else {
+                stderr("treemux-helper: forward needs <localSpec>:<remoteSpec>")
+                return 2
+            }
+            return CrossHostCLI.runForward(spec: spec, socketPath: sock, appVersion: global.appVersion)
         default:
             stderr("treemux-helper: unknown command \(command)")
             print(Usage.text)
             return 2
         }
+    }
+
+    private func withResolvedEndpoint(_ parsed: ParsedOptions, global: GlobalOptions, _ body: (String) -> Int32) -> Int32 {
+        let endpoint: ResolvedServerEndpoint
+        do {
+            endpoint = try ResolvedServerEndpoint.resolve(
+                host: parsed.value("host"),
+                explicitSocket: parsed.value("socket"),
+                stateDirectory: global.stateDirectory
+            )
+        } catch {
+            stderr("treemux-helper: \(error)")
+            return 1
+        }
+        defer { endpoint.close() }
+        return body(endpoint.socketPath)
     }
 
     // MARK: - Options
@@ -232,7 +339,7 @@ final class HelperCLI {
     }
 
     private func socketPath(_ parsed: ParsedOptions, global: GlobalOptions) -> String {
-        parsed.value("socket") ?? DaemonPaths.socketURL(stateDirectory: global.stateDirectory).path
+        resolvedHostSocketPath ?? parsed.value("socket") ?? DaemonPaths.socketURL(stateDirectory: global.stateDirectory).path
     }
 
     // MARK: - server
@@ -275,6 +382,7 @@ final class HelperCLI {
         configuration.appVersion = global.appVersion
         configuration.idleMinutes = max(0, parsed.int("idle-minutes") ?? 10)
         configuration.logMiB = max(1, parsed.int("log-mib") ?? 16)
+        configuration.restoreSnapshots = !parsed.has("no-restore")
         if environment["TREEMUX_SERVER"] == nil {
             DaemonLog.debug("started by hand (TREEMUX_SERVER not set); stderr is the log")
         }
@@ -314,7 +422,7 @@ final class HelperCLI {
         }
         let options = AttachClient.Options(
             sessionID: uuid,
-            socketPath: explicitSocket ?? DaemonPaths.socketURL(stateDirectory: global.stateDirectory).path,
+            socketPath: socketPath(parsed, global: global),
             stateDirectory: global.stateDirectory
         )
         return AttachClient.run(options: options)

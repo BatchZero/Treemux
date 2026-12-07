@@ -15,12 +15,14 @@ struct TerminalHostView: NSViewRepresentable {
     var shouldRestoreFocus: Bool = false
 
     func makeNSView(context: Context) -> TerminalViewContainer {
+        session.resumeSurfaceFromBackground()
         let container = TerminalViewContainer()
         container.attach(session.nsView, restoreFocus: shouldRestoreFocus)
         return container
     }
 
     func updateNSView(_ nsView: TerminalViewContainer, context: Context) {
+        session.resumeSurfaceFromBackground()
         nsView.attach(session.nsView, restoreFocus: shouldRestoreFocus)
     }
 }

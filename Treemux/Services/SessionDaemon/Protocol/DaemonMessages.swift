@@ -357,6 +357,107 @@ struct PongMessage: Codable, Equatable, Sendable {}
 /// recovers, prompting the daemon to probe or reconnect SSH relays immediately.
 struct WakeMessage: Codable, Equatable, Sendable {}
 
+// MARK: - VT Screen Capture & Input Injection (P2-1)
+
+/// `CAPTURE` — requests plain screen (and optional scrollback) text from the server VT.
+struct CaptureMessage: Codable, Equatable, Sendable {
+    var sessionID: UUID
+    var includeScrollback: Bool
+    var maxLines: Int?
+
+    init(sessionID: UUID, includeScrollback: Bool = false, maxLines: Int? = nil) {
+        self.sessionID = sessionID
+        self.includeScrollback = includeScrollback
+        self.maxLines = maxLines
+    }
+}
+
+/// `CAPTURED` — reply to `CAPTURE`.
+struct CapturedMessage: Codable, Equatable, Sendable {
+    var sessionID: UUID
+    var text: String
+    var rows: UInt16
+    var cols: UInt16
+    var inAlternateScreen: Bool
+}
+
+/// `SEND_INPUT` — injects raw bytes (Base64) into a running session without attaching.
+struct SendInputMessage: Codable, Equatable, Sendable {
+    var sessionID: UUID
+    var dataBase64: String
+}
+
+// MARK: - Cross-Host Tooling over Single-Host Tunnel (P2-4)
+
+/// `FORWARD_OPEN` — opens a TCP or Unix domain connection from the server side.
+struct ForwardOpenMessage: Codable, Equatable, Sendable {
+    var channelID: UInt32
+    var targetHost: String?
+    var targetPort: UInt16?
+    var unixSocketPath: String?
+}
+
+/// `FORWARD_OPENED` — reply to `FORWARD_OPEN`.
+struct ForwardOpenedMessage: Codable, Equatable, Sendable {
+    var channelID: UInt32
+    var ok: Bool
+    var error: String?
+}
+
+/// `FORWARD_DATA` — bidirectional payload chunk for an active forwarded stream.
+struct ForwardDataMessage: Codable, Equatable, Sendable {
+    var channelID: UInt32
+    var dataBase64: String
+}
+
+/// `FORWARD_CLOSE` — closes one side of a forwarded stream.
+struct ForwardCloseMessage: Codable, Equatable, Sendable {
+    var channelID: UInt32
+    var reason: String?
+}
+
+/// `OPEN_REQUEST` — asks the attached local GUI to open a URL or remote file.
+struct OpenRequestMessage: Codable, Equatable, Sendable {
+    /// `"url"` | `"file"`
+    var kind: String
+    var target: String
+    var host: String?
+    var sourceSessionID: UUID?
+}
+
+/// `FILE_TRANSFER_BEGIN` — starts an atomic upload or download over the server protocol.
+struct FileTransferBeginMessage: Codable, Equatable, Sendable {
+    var transferID: UUID
+    /// `"upload"` (client -> server) | `"download"` (server -> client)
+    var direction: String
+    var remotePath: String
+    var permissions: UInt16?
+    var expectedBytes: UInt64?
+}
+
+/// `FILE_TRANSFER_CHUNK` — one sequential chunk of a file transfer.
+struct FileTransferChunkMessage: Codable, Equatable, Sendable {
+    var transferID: UUID
+    var offset: UInt64
+    var dataBase64: String
+}
+
+/// `FILE_TRANSFER_END` — finalizes an upload or download and verifies SHA-256.
+struct FileTransferEndMessage: Codable, Equatable, Sendable {
+    var transferID: UUID
+    var sha256: String?
+}
+
+/// `FILE_TRANSFER_ACK` — server acknowledgement for begin / end / failure.
+struct FileTransferAckMessage: Codable, Equatable, Sendable {
+    var transferID: UUID
+    var ok: Bool
+    var totalBytes: UInt64?
+    var permissions: UInt16?
+    var sha256: String?
+    var error: String?
+}
+
 // MARK: - Coding
 
 enum DaemonMessageCoding {

@@ -84,6 +84,8 @@ final class SessionRegistry {
     let stateDirectory: URL
     let registryURL: URL
     let rulesStore: ResumeRulesStore
+    let snapshotStore: VTSnapshotStore
+    let restoreSnapshots: Bool
     private let logMiB: Int
     /// Invoked (without any lock held) whenever the set or state of sessions changed.
     var onSessionsChanged: () -> Void
@@ -110,12 +112,15 @@ final class SessionRegistry {
     init(
         stateDirectory: URL,
         logMiB: Int,
+        restoreSnapshots: Bool = true,
         onSessionsChanged: @escaping () -> Void,
         sshAuthSockProvider: @escaping () -> String? = { ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] }
     ) {
         self.stateDirectory = stateDirectory
         self.registryURL = DaemonPaths.registryURL(stateDirectory: stateDirectory)
         self.rulesStore = ResumeRulesStore(stateDirectory: stateDirectory)
+        self.snapshotStore = VTSnapshotStore(stateDirectory: stateDirectory)
+        self.restoreSnapshots = restoreSnapshots
         self.logMiB = logMiB
         self.onSessionsChanged = onSessionsChanged
         self.sshAuthSockProvider = sshAuthSockProvider
@@ -182,6 +187,14 @@ final class SessionRegistry {
         lock.unlock()
 
         let sessionID = id ?? UUID()
+        var restoredSnapshot: VTEmulator?
+        if restoreSnapshots, !backend.isRelay {
+            if let replaced = replacesSessionID, let snap = snapshotStore.loadSnapshot(sessionID: replaced) {
+                restoredSnapshot = snap
+            } else if let requested = id, let snap = snapshotStore.loadSnapshot(sessionID: requested) {
+                restoredSnapshot = snap
+            }
+        }
         let session = try DaemonSession(
             id: sessionID,
             backend: backend,
@@ -191,8 +204,12 @@ final class SessionRegistry {
             logMiB: logMiB,
             stateDirectory: stateDirectory,
             rulesStore: rulesStore,
+            restoredSnapshot: restoredSnapshot,
             sshAuthSockProvider: sshAuthSockProvider
         )
+        if let replaced = replacesSessionID, replaced != sessionID {
+            snapshotStore.removeSnapshot(sessionID: replaced)
+        }
         session.start(hooks: makeHooks())
         lock.lock()
         sessions[sessionID] = session
@@ -211,12 +228,37 @@ final class SessionRegistry {
         lock.lock()
         let removed = ghosts.removeValue(forKey: id) != nil
         lock.unlock()
+        snapshotStore.removeSnapshot(sessionID: id)
         if removed {
             DaemonLog.debug("registry: discarded ghost session \(id)")
             markDirty()
             onSessionsChanged()
         }
         return removed
+    }
+
+    /// Loads a persisted disk screen snapshot for a ghost session (from a prior
+    /// daemon generation) when `--restore` is enabled.
+    func ghostSnapshot(id: UUID) -> (emulator: VTEmulator, meta: DaemonSessionMeta)? {
+        guard restoreSnapshots else { return nil }
+        lock.lock()
+        let ghost = ghosts[id]
+        lock.unlock()
+        guard let emulator = snapshotStore.loadSnapshot(sessionID: id) else { return nil }
+        let meta = DaemonSessionMeta(
+            title: ghost?.record.title ?? emulator.title,
+            workingDirectory: ghost?.record.workingDirectory ?? emulator.workingDirectory,
+            programStatus: ghost?.record.programStatus,
+            foregroundName: nil
+        )
+        return (emulator, meta)
+    }
+
+    /// Persists dirty VT screen snapshots for all sessions to `snapshot.db` + `.snap`.
+    func persistSnapshots(force: Bool) {
+        for entry in entries() {
+            entry.session.persistSnapshotIfDirty(to: snapshotStore, force: force)
+        }
     }
 
     /// Refreshes detected foreground resume records across every alive session
@@ -237,6 +279,7 @@ final class SessionRegistry {
     }
 
     private func sessionDidExit(_ session: DaemonSession) {
+        session.persistSnapshotIfDirty(to: snapshotStore, force: true)
         lock.lock()
         deadSince[session.id] = Date()
         lock.unlock()
@@ -310,6 +353,10 @@ final class SessionRegistry {
         let serverDir = DaemonPaths.serverDirectory(stateDirectory: stateDirectory)
         for id in expiredSessions {
             DaemonLogMaintenance.removeRelayLog(for: id, in: serverDir)
+            snapshotStore.removeSnapshot(sessionID: id)
+        }
+        for id in expiredGhosts {
+            snapshotStore.removeSnapshot(sessionID: id)
         }
         DaemonLog.debug("registry: dropped \(expiredSessions.count + expiredGhosts.count) expired session(s)")
         markDirty()
@@ -411,11 +458,15 @@ final class SessionRegistry {
             return record
         }
         let currentIDs = Set(currentEntries.map(\.id))
+        let snapshotIDs = Set(snapshotStore.listEntries().map(\.sessionID))
         lock.lock()
         let retainedGhosts = ghosts.values.filter { ghost in
-            !currentIDs.contains(ghost.record.sessionID)
-                && ghost.record.resume != nil
-                && now.timeIntervalSince(ghost.deadAt) < Self.retentionWindow(for: ghost.record)
+            let sid = ghost.record.sessionID
+            guard !currentIDs.contains(sid),
+                  now.timeIntervalSince(ghost.deadAt) < Self.retentionWindow(for: ghost.record) else {
+                return false
+            }
+            return ghost.record.resume != nil || (restoreSnapshots && snapshotIDs.contains(sid))
         }.map(\.record)
         lock.unlock()
         records.append(contentsOf: retainedGhosts)

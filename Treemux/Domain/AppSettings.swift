@@ -454,15 +454,20 @@ enum QuitSessionsPolicy {
     /// `isUpdateRelaunch` is true when Sparkle is restarting Treemux to install
     /// an update: as long as the daemon is enabled and sessions will be restored
     /// on relaunch, keep processes alive even if `keepRunningOnQuit` is off.
+    /// When `serverLayoutAuthoritative` is true (P2-2), the session daemon owns
+    /// the layout tree independently of the GUI's `restoreLastSession` setting,
+    /// so `keepRunningOnQuit` is no longer coupled to `restoreLastSession`.
     static func decide(
         settings: SessionSettings,
         daemonEnabled: Bool,
         restoreLastSession: Bool,
         terminateAllRequested: Bool,
-        isUpdateRelaunch: Bool = false
+        isUpdateRelaunch: Bool = false,
+        serverLayoutAuthoritative: Bool = false
     ) -> QuitSessionsDecision {
         guard daemonEnabled else { return .daemonDisabled }
-        guard restoreLastSession, !terminateAllRequested else { return .killAttached }
+        guard !terminateAllRequested else { return .killAttached }
+        if !serverLayoutAuthoritative && !restoreLastSession { return .killAttached }
         if isUpdateRelaunch { return .leaveRunning }
         guard settings.keepRunningOnQuit else { return .killAttached }
         return .leaveRunning

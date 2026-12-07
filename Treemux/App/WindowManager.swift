@@ -411,6 +411,7 @@ final class WindowManager {
         childContexts.removeAll()
         isShuttingDown = false
         mainWindowContext = nil
+        store.suspendDaemonSurfacesForBackground()
         onWindowVisibilityChanged?(hasOpenWindows)
     }
 

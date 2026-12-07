@@ -53,6 +53,27 @@ enum DaemonFrameType: UInt8, Codable, Sendable {
     case pong = 0x51
     /// System wake / network recovery hint (`WakeMessage`); advertised as feature `wake-reconnect`.
     case wake = 0x52
+
+    // Headless VT screen inspection & input injection
+    case capture = 0x58
+    case captured = 0x59
+    case sendInput = 0x5A
+
+    // Server-authoritative window / tab / split layout (P2-2)
+    case layoutGet = 0x60
+    case layoutState = 0x61
+    case layoutMutate = 0x62
+
+    // Cross-host tooling over single-host tunnel (P2-4)
+    case forwardOpen = 0x70
+    case forwardOpened = 0x71
+    case forwardData = 0x72
+    case forwardClose = 0x73
+    case openRequest = 0x74
+    case fileTransferBegin = 0x75
+    case fileTransferChunk = 0x76
+    case fileTransferEnd = 0x77
+    case fileTransferAck = 0x78
 }
 
 /// Protocol-level constants shared by both peers.

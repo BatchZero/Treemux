@@ -127,7 +127,7 @@ targets:
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        OTHER_LDFLAGS: ["-lc++", "-framework", "Carbon"]
+        OTHER_LDFLAGS: ["-lc++", "-lsqlite3", "-framework", "Carbon"]
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]
 
   # Session daemon: `treemux-helper server` owns the PTYs, `treemux-helper attach`
@@ -142,6 +142,7 @@ targets:
       - path: Treemux/Services/SessionDaemon/Protocol
       - path: Treemux/Services/SessionDaemon/Replay
       - path: Treemux/Services/SessionDaemon/ProgramStatus
+      - path: Treemux/Services/SessionDaemon/VT
     settings:
       base:
         PRODUCT_NAME: treemux-helper
@@ -152,6 +153,7 @@ targets:
         # (macOS 15 ships it in /usr/lib/swift), so Sparkle replacing the app
         # under a running daemon never invalidates a loaded library.
         LD_RUNPATH_SEARCH_PATHS: [""]
+        OTHER_LDFLAGS: ["-lsqlite3"]
         SWIFT_EMIT_LOC_STRINGS: NO
 
   TreemuxTests:
