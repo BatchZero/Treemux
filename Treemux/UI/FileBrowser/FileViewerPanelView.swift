@@ -59,15 +59,35 @@ struct FileViewerPanelView: View {
                                  onConfirm: { Task { await controller.confirmLargeFileLoad() } },
                                  onCancel: { controller.cancelLargeFileLoad() })
         case .text(let path, let content, let encoding, let dirty):
-            // Route renderable file types (Markdown, HTML) to DocumentViewerView;
-            // fall back to plain TextEditorView for everything else.
-            if let kind = RenderedDocumentPolicy.renderKind(forPath: path) {
-                DocumentViewerView(subTabID: subTab.id, path: path, content: content,
-                                   encoding: encoding, dirty: dirty, kind: kind,
-                                   controller: controller)
-            } else {
-                TextEditorView(subTabID: subTab.id, path: path, content: content,
-                               encoding: encoding, dirty: dirty, controller: controller)
+            VStack(spacing: 0) {
+                if controller.externalChangeBannerByTab.contains(subTab.id) {
+                    TreemuxInlineBanner(
+                        severity: .info,
+                        message: "This file changed on disk."
+                    ) {
+                        HStack(spacing: Spacing.p8) {
+                            Button(LocalizedStringKey("Reload")) {
+                                Task { await controller.reloadSubTabFromDisk(subTab.id) }
+                            }
+                            .buttonStyle(.treemux(.secondary, size: .compact))
+
+                            Button(LocalizedStringKey("Keep Mine")) {
+                                controller.dismissExternalChangeBanner(subTab.id)
+                            }
+                            .buttonStyle(.treemux(.ghost, size: .compact))
+                        }
+                    }
+                }
+                // Route renderable file types (Markdown, HTML, SVG) to DocumentViewerView;
+                // fall back to plain TextEditorView for everything else.
+                if let kind = RenderedDocumentPolicy.renderKind(forPath: path) {
+                    DocumentViewerView(subTabID: subTab.id, path: path, content: content,
+                                       encoding: encoding, dirty: dirty, kind: kind,
+                                       controller: controller)
+                } else {
+                    TextEditorView(subTabID: subTab.id, path: path, content: content,
+                                   encoding: encoding, dirty: dirty, controller: controller)
+                }
             }
         case .image(let path, let img):
             ImagePreviewView(path: path, image: img)

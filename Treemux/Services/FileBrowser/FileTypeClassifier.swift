@@ -2,6 +2,7 @@
 //  FileTypeClassifier.swift
 //  Treemux
 
+import CodeEditLanguages
 import Foundation
 
 enum FileViewKind: Equatable {
@@ -14,22 +15,29 @@ enum FileViewKind: Equatable {
 
 enum FileTypeClassifier {
     private static let textExts: Set<String> = [
-        "txt", "md", "markdown", "rst", "log",
-        "swift", "h", "m", "mm", "c", "cc", "cpp", "hpp", "rs", "go", "java", "kt", "py", "rb", "js", "jsx", "ts", "tsx", "css", "scss", "html", "xml", "json", "yaml", "yml", "toml", "ini", "conf", "sh", "zsh", "bash", "fish", "lua", "vim",
-        "gitignore", "gitattributes", "env", "dockerfile", "makefile",
-        "plist", "xcconfig", "pbxproj", "podspec",
-        "csv", "tsv", "sql"
+        "txt", "md", "markdown", "mdown", "mkd", "mdx", "rst", "log", "tex", "bib",
+        "swift", "h", "hh", "m", "mm", "c", "cc", "cpp", "cxx", "hpp", "hxx",
+        "rs", "go", "java", "kt", "kts", "scala", "cs", "fs", "dart", "zig",
+        "py", "pyi", "rb", "php", "pl", "pm", "r", "jl", "ex", "exs", "erl", "hs", "clj", "ml", "mli",
+        "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "graphql", "gql",
+        "css", "scss", "sass", "less", "html", "htm", "xhtml", "xml", "svg",
+        "json", "jsonc", "jsonl", "ndjson", "yaml", "yml", "toml", "ini", "conf", "config", "properties", "gradle",
+        "sh", "zsh", "bash", "fish", "lua", "vim",
+        "gitignore", "gitattributes", "editorconfig", "env", "dockerfile", "makefile",
+        "plist", "xcconfig", "pbxproj", "podspec", "lock",
+        "csv", "tsv", "sql", "diff", "patch", "mmd", "mermaid", "ipynb"
     ]
 
     private static let imageExts: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tiff", "svg", "ico"
+        "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "heif", "bmp", "tif", "tiff", "ico"
     ]
 
     private static let quickLookExts: Set<String> = [
         "pdf",
-        "mp4", "mov", "m4v", "avi", "mkv",
-        "mp3", "wav", "aiff", "m4a", "flac",
+        "mp4", "mov", "m4v", "avi", "mkv", "webm",
+        "mp3", "wav", "aiff", "m4a", "flac", "aac", "ogg", "opus",
         "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key",
+        "odt", "ods", "odp",
         "rtf", "rtfd"
     ]
 
@@ -39,8 +47,8 @@ enum FileTypeClassifier {
     static let sniffByteCount = 512
 
     private static let specialTextBasenames: Set<String> = [
-        "dockerfile", "makefile", "rakefile", "gemfile", "podfile",
-        "license", "readme", "changelog", "authors", "contributors"
+        "dockerfile", "makefile", "rakefile", "gemfile", "podfile", "brewfile", "procfile",
+        "license", "readme", "changelog", "authors", "contributors", "cmakelists.txt"
     ]
 
     static func classifyByName(_ filename: String) -> FileViewKind {
@@ -58,7 +66,7 @@ enum FileTypeClassifier {
         if imageExts.contains(ext) { return .image }
         if quickLookExts.contains(ext) { return .quickLook }
         // Defer to content sniffing for everything else, including unknown
-        // source-file extensions (.jl, .zig, .nim, ...) and files without
+        // source-file extensions (.nim, .v, ...) and files without
         // an extension. The caller reads a small prefix and calls
         // `classifyByContent` to decide text vs. binary.
         return .unknown
@@ -84,31 +92,80 @@ enum FileTypeClassifier {
         return (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)
     }
 
-    /// Returns a `SupportedLanguage` for the file at `path` based on its
-    /// extension, or `nil` for files we don't have a tree-sitter grammar for.
-    static func language(forPath path: String) -> SupportedLanguage? {
-        let ext = (path as NSString).pathExtension.lowercased()
-        switch ext {
-        case "swift": return .swift
-        case "js", "mjs", "cjs": return .javascript
-        case "ts": return .typescript
-        case "tsx", "jsx": return .tsx
-        case "py": return .python
-        case "go": return .go
-        case "rs": return .rust
-        case "json": return .json
-        case "yml", "yaml": return .yaml
-        case "md", "markdown": return .markdown
-        case "html", "htm": return .html
-        case "css", "scss", "less": return .css
-        case "sh", "bash", "zsh": return .bash
-        default: return nil
-        }
-    }
-}
+    /// Extra extension aliases not always listed on `CodeLanguage.allLanguages`
+    /// (e.g., `.mjs`/`.cjs`, `.kts`, `.mm`, `.svg`, `.mdx`, `.zsh`).
+    private static let extraExtensionMap: [String: CodeLanguage] = [
+        "mjs": .javascript,
+        "cjs": .javascript,
+        "mts": .typescript,
+        "cts": .typescript,
+        "jsx": .jsx,
+        "tsx": .tsx,
+        "md": .markdown,
+        "markdown": .markdown,
+        "mdown": .markdown,
+        "mkd": .markdown,
+        "mdx": .markdown,
+        "htm": .html,
+        "xhtml": .html,
+        "svg": .html,
+        "xml": .html,
+        "plist": .html,
+        "scss": .css,
+        "sass": .css,
+        "less": .css,
+        "zsh": .bash,
+        "sh": .bash,
+        "bash": .bash,
+        "fish": .bash,
+        "mm": .objc,
+        "m": .objc,
+        "hpp": .cpp,
+        "hxx": .cpp,
+        "hh": .cpp,
+        "cc": .cpp,
+        "cxx": .cpp,
+        "kts": .kotlin,
+        "pyi": .python,
+        "jsonc": .json,
+        "jsonl": .json,
+        "ndjson": .json,
+        "yml": .yaml,
+        "yaml": .yaml,
+        "rb": .ruby,
+        "rake": .ruby,
+        "gemspec": .ruby,
+        "podspec": .ruby
+    ]
 
-/// Subset of languages the in-app editor highlights via tree-sitter. Maps to
-/// `CodeLanguage` cases in the editor representable.
-enum SupportedLanguage: String {
-    case swift, javascript, typescript, tsx, python, go, rust, json, yaml, markdown, html, css, bash
+    /// Special case-insensitive basenames mapped to a tree-sitter grammar.
+    private static let specialBasenameLanguages: [String: CodeLanguage] = [
+        "dockerfile": .dockerfile,
+        "makefile": .bash,
+        "gemfile": .ruby,
+        "rakefile": .ruby,
+        "podfile": .ruby,
+        "brewfile": .ruby,
+        "vagrantfile": .ruby,
+        "go.mod": .goMod
+    ]
+
+    /// Resolves a `CodeLanguage` from `CodeEditLanguages` for the file at `path`
+    /// (plus an optional prefix buffer for shebang/modeline detection).
+    /// Returns `nil` when no tree-sitter grammar matches (`.default`).
+    static func codeLanguage(forPath path: String, contentPrefix: String? = nil) -> CodeLanguage? {
+        let lowerBasename = ((path as NSString).lastPathComponent).lowercased()
+        if let special = specialBasenameLanguages[lowerBasename] {
+            return special
+        }
+        let ext = ((path as NSString).pathExtension).lowercased()
+        if !ext.isEmpty, let alias = extraExtensionMap[ext] {
+            return alias
+        }
+        let detected = CodeLanguage.detectLanguageFrom(
+            url: URL(fileURLWithPath: path),
+            prefixBuffer: contentPrefix
+        )
+        return detected == .default ? nil : detected
+    }
 }

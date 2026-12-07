@@ -660,7 +660,7 @@ struct MarkdownRenderSyncState {
 /// for every code block of the document, every frame.
 @MainActor
 final class MarkdownRenderCache {
-    private var parsed: (source: String, content: MarkdownContent)?
+    private var parsed: (source: String, processed: ProcessedMarkdownDocument, content: MarkdownContent)?
     private var highlighter: (themeID: String, colors: [String: String], font: Font, value: MarkdownCodeSyntaxHighlighter)?
 
     #if DEBUG
@@ -671,20 +671,24 @@ final class MarkdownRenderCache {
     private(set) var debugParseCount = 0
     #endif
 
-    /// The parsed document, re-parsed only when `source` differs from the last
-    /// parse. The comparison is a byte compare of two strings that usually
-    /// share storage; the parse it avoids is far more expensive.
-    func content(for source: String) -> MarkdownContent {
+    /// The preprocessed + parsed document, re-parsed only when `source` differs
+    /// from the last parse.
+    func parsedDocument(for source: String) -> (processed: ProcessedMarkdownDocument, content: MarkdownContent) {
         if let parsed, parsed.source == source {
-            return parsed.content
+            return (parsed.processed, parsed.content)
         }
         #if DEBUG
         debugParseCount += 1
         Self.debugTotalParseCount += 1
         #endif
-        let content = MarkdownContent(source)
-        parsed = (source, content)
-        return content
+        let processed = MarkdownDocumentPreprocessor.process(source)
+        let content = MarkdownContent(processed.markdown)
+        parsed = (source, processed, content)
+        return (processed, content)
+    }
+
+    func content(for source: String) -> MarkdownContent {
+        parsedDocument(for: source).content
     }
 
     /// A code highlighter for the theme's capture colors. Returning the same
@@ -727,10 +731,13 @@ private final class MarkdownRenderSyncBox {
     }
 }
 
-/// Security-hardened markdown rendering surface (spec §6):
-/// - only `data:` images render (no remote fetch),
-/// - links limited to http/https/mailto and opened in the system browser,
-/// - code blocks highlighted via tree-sitter.
+/// Security-hardened markdown rendering surface:
+/// - renders `data:` and workspace-relative images (local or SSH) with zero remote fetch,
+/// - routes `http`/`https`/`mailto` links to the system browser and relative
+///   workspace links directly to sibling sub-tabs,
+/// - highlights code blocks via tree-sitter with copyable headers,
+/// - renders Mermaid diagrams and KaTeX display math offline,
+/// - renders collapsible YAML frontmatter and GitHub Alerts.
 struct RenderedMarkdownView: View {
     private static let topInset: CGFloat = 16
     private static let settlingDelayNanoseconds: UInt64 = 100_000_000
@@ -743,14 +750,29 @@ struct RenderedMarkdownView: View {
     @Environment(ThemeManager.self) private var theme
     let content: String
     let scrollSync: ScrollSync?
+    let documentPath: String?
+    let workspaceRoot: String?
+    let dataSource: (any FileBrowserDataSource)?
+    let onOpenWorkspaceFile: ((String) -> Void)?
     @State private var renderCache = MarkdownRenderCache()
     @State private var scrollPosition = ScrollPosition()
     @State private var syncBox: MarkdownRenderSyncBox
     @State private var consumerToken: ScrollSync.ConsumerToken
 
-    init(content: String, scrollSync: ScrollSync? = nil) {
+    init(
+        content: String,
+        scrollSync: ScrollSync? = nil,
+        documentPath: String? = nil,
+        workspaceRoot: String? = nil,
+        dataSource: (any FileBrowserDataSource)? = nil,
+        onOpenWorkspaceFile: ((String) -> Void)? = nil
+    ) {
         self.content = content
         self.scrollSync = scrollSync
+        self.documentPath = documentPath
+        self.workspaceRoot = workspaceRoot
+        self.dataSource = dataSource
+        self.onOpenWorkspaceFile = onOpenWorkspaceFile
         _syncBox = State(initialValue: MarkdownRenderSyncBox(
             documentRevision: scrollSync?.documentRevision ?? 0,
             lineCount: scrollSync?.lineCount ?? 0
@@ -763,28 +785,50 @@ struct RenderedMarkdownView: View {
         Self.debugBodyCount += 1
         #endif
         let activeTheme = theme.activeTheme
+        let parsed = renderCache.parsedDocument(for: content)
+        let imageProvider = WorkspaceMarkdownImageProvider(
+            documentPath: documentPath,
+            workspaceRoot: workspaceRoot,
+            dataSource: dataSource
+        )
+        let inlineImageProvider = WorkspaceMarkdownInlineImageProvider(
+            documentPath: documentPath,
+            workspaceRoot: workspaceRoot,
+            dataSource: dataSource
+        )
+        let codeHighlighter = renderCache.codeHighlighter(
+            for: activeTheme,
+            font: DesignFonts.dataBody
+        )
         return ScrollView {
             MarkdownThemeSurface(
                 themeID: activeTheme.id,
                 source: content,
                 documentRevision: scrollSync?.documentRevision
             ) {
-                Markdown(renderCache.content(for: content))
-                    .id(scrollSync?.documentRevision ?? 0)
-                    .markdownImageProvider(DataURIImageProvider())
-                    .markdownInlineImageProvider(DataURIInlineImageProvider())
-                    .markdownCodeSyntaxHighlighter(renderCache.codeHighlighter(
-                        for: activeTheme,
-                        font: DesignFonts.dataBody))
-                    .textSelection(.enabled)
-                    .padding(Self.topInset)
+                VStack(alignment: .leading, spacing: Spacing.p12) {
+                    if parsed.processed.hasFrontmatter {
+                        MarkdownFrontmatterCard(entries: parsed.processed.frontmatter)
+                    }
+                    Markdown(parsed.content)
+                        .id(scrollSync?.documentRevision ?? 0)
+                        .markdownImageProvider(imageProvider)
+                        .markdownInlineImageProvider(inlineImageProvider)
+                        .markdownCodeSyntaxHighlighter(codeHighlighter)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, Self.topInset)
+                .padding(.horizontal, Spacing.p24)
             }
             .equatable()
-            // Reading column: 760pt cap (incl. the 16pt insets), centered.
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            // Reading column: 960pt cap (incl. insets), centered on wide displays,
+            // full-width in Split mode.
+            .frame(maxWidth: 960, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .scrollPosition($scrollPosition)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             guard let scrollSync else { return }
             scrollSync.registerConsumer(consumerToken, for: .render)
@@ -870,11 +914,25 @@ struct RenderedMarkdownView: View {
         }
         .background(theme.paneBackground)
         .environment(\.openURL, OpenURLAction { url in
-            guard RenderedDocumentPolicy.isAllowedLinkScheme(url.scheme) else {
-                return .discarded // block javascript:/file:/custom schemes
+            if RenderedDocumentPolicy.isAllowedLinkScheme(url.scheme) {
+                NSWorkspace.shared.open(url)
+                return .handled
             }
-            NSWorkspace.shared.open(url)
-            return .handled
+            if let documentPath,
+               let workspaceRoot,
+               let onOpenWorkspaceFile,
+               (url.scheme == nil || url.scheme?.lowercased() == "file") {
+                let rawTarget = url.scheme == nil ? url.relativeString : url.path
+                if let resolved = HardenedWebContent.resolveRelativeWorkspacePath(
+                    rawTarget,
+                    relativeTo: documentPath,
+                    workspaceRoot: workspaceRoot
+                ) {
+                    onOpenWorkspaceFile(resolved)
+                    return .handled
+                }
+            }
+            return .discarded // block javascript:/unknown/out-of-workspace schemes
         })
     }
 
@@ -966,47 +1024,141 @@ private struct MarkdownThemeSurface<Content: View>: View, Equatable {
             .markdownTheme(treemuxMarkdownTheme)
     }
 
-    /// `.basic` plus the tokens that MarkdownUI cannot derive on its own:
-    /// surface-filled code blocks with horizontal scrolling, a hairline rule
-    /// for thematic breaks, a leading-rule blockquote and accent links.
-    /// (Qualified as `MarkdownUI.Theme`: the module-local `Theme` model shadows
-    /// the imported type in this file.)
+    /// Quiet Precision Markdown theme: crisp heading hierarchy, subtle inline
+    /// code badges, horizontally scrollable bordered tables, GitHub Alerts,
+    /// copyable code-block cards, and offline Mermaid/KaTeX blocks.
     private var treemuxMarkdownTheme: MarkdownUI.Theme {
         MarkdownUI.Theme.basic
             .text {
                 ForegroundColor(theme.textPrimary)
+                FontSize(14)
+            }
+            .code {
+                FontFamilyVariant(.monospaced)
+                FontSize(.em(0.88))
+                BackgroundColor(theme.controlColor)
+            }
+            .strong {
+                FontWeight(.semibold)
             }
             .link {
                 ForegroundColor(theme.accentColor)
             }
-            .codeBlock { configuration in
-                // The label's font is owned by the syntax highlighter
-                // (`MarkdownCodeSyntaxHighlighter.font`); `.font` here would be
-                // overridden by the explicit `Text` font on highlighted runs.
-                ScrollView(.horizontal, showsIndicators: false) {
+            .heading1 { configuration in
+                VStack(alignment: .leading, spacing: Spacing.p8) {
                     configuration.label
-                        .fixedSize(horizontal: false, vertical: true)
                         .relativeLineSpacing(.em(0.15))
-                        .padding(Spacing.p12)
+                        .markdownTextStyle {
+                            FontWeight(.semibold)
+                            FontSize(.em(1.75))
+                        }
+                    Rectangle()
+                        .fill(theme.hairlineColor)
+                        .frame(height: 1)
                 }
-                .background(
-                    theme.raisedColor,
-                    in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .strokeBorder(theme.hairlineColor, lineWidth: 1)
-                )
-                .markdownMargin(top: Spacing.p16, bottom: Spacing.p16)
+                .markdownMargin(top: Spacing.p24, bottom: Spacing.p16)
+            }
+            .heading2 { configuration in
+                VStack(alignment: .leading, spacing: Spacing.p4) {
+                    configuration.label
+                        .relativeLineSpacing(.em(0.15))
+                        .markdownTextStyle {
+                            FontWeight(.semibold)
+                            FontSize(.em(1.4))
+                        }
+                    Rectangle()
+                        .fill(theme.hairlineColor)
+                        .frame(height: 1)
+                }
+                .markdownMargin(top: Spacing.p20, bottom: Spacing.p12)
+            }
+            .heading3 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.15))
+                    .markdownTextStyle {
+                        FontWeight(.semibold)
+                        FontSize(.em(1.18))
+                    }
+                    .markdownMargin(top: Spacing.p16, bottom: Spacing.p8)
+            }
+            .heading4 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.15))
+                    .markdownTextStyle {
+                        FontWeight(.semibold)
+                        FontSize(.em(1.05))
+                    }
+                    .markdownMargin(top: Spacing.p16, bottom: Spacing.p8)
+            }
+            .heading5 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.15))
+                    .markdownTextStyle {
+                        FontWeight(.semibold)
+                        FontSize(.em(0.95))
+                    }
+                    .markdownMargin(top: Spacing.p12, bottom: Spacing.p4)
+            }
+            .heading6 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.15))
+                    .markdownTextStyle {
+                        FontWeight(.semibold)
+                        FontSize(.em(0.9))
+                        ForegroundColor(theme.textSecondary)
+                    }
+                    .markdownMargin(top: Spacing.p12, bottom: Spacing.p4)
+            }
+            .paragraph { configuration in
+                configuration.label
+                    .fixedSize(horizontal: false, vertical: true)
+                    .relativeLineSpacing(.em(0.28))
+                    .markdownMargin(top: 0, bottom: Spacing.p12)
+            }
+            .listItem { configuration in
+                configuration.label
+                    .markdownMargin(top: Spacing.p4)
+            }
+            .taskListMarker { configuration in
+                Image(systemName: configuration.isCompleted ? "checkmark.square.fill" : "square")
+                    .font(DesignFonts.glyph(13))
+                    .foregroundStyle(configuration.isCompleted ? theme.accentColor : theme.textMuted)
+                    .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
+            }
+            .codeBlock { configuration in
+                MarkdownCodeBlockCard(configuration: configuration)
+                    .markdownMargin(top: Spacing.p12, bottom: Spacing.p16)
             }
             .blockquote { configuration in
+                MarkdownBlockquoteCard(configuration: configuration)
+                    .markdownMargin(top: Spacing.p8, bottom: Spacing.p12)
+            }
+            .table { configuration in
                 configuration.label
-                    .padding(.leading, Spacing.p12)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(theme.hairlineColor)
-                            .frame(width: 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .markdownTableBorderStyle(.init(color: theme.hairlineColor))
+                    .markdownTableBackgroundStyle(
+                        .alternatingRows(theme.paneBackground, theme.raisedColor)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .strokeBorder(theme.hairlineColor, lineWidth: 1)
+                    )
+                    .markdownMargin(top: Spacing.p8, bottom: Spacing.p16)
+            }
+            .tableCell { configuration in
+                configuration.label
+                    .markdownTextStyle {
+                        if configuration.row == 0 {
+                            FontWeight(.semibold)
+                        }
+                        BackgroundColor(nil)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, Spacing.p8)
+                    .padding(.horizontal, Spacing.p12)
+                    .relativeLineSpacing(.em(0.2))
             }
             .thematicBreak {
                 Rectangle()
@@ -1014,6 +1166,224 @@ private struct MarkdownThemeSurface<Content: View>: View, Equatable {
                     .frame(height: 1)
                     .markdownMargin(top: Spacing.p16, bottom: Spacing.p16)
             }
+    }
+}
+
+/// Code block card with language badge + one-click copy, or delegates `mermaid`
+/// and `math`/`latex`/`tex` blocks to `MarkdownWebBlockView`.
+private struct MarkdownCodeBlockCard: View {
+    let configuration: CodeBlockConfiguration
+    @Environment(ThemeManager.self) private var theme
+    @State private var copied = false
+
+    private var normalizedLanguage: String {
+        (configuration.language ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map { String($0).lowercased() } ?? ""
+    }
+
+    var body: some View {
+        switch normalizedLanguage {
+        case "mermaid":
+            MarkdownWebBlockView(kind: .mermaid, source: configuration.content)
+        case "math", "latex", "tex":
+            MarkdownWebBlockView(kind: .math, source: configuration.content)
+        default:
+            codeCard
+        }
+    }
+
+    private var codeCard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Spacing.p8) {
+                Text(normalizedLanguage.isEmpty ? "text" : normalizedLanguage)
+                    .font(DesignFonts.dataMicro)
+                    .foregroundStyle(theme.textSecondary)
+                Spacer(minLength: 0)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(configuration.content, forType: .string)
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(1500))
+                        copied = false
+                    }
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(copied ? theme.successColor : theme.textSecondary)
+                }
+                .buttonStyle(.iconSmall)
+                .help(LocalizedStringKey("Copy Code"))
+            }
+            .padding(.horizontal, Spacing.p12)
+            .padding(.vertical, Spacing.p4)
+            .background(theme.raisedColor)
+            .hairline(.bottom)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                configuration.label
+                    .fixedSize(horizontal: false, vertical: true)
+                    .relativeLineSpacing(.em(0.2))
+                    .padding(Spacing.p12)
+            }
+        }
+        .background(
+            theme.raisedColor,
+            in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(theme.hairlineColor, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+}
+
+/// Renders standard blockquotes as a clean leading-bar quote, and upgrades
+/// GitHub Alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`)
+/// into semantic callout cards.
+private struct MarkdownBlockquoteCard: View {
+    let configuration: BlockConfiguration
+    @Environment(ThemeManager.self) private var theme
+
+    var body: some View {
+        if let alert = MarkdownDocumentPreprocessor.parseGitHubAlert(
+            fromBlockquoteMarkdown: configuration.content.renderMarkdown()
+        ) {
+            alertCard(kind: alert.kind, bodyMarkdown: alert.bodyMarkdown)
+        } else {
+            HStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                    .fill(theme.borderStrongColor)
+                    .frame(width: 3)
+                configuration.label
+                    .markdownTextStyle {
+                        ForegroundColor(theme.textSecondary)
+                    }
+                    .padding(.leading, Spacing.p12)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func alertCard(kind: MarkdownAlertKind, bodyMarkdown: String) -> some View {
+        let tint = alertTint(for: kind)
+        let container = alertContainer(for: kind)
+        return VStack(alignment: .leading, spacing: Spacing.p8) {
+            HStack(spacing: Spacing.p8) {
+                Image(systemName: kind.symbolName)
+                    .font(DesignFonts.glyph(13, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(LocalizedStringKey(kind.titleKey))
+                    .font(DesignFonts.callout.weight(.semibold))
+                    .foregroundStyle(tint)
+            }
+            if !bodyMarkdown.isEmpty {
+                Markdown(bodyMarkdown)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, Spacing.p12)
+        .padding(.horizontal, Spacing.p12)
+        .background(
+            container,
+            in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+        )
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(tint)
+                .frame(width: 3)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(theme.hairlineColor, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+
+    private func alertTint(for kind: MarkdownAlertKind) -> Color {
+        switch kind {
+        case .note, .important: return theme.accentColor
+        case .tip: return theme.successColor
+        case .warning: return theme.warningColor
+        case .caution: return theme.dangerColor
+        }
+    }
+
+    private func alertContainer(for kind: MarkdownAlertKind) -> Color {
+        switch kind {
+        case .note, .important: return theme.accentContainerColor
+        case .tip: return theme.successContainerColor
+        case .warning: return theme.warningContainerColor
+        case .caution: return theme.dangerContainerColor
+        }
+    }
+}
+
+/// Collapsible YAML frontmatter card rendered at the top of a Markdown preview.
+private struct MarkdownFrontmatterCard: View {
+    let entries: [MarkdownFrontmatterEntry]
+    @Environment(ThemeManager.self) private var theme
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack(spacing: Spacing.p8) {
+                    Image(systemName: "chevron.right")
+                        .font(DesignFonts.glyph(10, weight: .semibold))
+                        .foregroundStyle(theme.textMuted)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Text(LocalizedStringKey("Frontmatter"))
+                        .font(DesignFonts.caption.weight(.medium))
+                        .foregroundStyle(theme.textSecondary)
+                    Text("\(entries.count)")
+                        .font(DesignFonts.dataMicro)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textMuted)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Spacing.p12)
+                .padding(.vertical, Spacing.p8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: Spacing.p4) {
+                    ForEach(entries) { entry in
+                        HStack(alignment: .firstTextBaseline, spacing: Spacing.p12) {
+                            Text(entry.key)
+                                .font(DesignFonts.dataMeta)
+                                .foregroundStyle(theme.textSecondary)
+                                .frame(minWidth: 96, alignment: .leading)
+                            Text(entry.value)
+                                .font(DesignFonts.dataRow)
+                                .foregroundStyle(theme.textPrimary)
+                                .textSelection(.enabled)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                .padding(.horizontal, Spacing.p12)
+                .padding(.vertical, Spacing.p8)
+                .hairline(.top)
+            }
+        }
+        .background(
+            theme.raisedColor,
+            in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(theme.hairlineColor, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 }
 

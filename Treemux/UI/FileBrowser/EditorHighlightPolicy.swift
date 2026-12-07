@@ -15,10 +15,16 @@ enum EditorHighlightPolicy {
     /// never an on-disk `stat`.
     static let highlightSizeLimit: Int = 2 * 1024 * 1024
 
-    /// Highlight only when the path maps to a known language AND the in-memory
-    /// buffer is within the size limit.
-    static func shouldHighlight(path: String, byteCount: Int) -> Bool {
-        guard FileTypeClassifier.language(forPath: path) != nil else { return false }
+    /// Highlight only when the path (or optional shebang prefix) maps to a known
+    /// tree-sitter language AND the in-memory buffer is within the size limit.
+    static func shouldHighlight(
+        path: String,
+        byteCount: Int,
+        contentPrefix: String? = nil
+    ) -> Bool {
+        guard FileTypeClassifier.codeLanguage(forPath: path, contentPrefix: contentPrefix) != nil else {
+            return false
+        }
         return byteCount <= highlightSizeLimit
     }
 

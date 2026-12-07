@@ -21,7 +21,9 @@ final class FileTypeClassifierTests: XCTestCase {
         XCTAssertEqual(FileTypeClassifier.classifyByName("foo.JPG"), .image)
         XCTAssertEqual(FileTypeClassifier.classifyByName("anim.gif"), .image)
         XCTAssertEqual(FileTypeClassifier.classifyByName("photo.heic"), .image)
-        XCTAssertEqual(FileTypeClassifier.classifyByName("vector.svg"), .image)
+        XCTAssertEqual(FileTypeClassifier.classifyByName("modern.avif"), .image)
+        // SVG is XML text routed to DocumentViewerView (Source / Split / Render).
+        XCTAssertEqual(FileTypeClassifier.classifyByName("vector.svg"), .text)
     }
 
     func testQuickLookByExtension() {
@@ -36,11 +38,36 @@ final class FileTypeClassifierTests: XCTestCase {
     /// fast-path whitelist (Julia, Zig, Nim, ...) used to render as binary —
     /// they must now reach the content-sniff fallback.
     func testUnknownExtensionDefersToContentSniff() {
-        XCTAssertEqual(FileTypeClassifier.classifyByName("script.jl"), .unknown)
-        XCTAssertEqual(FileTypeClassifier.classifyByName("main.zig"), .unknown)
-        XCTAssertEqual(FileTypeClassifier.classifyByName("lib.nim"), .unknown)
+        XCTAssertEqual(FileTypeClassifier.classifyByName("script.nim"), .unknown)
+        XCTAssertEqual(FileTypeClassifier.classifyByName("lib.vlang"), .unknown)
         XCTAssertEqual(FileTypeClassifier.classifyByName("a.exe"), .unknown)
         XCTAssertEqual(FileTypeClassifier.classifyByName("noext"), .unknown)
+    }
+
+    // MARK: - Full tree-sitter language detection
+
+    func testFullTreeSitterLanguageCoverage() {
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/main.swift")?.id, .swift)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/app.cpp")?.id, .cpp)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/header.hpp")?.id, .cpp)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/Main.java")?.id, .java)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/build.gradle.kts")?.id, .kotlin)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/query.sql")?.id, .sql)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/Cargo.toml")?.id, .toml)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/Dockerfile")?.id, .dockerfile)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/Gemfile")?.id, .ruby)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/go.mod")?.id, .goMod)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/icon.svg")?.id, .html)
+        XCTAssertEqual(FileTypeClassifier.codeLanguage(forPath: "/r/docs.mdx")?.id, .markdown)
+        XCTAssertNil(FileTypeClassifier.codeLanguage(forPath: "/r/notes.unknownext"))
+    }
+
+    func testShebangLanguageDetection() {
+        let lang = FileTypeClassifier.codeLanguage(
+            forPath: "/r/myscript",
+            contentPrefix: "#!/usr/bin/env python3\nprint('hi')\n"
+        )
+        XCTAssertEqual(lang?.id, .python)
     }
 
     // MARK: - Content sniffing

@@ -52,6 +52,7 @@ targets:
           - Vendor
           - ghostty
           - terminfo
+          - Resources/WebPreview
     dependencies:
       - target: treemux-helper
         embed: false
@@ -73,6 +74,8 @@ targets:
           mkdir -p "$RESOURCE_ROOT/ghostty" "$RESOURCE_ROOT/terminfo"
           rsync -a "$SRCROOT/Treemux/ghostty/" "$RESOURCE_ROOT/ghostty/"
           rsync -a "$SRCROOT/Treemux/terminfo/" "$RESOURCE_ROOT/terminfo/"
+          mkdir -p "$RESOURCE_ROOT/WebPreview"
+          rsync -a "$SRCROOT/Treemux/Resources/WebPreview/" "$RESOURCE_ROOT/WebPreview/"
       # The session daemon ships inside the app bundle (Contents/Helpers) and
       # is spawned detached by the GUI on demand. It is rebuilt with the app
       # and signed with the same identity so notarisation covers it.

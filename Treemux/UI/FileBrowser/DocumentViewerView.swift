@@ -40,7 +40,7 @@ struct DebouncedDocumentUpdate: Equatable {
     }
 }
 
-/// Source / Split / Render container for renderable documents (Markdown, HTML).
+/// Source / Split / Render container for renderable documents (Markdown, HTML, SVG).
 /// Hosts a segmented mode picker and a debounced live-preview render side.
 struct DocumentViewerView: View {
     let subTabID: UUID
@@ -102,6 +102,7 @@ struct DocumentViewerView: View {
             modePicker
                 .hairline(.bottom)
             viewContent(for: mode)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         // Kick off the debounce timer whenever the outer content binding changes
         // (covers load / save / external reload — anything that republishes
@@ -215,9 +216,25 @@ struct DocumentViewerView: View {
     private func renderedSide(scrollSync: ScrollSync? = nil) -> some View {
         switch kind {
         case .markdown:
-            RenderedMarkdownView(content: debouncedContent, scrollSync: scrollSync)
+            RenderedMarkdownView(
+                content: debouncedContent,
+                scrollSync: scrollSync,
+                documentPath: path,
+                workspaceRoot: controller.rootPath,
+                dataSource: controller.dataSource,
+                onOpenWorkspaceFile: { targetPath in
+                    Task { await controller.openInTree(targetPath) }
+                }
+            )
         case .html:
-            HardenedWebView(html: debouncedContent)
+            HardenedWebView(
+                html: debouncedContent,
+                filePath: path,
+                workspaceRoot: controller.rootPath,
+                dataSource: controller.dataSource
+            )
+        case .svg:
+            SVGPreviewView(svg: debouncedContent)
         }
     }
 }

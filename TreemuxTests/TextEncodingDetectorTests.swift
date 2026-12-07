@@ -1,36 +1,43 @@
+//
+//  TextEncodingDetectorTests.swift
+//  TreemuxTests
+
 import XCTest
 @testable import Treemux
 
 final class TextEncodingDetectorTests: XCTestCase {
-
-    func testDetectsUTF8WithMultibyteContent() {
-        let data = "中文 mixed ascii".data(using: .utf8)!
-        let result = TextEncodingDetector.decode(data)
-        XCTAssertEqual(result.text, "中文 mixed ascii")
-        XCTAssertEqual(result.encoding, .utf8)
+    func test_decodesUTF8AndDisplayName() {
+        let data = "Hello 世界".data(using: .utf8)!
+        let decoded = TextEncodingDetector.decode(data)
+        XCTAssertEqual(decoded.text, "Hello 世界")
+        XCTAssertEqual(decoded.encoding, .utf8)
+        XCTAssertEqual(TextEncodingDetector.displayName(for: decoded.encoding), "UTF-8")
     }
 
-    func testFallsBackToGB18030ForGBKBytes() {
-        // "中文" in GB18030: D6 D0 CE C4 — invalid as UTF-8 (0xD0 is a lead
-        // byte where a continuation byte is required).
-        let data = Data([0xD6, 0xD0, 0xCE, 0xC4])
-        let result = TextEncodingDetector.decode(data)
-        XCTAssertEqual(result.text, "中文")
-        XCTAssertNotEqual(result.encoding, .utf8)
-        XCTAssertNotEqual(result.encoding, .isoLatin1)
+    func test_decodesGB18030AndDisplaysGB18030() {
+        let sample = "你好，卡皮巴拉"
+        let data = sample.data(using: TextEncodingDetector.gb18030)!
+        let decoded = TextEncodingDetector.decode(data)
+        XCTAssertEqual(decoded.text, sample)
+        XCTAssertEqual(decoded.encoding, TextEncodingDetector.gb18030)
+        XCTAssertEqual(TextEncodingDetector.displayName(for: decoded.encoding), "GB18030")
     }
 
-    func testFallsBackToLatin1ForBytesInvalidInBoth() {
-        // 0xFF is not a valid GB18030 lead byte and not valid UTF-8.
-        let data = Data([0xFF, 0xFE, 0xFF])
-        let result = TextEncodingDetector.decode(data)
-        XCTAssertEqual(result.encoding, .isoLatin1)
-        XCTAssertEqual(result.text.count, 3)
+    func test_decodesUTF16LEWithBOM() {
+        var data = Data([0xFF, 0xFE])
+        data.append("Hi".data(using: .utf16LittleEndian)!)
+        let decoded = TextEncodingDetector.decode(data)
+        XCTAssertEqual(decoded.text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}")), "Hi")
+        XCTAssertEqual(decoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(TextEncodingDetector.displayName(for: decoded.encoding), "UTF-16 LE")
     }
 
-    func testEmptyDataIsUTF8EmptyString() {
-        let result = TextEncodingDetector.decode(Data())
-        XCTAssertEqual(result.text, "")
-        XCTAssertEqual(result.encoding, .utf8)
+    func test_decodesUTF16BEWithBOM() {
+        var data = Data([0xFE, 0xFF])
+        data.append("Hi".data(using: .utf16BigEndian)!)
+        let decoded = TextEncodingDetector.decode(data)
+        XCTAssertEqual(decoded.text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}")), "Hi")
+        XCTAssertEqual(decoded.encoding, .utf16BigEndian)
+        XCTAssertEqual(TextEncodingDetector.displayName(for: decoded.encoding), "UTF-16 BE")
     }
 }

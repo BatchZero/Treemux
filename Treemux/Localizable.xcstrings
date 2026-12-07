@@ -41,6 +41,16 @@
         }
       }
     },
+    "%@ is reserved for %@ and cannot be reassigned.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已保留给「%@」，无法重新分配。"
+          }
+        }
+      }
+    },
     "%@ needs your attention": {
       "localizations": {
         "zh-Hans": {
@@ -87,6 +97,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "有 %d 个文件未保存更改。"
+          }
+        }
+      }
+    },
+    "%lld active terminals": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个活跃终端"
+          }
+        }
+      }
+    },
+    "%lld active, %lld in background server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个活跃，%lld 个在后台服务中"
           }
         }
       }
@@ -161,6 +191,16 @@
         }
       }
     },
+    "%lld terminals in background server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务中有 %lld 个存活终端"
+          }
+        }
+      }
+    },
     "(file does not exist)": {
       "localizations": {
         "zh-Hans": {
@@ -171,12 +211,32 @@
         }
       }
     },
+    "1 active terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个活跃终端"
+          }
+        }
+      }
+    },
     "1 file has unsaved changes.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "有 1 个文件未保存更改。"
+          }
+        }
+      }
+    },
+    "1 terminal in background server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务中有 1 个存活终端"
           }
         }
       }
@@ -277,6 +337,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "活跃会话：%lld"
+          }
+        }
+      }
+    },
+    "Active terminal session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活跃终端会话"
           }
         }
       }
@@ -628,6 +698,16 @@
         }
       }
     },
+    "App Switcher": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用切换器"
+          }
+        }
+      }
+    },
     "Appearance": {
       "localizations": {
         "zh-Hans": {
@@ -794,6 +874,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "已备份 ✓"
+          }
+        }
+      }
+    },
+    "Background server session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务终端会话"
           }
         }
       }
@@ -1028,6 +1118,16 @@
         }
       }
     },
+    "Browse files in the current workspace": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览当前工作区的文件"
+          }
+        }
+      }
+    },
     "Building": {
       "localizations": {
         "zh-Hans": {
@@ -1125,6 +1225,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "胶囊"
+          }
+        }
+      }
+    },
+    "Caution": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意"
           }
         }
       }
@@ -1443,6 +1554,16 @@
         }
       }
     },
+    "Command Palette…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令面板…"
+          }
+        }
+      }
+    },
     "Command finished": {
       "localizations": {
         "zh-Hans": {
@@ -1601,6 +1722,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制绝对路径"
+          }
+        }
+      }
+    },
+    "Copy Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制代码"
           }
         }
       }
@@ -2018,6 +2150,16 @@
         }
       }
     },
+    "Dismiss": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
     "Dismiss notification": {
       "localizations": {
         "zh-Hans": {
@@ -2220,6 +2362,16 @@
         }
       }
     },
+    "Emoji & Symbols": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表情与符号"
+          }
+        }
+      }
+    },
     "Empty directory": {
       "localizations": {
         "zh-Hans": {
@@ -2261,6 +2413,16 @@
         }
       }
     },
+    "Enter Full Screen": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进入全屏幕"
+          }
+        }
+      }
+    },
     "Enter Password": {
       "localizations": {
         "zh-Hans": {
@@ -2288,6 +2450,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "出错"
+          }
+        }
+      }
+    },
+    "Error in terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端发生错误"
           }
         }
       }
@@ -2423,6 +2595,17 @@
         }
       }
     },
+    "Fit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适应窗口"
+          }
+        }
+      }
+    },
     "Fixed command": {
       "extractionState": "manual",
       "localizations": {
@@ -2470,6 +2653,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "森林绿"
+          }
+        }
+      }
+    },
+    "Frontmatter": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档元数据"
           }
         }
       }
@@ -2694,6 +2888,17 @@
         }
       }
     },
+    "Important": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重要"
+          }
+        }
+      }
+    },
     "Increase Terminal Font Size": {
       "localizations": {
         "zh-Hans": {
@@ -2770,6 +2975,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "鸢尾紫"
+          }
+        }
+      }
+    },
+    "Keep Mine": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留我的修改"
           }
         }
       }
@@ -3024,6 +3240,16 @@
         }
       }
     },
+    "Lock Screen": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁定屏幕"
+          }
+        }
+      }
+    },
     "Magenta": {
       "localizations": {
         "zh-Hans": {
@@ -3170,6 +3396,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "修改时间："
+          }
+        }
+      }
+    },
+    "More Actions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多操作"
           }
         }
       }
@@ -3620,6 +3856,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "未请求"
+          }
+        }
+      }
+    },
+    "Note": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备注"
           }
         }
       }
@@ -4412,6 +4659,16 @@
         }
       }
     },
+    "Reassigned %@ from \"%@\" to \"%@\".": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %@ 从「%@」重新分配给「%@」。"
+          }
+        }
+      }
+    },
     "Recent": {
       "localizations": {
         "zh-Hans": {
@@ -4529,6 +4786,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新安装"
+          }
+        }
+      }
+    },
+    "Reload": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新加载"
           }
         }
       }
@@ -4770,6 +5038,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "将终端字号恢复为默认。"
+          }
+        }
+      }
+    },
+    "Restored %@ to \"%@\" and cleared \"%@\".": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %@ 恢复为「%@」，并清除了「%@」的快捷键。"
           }
         }
       }
@@ -5356,6 +5634,28 @@
         }
       }
     },
+    "Show Rendered": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示渲染结果"
+          }
+        }
+      }
+    },
+    "Show Source": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示源码"
+          }
+        }
+      }
+    },
     "Show Treemux": {
       "localizations": {
         "zh-Hans": {
@@ -5758,6 +6058,16 @@
         }
       }
     },
+    "Spotlight Search": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聚焦搜索"
+          }
+        }
+      }
+    },
     "Square": {
       "localizations": {
         "zh-Hans": {
@@ -5974,6 +6284,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "靶心"
+          }
+        }
+      }
+    },
+    "Task finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务已完成"
           }
         }
       }
@@ -6208,6 +6528,17 @@
         }
       }
     },
+    "This file changed on disk.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该文件已在磁盘上被修改。"
+          }
+        }
+      }
+    },
     "This project is no longer available.": {
       "localizations": {
         "zh-Hans": {
@@ -6274,6 +6605,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "微染色分层"
+          }
+        }
+      }
+    },
+    "Tip": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示"
           }
         }
       }
@@ -6668,6 +7010,16 @@
         }
       }
     },
+    "Waiting for your attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你处理"
+          }
+        }
+      }
+    },
     "Wand": {
       "localizations": {
         "zh-Hans": {
@@ -6694,6 +7046,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "护眼暖纸与深棕"
+          }
+        }
+      }
+    },
+    "Warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告"
           }
         }
       }
@@ -6778,6 +7141,28 @@
         }
       }
     },
+    "Zoom In": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大"
+          }
+        }
+      }
+    },
+    "Zoom Out": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩小"
+          }
+        }
+      }
+    },
     "Zoom Pane": {
       "localizations": {
         "zh-Hans": {
@@ -6850,6 +7235,26 @@
         }
       }
     },
+    "macOS Dock Hiding": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 程序坞自动隐藏"
+          }
+        }
+      }
+    },
+    "macOS Look Up": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 查询词典"
+          }
+        }
+      }
+    },
     "macOS Notification Permission": {
       "localizations": {
         "zh-Hans": {
@@ -6886,246 +7291,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "…以及另外 %d 个。"
-          }
-        }
-      }
-    },
-    "Dismiss": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭"
-          }
-        }
-      }
-    },
-    "Restored %@ to \"%@\" and cleared \"%@\".": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已将 %@ 恢复为「%@」，并清除了「%@」的快捷键。"
-          }
-        }
-      }
-    },
-    "Reassigned %@ from \"%@\" to \"%@\".": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已将 %@ 从「%@」重新分配给「%@」。"
-          }
-        }
-      }
-    },
-    "%@ is reserved for %@ and cannot be reassigned.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 已保留给「%@」，无法重新分配。"
-          }
-        }
-      }
-    },
-    "macOS Dock Hiding": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "macOS 程序坞自动隐藏"
-          }
-        }
-      }
-    },
-    "macOS Look Up": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "macOS 查询词典"
-          }
-        }
-      }
-    },
-    "Spotlight Search": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "聚焦搜索"
-          }
-        }
-      }
-    },
-    "App Switcher": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用切换器"
-          }
-        }
-      }
-    },
-    "Lock Screen": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "锁定屏幕"
-          }
-        }
-      }
-    },
-    "Emoji & Symbols": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "表情与符号"
-          }
-        }
-      }
-    },
-    "Enter Full Screen": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "进入全屏幕"
-          }
-        }
-      }
-    },
-    "Command Palette…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令面板…"
-          }
-        }
-      }
-    },
-    "More Actions": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更多操作"
-          }
-        }
-      }
-    },
-    "Browse files in the current workspace": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "浏览当前工作区的文件"
-          }
-        }
-      }
-    },
-    "%lld active terminals": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个活跃终端"
-          }
-        }
-      }
-    },
-    "%lld active, %lld in background server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个活跃，%lld 个在后台服务中"
-          }
-        }
-      }
-    },
-    "%lld terminals in background server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台服务中有 %lld 个存活终端"
-          }
-        }
-      }
-    },
-    "1 active terminal": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 个活跃终端"
-          }
-        }
-      }
-    },
-    "1 terminal in background server": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台服务中有 1 个存活终端"
-          }
-        }
-      }
-    },
-    "Active terminal session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活跃终端会话"
-          }
-        }
-      }
-    },
-    "Background server session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台服务终端会话"
-          }
-        }
-      }
-    },
-    "Error in terminal": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端发生错误"
-          }
-        }
-      }
-    },
-    "Task finished": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "任务已完成"
-          }
-        }
-      }
-    },
-    "Waiting for your attention": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待你处理"
           }
         }
       }

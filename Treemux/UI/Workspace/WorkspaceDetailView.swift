@@ -96,6 +96,10 @@ struct WorkspaceTabContainerView: View {
                     }
                 }
                 .id(tabID)
+                // Keep the tab-bar indicator spring animation confined to the bar;
+                // terminal Metal surfaces and WKWebView hosts must switch in 0 ms
+                // without an opacity crossfade that can blank WKWebView compositing.
+                .transaction { $0.animation = nil }
             } else {
                 EmptyTabStateView {
                     workspace.createTab()

@@ -80,9 +80,22 @@ final class FileBrowserTabController {
         didSet {
             if oldValue != activeSubTabID {
                 visibleRowsCache = nil
+                syncActiveFileWatcher()
             }
         }
     }
+    /// Sub-tabs whose on-disk file changed externally while the buffer had
+    /// unsaved edits; drives a non-destructive reload/keep banner in the viewer.
+    private(set) var externalChangeBannerByTab: Set<UUID> = []
+
+    /// Disk metadata snapshot captured on load/save to detect external edits.
+    struct FileDiskFingerprint: Equatable {
+        let sizeBytes: Int64
+        let modifiedAt: Date?
+    }
+    @ObservationIgnored private var diskFingerprintByTab: [UUID: FileDiskFingerprint] = [:]
+    @ObservationIgnored private var fileChangeMonitor: ActiveFileChangeMonitor?
+    @ObservationIgnored private var isCheckingExternalChange = false
     private(set) var loadingPaths: Set<String> = []
     private(set) var loadError: LoadError?
     private(set) var symlinkErrorsByPath: [String: String] = [:] {
@@ -384,6 +397,7 @@ final class FileBrowserTabController {
             PerfSignpost.event("tree-generation-bump")
             treeContentGeneration &+= 1
             await refreshGitStatus()
+            await checkActiveFileExternalChange()
         } catch {
             guard treeLoadGeneration == generation else { return }
             let mapped = mapError(error)
@@ -1197,9 +1211,12 @@ final class FileBrowserTabController {
             // so any live (unsaved) buffer for the old file must not leak into
             // the new one.
             liveBufferByTab[subTabs[previewIdx].id] = nil
+            diskFingerprintByTab[subTabs[previewIdx].id] = nil
+            externalChangeBannerByTab.remove(subTabs[previewIdx].id)
             subTabs[previewIdx].path = path
             subTabs[previewIdx].openFile = .empty
             activeSubTabID = subTabs[previewIdx].id
+            syncActiveFileWatcher()
             await loadActiveTab()
             onPersistableStateChanged?()
             return
@@ -1246,7 +1263,10 @@ final class FileBrowserTabController {
         onPersistableStateChanged?()
         // Schedule a diff refresh for the new active file. Fire-and-forget so
         // synchronous UI handlers calling `activateSubTab` don't have to await.
-        Task { await self.refreshDiffForActive() }
+        Task {
+            await self.refreshDiffForActive()
+            await self.checkActiveFileExternalChange()
+        }
     }
 
     /// Unconditionally close the sub-tab with the given id. Bypasses any dirty
@@ -1257,6 +1277,8 @@ final class FileBrowserTabController {
         let wasActive = (activeSubTabID == id)
         liveBufferByTab[id] = nil
         pendingLargeFileMeta[id] = nil
+        diskFingerprintByTab[id] = nil
+        externalChangeBannerByTab.remove(id)
         subTabs.remove(at: idx)
         let index = wordIndex
         Task { await index.remove(bufferID: id) }
@@ -1404,11 +1426,11 @@ final class FileBrowserTabController {
         let kind = FileTypeClassifier.classifyByName(path)
         switch kind {
         case .text:
-            await loadText(path: path, subTabID: subTabID)
+            await loadText(path: path, meta: meta, subTabID: subTabID)
         case .image:
-            await loadImage(path: path, subTabID: subTabID)
+            await loadImage(path: path, meta: meta, subTabID: subTabID)
         case .quickLook:
-            await loadQuickLook(path: path, subTabID: subTabID)
+            await loadQuickLook(path: path, meta: meta, subTabID: subTabID)
         case .binary:
             setOpenFile(forSubTab: subTabID, expectingPath: path,
                         .binary(path: path, metadata: meta))
@@ -1418,7 +1440,7 @@ final class FileBrowserTabController {
         }
     }
 
-    private func loadText(path: String, subTabID: UUID) async {
+    private func loadText(path: String, meta: FileMetadata? = nil, subTabID: UUID) async {
         setOpenFile(forSubTab: subTabID, expectingPath: path,
                     .loadingContent(path: path))
         do {
@@ -1426,6 +1448,13 @@ final class FileBrowserTabController {
             let decoded = await Task.detached(priority: .userInitiated) {
                 TextEncodingDetector.decode(data)
             }.value
+            if let meta {
+                diskFingerprintByTab[subTabID] = FileDiskFingerprint(
+                    sizeBytes: meta.sizeBytes,
+                    modifiedAt: meta.modifiedAt
+                )
+            }
+            externalChangeBannerByTab.remove(subTabID)
             setOpenFile(forSubTab: subTabID, expectingPath: path,
                         .text(path: path, content: decoded.text, encoding: decoded.encoding, dirty: false))
         } catch FileBrowserError.fileTooLarge(_, let size, _) {
@@ -1437,7 +1466,7 @@ final class FileBrowserTabController {
         }
     }
 
-    private func loadImage(path: String, subTabID: UUID) async {
+    private func loadImage(path: String, meta: FileMetadata? = nil, subTabID: UUID) async {
         setOpenFile(forSubTab: subTabID, expectingPath: path,
                     .loadingContent(path: path))
         do {
@@ -1447,6 +1476,13 @@ final class FileBrowserTabController {
             }.value
             if let decoded {
                 let img = NSImage(cgImage: decoded.cgImage, size: decoded.pixelSize)
+                if let meta {
+                    diskFingerprintByTab[subTabID] = FileDiskFingerprint(
+                        sizeBytes: meta.sizeBytes,
+                        modifiedAt: meta.modifiedAt
+                    )
+                }
+                externalChangeBannerByTab.remove(subTabID)
                 setOpenFile(forSubTab: subTabID, expectingPath: path,
                             .image(path: path, image: img))
             } else {
@@ -1459,11 +1495,18 @@ final class FileBrowserTabController {
         }
     }
 
-    private func loadQuickLook(path: String, subTabID: UUID) async {
+    private func loadQuickLook(path: String, meta: FileMetadata? = nil, subTabID: UUID) async {
         setOpenFile(forSubTab: subTabID, expectingPath: path,
                     .loadingContent(path: path))
         do {
             let url = try await dataSource.downloadForQuickLook(path) { _ in }
+            if let meta {
+                diskFingerprintByTab[subTabID] = FileDiskFingerprint(
+                    sizeBytes: meta.sizeBytes,
+                    modifiedAt: meta.modifiedAt
+                )
+            }
+            externalChangeBannerByTab.remove(subTabID)
             setOpenFile(forSubTab: subTabID, expectingPath: path,
                         .quickLook(path: path, localFileURL: url))
         } catch {
@@ -1477,7 +1520,7 @@ final class FileBrowserTabController {
             let preview = try await dataSource.readPrefix(path, maxBytes: FileTypeClassifier.sniffByteCount)
             switch FileTypeClassifier.classifyByContent(preview) {
             case .text:
-                await loadText(path: path, subTabID: subTabID)
+                await loadText(path: path, meta: meta, subTabID: subTabID)
             default:
                 setOpenFile(forSubTab: subTabID, expectingPath: path,
                             .binary(path: path, metadata: meta))
@@ -1485,6 +1528,135 @@ final class FileBrowserTabController {
         } catch {
             setOpenFile(forSubTab: subTabID, expectingPath: path,
                         .binary(path: path, metadata: meta))
+        }
+    }
+
+    // MARK: - External file change auto-refresh
+
+    private func syncActiveFileWatcher() {
+        guard dataSource is LocalFileBrowserDataSource else {
+            fileChangeMonitor?.stop()
+            return
+        }
+        guard let activePath = activeSubTab?.path else {
+            fileChangeMonitor?.stop()
+            return
+        }
+        if fileChangeMonitor == nil {
+            fileChangeMonitor = ActiveFileChangeMonitor { [weak self] in
+                guard let self else { return }
+                Task { await self.checkActiveFileExternalChange() }
+            }
+        }
+        fileChangeMonitor?.watch(path: activePath)
+    }
+
+    /// Checks whether the active sub-tab's file changed on disk (e.g., modified
+    /// by an AI coding agent in the terminal). Clean buffers reload silently
+    /// without flashing a loading spinner; dirty buffers surface a non-destructive
+    /// reload/keep banner so user edits are never overwritten.
+    func checkActiveFileExternalChange() async {
+        guard !isCheckingExternalChange, let tab = activeSubTab else { return }
+        let id = tab.id
+        let path = tab.path
+        switch tab.openFile {
+        case .text, .image:
+            break
+        default:
+            return
+        }
+        isCheckingExternalChange = true
+        defer { isCheckingExternalChange = false }
+
+        guard let meta = try? await dataSource.fileMetadata(path) else { return }
+        // Guard against the tab having been switched or repurposed during the await.
+        guard let latestTab = subTabs.first(where: { $0.id == id }),
+              latestTab.path == path else { return }
+
+        let latestFingerprint = FileDiskFingerprint(
+            sizeBytes: meta.sizeBytes,
+            modifiedAt: meta.modifiedAt
+        )
+        if let previous = diskFingerprintByTab[id], previous == latestFingerprint {
+            return
+        }
+
+        switch latestTab.openFile {
+        case .text(_, let openedContent, _, let dirty):
+            if dirty {
+                externalChangeBannerByTab.insert(id)
+                return
+            }
+            guard meta.sizeBytes <= Self.largeFileThreshold else {
+                diskFingerprintByTab[id] = latestFingerprint
+                return
+            }
+            guard let data = try? await dataSource.readFile(path, maxBytes: Self.textReadLimit) else {
+                return
+            }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                TextEncodingDetector.decode(data)
+            }.value
+            guard let stillTab = subTabs.first(where: { $0.id == id }),
+                  stillTab.path == path,
+                  case .text(_, _, _, false) = stillTab.openFile else { return }
+            diskFingerprintByTab[id] = latestFingerprint
+            if decoded.text != openedContent {
+                setOpenFile(
+                    forSubTab: id,
+                    expectingPath: path,
+                    .text(path: path, content: decoded.text, encoding: decoded.encoding, dirty: false)
+                )
+                Task { [weak self] in
+                    await self?.refreshDiffForActive()
+                    await self?.refreshGitStatus()
+                }
+            }
+        case .image:
+            guard let data = try? await dataSource.readFile(path, maxBytes: Int(Self.quickLookOnlyThreshold)) else {
+                return
+            }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                DownsampledImageDecoder.decode(data)
+            }.value
+            guard let decoded,
+                  let stillTab = subTabs.first(where: { $0.id == id }),
+                  stillTab.path == path else { return }
+            diskFingerprintByTab[id] = latestFingerprint
+            let img = NSImage(cgImage: decoded.cgImage, size: decoded.pixelSize)
+            setOpenFile(forSubTab: id, expectingPath: path, .image(path: path, image: img))
+        default:
+            break
+        }
+    }
+
+    /// Discards unsaved local edits in `id` and reloads the latest disk content.
+    func reloadSubTabFromDisk(_ id: UUID) async {
+        guard let tab = subTabs.first(where: { $0.id == id }) else { return }
+        let path = tab.path
+        liveBufferByTab[id] = nil
+        externalChangeBannerByTab.remove(id)
+        if let meta = try? await dataSource.fileMetadata(path) {
+            await loadText(path: path, meta: meta, subTabID: id)
+        } else {
+            await loadText(path: path, subTabID: id)
+        }
+        await refreshDiffForActive()
+    }
+
+    /// Dismisses the external-change banner for `id`, keeping the user's unsaved
+    /// buffer and advancing the baseline fingerprint to the current disk version.
+    func dismissExternalChangeBanner(_ id: UUID) {
+        externalChangeBannerByTab.remove(id)
+        guard let tab = subTabs.first(where: { $0.id == id }) else { return }
+        let path = tab.path
+        Task { [weak self] in
+            guard let self,
+                  let meta = try? await self.dataSource.fileMetadata(path) else { return }
+            self.diskFingerprintByTab[id] = FileDiskFingerprint(
+                sizeBytes: meta.sizeBytes,
+                modifiedAt: meta.modifiedAt
+            )
         }
     }
 
@@ -1559,6 +1731,13 @@ final class FileBrowserTabController {
             content.data(using: encoding) ?? Data()
         }.value
         try await dataSource.writeFile(path, data: data)
+        if let meta = try? await dataSource.fileMetadata(path) {
+            diskFingerprintByTab[id] = FileDiskFingerprint(
+                sizeBytes: meta.sizeBytes,
+                modifiedAt: meta.modifiedAt
+            )
+        }
+        externalChangeBannerByTab.remove(id)
         // The write above suspends this task; the user can keep typing while
         // it's in flight, which advances `liveBufferByTab[id]` past `content`.
         // Only treat the buffer as "saved" (clear it + drop dirty) if it still

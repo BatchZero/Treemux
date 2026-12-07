@@ -39,7 +39,7 @@ struct TextEditorView: View {
     }
 
     private var isMarkdown: Bool {
-        FileTypeClassifier.language(forPath: path) == .markdown
+        FileTypeClassifier.codeLanguage(forPath: path)?.id == .markdown
     }
 
     var body: some View {
@@ -92,11 +92,7 @@ struct TextEditorView: View {
     }
 
     private var encodingDisplay: String {
-        switch encoding {
-        case .utf8: return "UTF-8"
-        case .isoLatin1: return "Latin-1"
-        default: return String(localized: "Encoding", bundle: L10n.bundle)
-        }
+        TextEncodingDetector.displayName(for: encoding)
     }
 }
 
@@ -129,6 +125,7 @@ private struct CodeEditorRepresentable: View {
     /// O(n) in the buffer length, and `language` used to recompute it on every
     /// render (i.e. on every keystroke), which is the exact per-key overhead
     /// Task 7 removes.
+    private let resolvedLanguage: CodeLanguage
     private let highlightEligible: Bool
     private let usesMarkdownProvider: Bool
     /// Persisted across view updates so we can push fresh hunks into the
@@ -168,9 +165,10 @@ private struct CodeEditorRepresentable: View {
         self.completionIconColor = completionIconColor
         self.scrollSync = scrollSync
         self.onChange = onChange
-        let highlightEligible = EditorHighlightPolicy.shouldHighlight(
-            path: path, byteCount: content.utf8.count
-        )
+        let prefix = String(content.prefix(512))
+        let detected = FileTypeClassifier.codeLanguage(forPath: path, contentPrefix: prefix)
+        let highlightEligible = detected != nil && content.utf8.count <= EditorHighlightPolicy.highlightSizeLimit
+        self.resolvedLanguage = highlightEligible ? (detected ?? .default) : .default
         self.highlightEligible = highlightEligible
         self.usesMarkdownProvider = EditorHighlightPolicy.shouldUseMarkdownProvider(
             isMarkdown: isMarkdown,
@@ -255,26 +253,7 @@ private struct CodeEditorRepresentable: View {
     // MARK: - Language / size guard
 
     private var language: CodeLanguage {
-        // `highlightEligible` was computed once in `init` — see its doc comment.
-        guard highlightEligible,
-              let lang = FileTypeClassifier.language(forPath: path) else {
-            return .default
-        }
-        switch lang {
-        case .swift: return .swift
-        case .javascript: return .javascript
-        case .typescript: return .typescript
-        case .tsx: return .tsx
-        case .python: return .python
-        case .go: return .go
-        case .rust: return .rust
-        case .json: return .json
-        case .yaml: return .yaml
-        case .markdown: return .markdown
-        case .html: return .html
-        case .css: return .css
-        case .bash: return .bash
-        }
+        resolvedLanguage
     }
 
     // MARK: - Editor configuration
