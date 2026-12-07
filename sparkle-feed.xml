@@ -3,6 +3,45 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.34</title>
+            <pubDate>Mon, 07 Dec 2026 12:37:40 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.34/Treemux-0.0.34.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.34</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>34</sparkle:version>
+            <sparkle:shortVersionString>0.0.34</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.34
+
+- DMG: `Treemux-0.0.34.dmg`
+- Previous release: `v0.0.33`
+
+## Included Commits
+
+- `96720f9` perf(filebrowser,sftp): streaming SSH/SFTP transfer, WebPreview cache, O(log T) highlight, and tree prefetch reuse (Phase 4)
+- `ec8fb40` feat(terminal): support Cmd+V image paste and macOS Option-as-Alt
+- `7da1945` Merge branch 'fix/split-divider-hover-cursor'
+- `7dbe2f3` fix(pane): hide split/move header icons when zoomed and unzoom on notification jump
+- `a26577a` fix(splits): show resize cursor immediately on split divider hover
+- `8ac2e38` perf(ui): eliminate sidebar double-render, focus-switch tab bar invalidation, and detached window jank (Phase 3)
+- `0084b48` fix(activity): fix breathing/pulse badge animations and remote relay status sync
+- `fe9ab53` fix(daemon): preserve narrow pane dimensions and remote relay environment
+- `7dde1c5` fix(sidebar): persist collapsed state for workspaces with worktrees
+- `7309745` feat(ui): add Rex-style top-left drag affordance to pane headers
+- `5e0680f` perf(phase2): optimize daemon PTY/replay hotpath, eliminate idle wakeups, and fix IPC/concurrency bugs
+- `18287a9` fix(ui): anchor agent notification banner at top-right window corner
+- `5c115e0` fix(ui): ignore top titlebar safe area on agent notification banner overlay
+- `c806ce7` fix(tabs): show close button when only one tab is open
+- `d3479eb` perf(phase1): remove dead code, startup PID polling, and unused Ghostty status pipeline
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.33...v0.0.34
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.34/Treemux-0.0.34.app.zip" length="35441910" type="application/octet-stream" sparkle:edSignature="UBB95ROZbgh++Eqfxh7loaGSroe2qZAcLD9sJ7D+zMAZZ4JIkMc7azZmS1muVQWbompZVog9t1lVv8rLIN6TAA=="/>
+        </item>
+        <item>
             <title>0.0.33</title>
             <pubDate>Mon, 07 Dec 2026 10:40:27 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.33/Treemux-0.0.33.dmg</link>

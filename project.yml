@@ -38,8 +38,8 @@ settings:
     # "Read-only file system" noise). Release builds were never affected.
     # A scheme's "Gather coverage data" still overrides this when needed.
     ENABLE_CODE_COVERAGE: "NO"
-    MARKETING_VERSION: "0.0.33"
-    CURRENT_PROJECT_VERSION: "33"
+    MARKETING_VERSION: "0.0.34"
+    CURRENT_PROJECT_VERSION: "34"
 
 targets:
   Treemux:
