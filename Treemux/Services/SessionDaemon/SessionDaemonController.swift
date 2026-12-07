@@ -76,16 +76,29 @@ final class SessionDaemonController {
         return serverVersion != bundledVersion
     }
 
+    private struct InFlightConnect {
+        let id: UUID
+        let task: Task<Bool, Never>
+        let launchIfNeeded: Bool
+    }
+
     @ObservationIgnored private var client: DaemonControlClient?
     @ObservationIgnored private var stateDirectory: URL
     @ObservationIgnored private var clientVersion: String
+    /// Escape hatch allowing isolated unit-test instances pointed at a temporary
+    /// state directory to exercise real daemon connection paths without touching
+    /// the user's live daemon.
+    @ObservationIgnored private let allowUnderTests: Bool
     @ObservationIgnored private var panesByDaemonID: [UUID: WeakPaneBox] = [:]
-    @ObservationIgnored private var connectTask: Task<Bool, Never>?
+    @ObservationIgnored private var inFlightConnect: InFlightConnect?
     @ObservationIgnored private var controlReconnectTask: Task<Void, Never>?
     @ObservationIgnored private var idleUpgradeTask: Task<Void, Never>?
     @ObservationIgnored private var intentionalDisconnect = false
     /// Prevents repeated upgrade loops against the same daemon PID.
     @ObservationIgnored private var lastUpgradeAttemptedPID: Int32?
+    /// Number of `connectWithLaunch` attempts started (used by unit tests to
+    /// assert single-flight coalescing across concurrent `ensureConnected` calls).
+    @ObservationIgnored private(set) var connectAttemptCount = 0
     /// Stable identifier of this GUI control client for layout broadcast deduplication.
     let clientID = UUID().uuidString
 
@@ -120,9 +133,22 @@ final class SessionDaemonController {
     /// stand-in; production resolves the bundled executable).
     @ObservationIgnored var helperPathProvider: () -> String? = { DaemonLauncher.helperExecutablePath() }
 
+    private var isBlockedByTestEnvironment: Bool {
+        !allowUnderTests && DaemonLauncher.isRunningUnderTests
+    }
+
     private init() {
         stateDirectory = treemuxStateDirectoryURL()
         clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        allowUnderTests = false
+    }
+
+    /// Creates an isolated controller for unit tests targeting a temporary
+    /// `stateDirectory`. Production code always uses `SessionDaemonController.shared`.
+    init(stateDirectory: URL, clientVersion: String = "test", allowUnderTests: Bool = true) {
+        self.stateDirectory = stateDirectory
+        self.clientVersion = clientVersion
+        self.allowUnderTests = allowUnderTests
     }
 
     // MARK: - Configuration
@@ -139,7 +165,8 @@ final class SessionDaemonController {
             controlReconnectTask = nil
             idleUpgradeTask?.cancel()
             idleUpgradeTask = nil
-            connectTask?.cancel()
+            inFlightConnect?.task.cancel()
+            inFlightConnect = nil
             client?.close()
             client = nil
             isAvailable = false
@@ -162,31 +189,50 @@ final class SessionDaemonController {
 
     /// `launchIfNeeded: false` never starts a daemon; the caller only wants the
     /// sessions of one that is already running.
+    ///
+    /// Coalesces all concurrent callers onto a single in-flight connection so
+    /// launch-time `terminateLeakedDaemonSessions()` (`launchIfNeeded: false`)
+    /// and initial `ShellSession.start()` (`launchIfNeeded: true`) can never
+    /// race and overwrite `self.client` mid-handshake.
     @discardableResult
     func ensureConnected(launchIfNeeded: Bool = true, refreshIfStale: Bool = true) async -> Bool {
-        guard configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return false }
-        if let client, client.isConnected {
-            if refreshIfStale, Date().timeIntervalSince(lastRefreshAt) > 2 {
-                await refreshSessions()
+        while true {
+            guard configuration.enabled, !isBlockedByTestEnvironment else { return false }
+            if let client, client.isConnected {
+                if refreshIfStale, Date().timeIntervalSince(lastRefreshAt) > 2 {
+                    await refreshSessions()
+                }
+                return self.client?.isConnected ?? false
             }
-            return true
+            if let existing = inFlightConnect {
+                let ok = await existing.task.value
+                if ok {
+                    if refreshIfStale, Date().timeIntervalSince(lastRefreshAt) > 2 {
+                        await refreshSessions()
+                    }
+                    return self.client?.isConnected ?? false
+                }
+                // A probe-only connect (`launchIfNeeded: false`) failed because
+                // no daemon is running; retry once with launching allowed.
+                if launchIfNeeded && !existing.launchIfNeeded {
+                    continue
+                }
+                return false
+            }
+            let attemptID = UUID()
+            let allowLaunch = launchIfNeeded
+            let task = Task<Bool, Never> { [weak self] in
+                guard let self else { return false }
+                defer {
+                    if self.inFlightConnect?.id == attemptID {
+                        self.inFlightConnect = nil
+                    }
+                }
+                return await self.connectWithLaunch(launchIfNeeded: allowLaunch)
+            }
+            inFlightConnect = InFlightConnect(id: attemptID, task: task, launchIfNeeded: allowLaunch)
+            return await task.value
         }
-        if let connectTask { return await connectTask.value }
-        if !launchIfNeeded {
-            let dir = stateDirectory
-            let running = await Task.detached(priority: .userInitiated) {
-                DaemonLauncher.isDaemonRunning(stateDirectory: dir)
-            }.value
-            if !running { return false }
-        }
-        let task = Task<Bool, Never> { [weak self] in
-            guard let self else { return false }
-            return await self.connectWithLaunch()
-        }
-        connectTask = task
-        let result = await task.value
-        connectTask = nil
-        return result
     }
 
     /// Starts the daemon if it is not currently running and connects to it.
@@ -239,6 +285,8 @@ final class SessionDaemonController {
             intentionalDisconnect = true
             controlReconnectTask?.cancel()
             controlReconnectTask = nil
+            inFlightConnect?.task.cancel()
+            inFlightConnect = nil
             currentClient.close()
             self.client = nil
             isAvailable = false
@@ -283,46 +331,74 @@ final class SessionDaemonController {
         return await ensureConnected(launchIfNeeded: true)
     }
 
-    private func connectWithLaunch() async -> Bool {
+    private func connectWithLaunch(launchIfNeeded: Bool) async -> Bool {
+        connectAttemptCount += 1
         let socketPath = DaemonPaths.socketURL(stateDirectory: stateDirectory).path
         let client = DaemonControlClient(socketPath: socketPath, clientVersion: clientVersion)
-        client.onEvent = { [weak self] event in self?.handleEvent(event) }
-        client.onDisconnect = { [weak self] in self?.handleControlDisconnect() }
-        client.onSessions = { [weak self] sessions in
-            self?.lastRefreshAt = Date()
-            self?.applySessions(sessions)
+        client.onEvent = { [weak self, weak client] event in
+            guard let self, let client, self.client === client else { return }
+            self.handleEvent(event)
         }
-        client.onLayoutState = { [weak self] snapshot in
-            self?.handleServerLayoutBroadcast(snapshot)
+        client.onDisconnect = { [weak self, weak client] in
+            guard let self, let client, self.client === client else { return }
+            self.handleControlDisconnect()
         }
-        client.onOpenRequest = { [weak self] request in
-            self?.onOpenRequest?(request)
+        client.onSessions = { [weak self, weak client] sessions in
+            guard let self, let client, self.client === client else { return }
+            self.lastRefreshAt = Date()
+            self.applySessions(sessions)
         }
+        client.onLayoutState = { [weak self, weak client] snapshot in
+            guard let self, let client, self.client === client else { return }
+            self.handleServerLayoutBroadcast(snapshot)
+        }
+        client.onOpenRequest = { [weak self, weak client] request in
+            guard let self, let client, self.client === client else { return }
+            self.onOpenRequest?(request)
+        }
+        self.client?.close()
         self.client = client
 
         do {
             try await client.connect()
         } catch {
+            guard self.client === client, configuration.enabled, !Task.isCancelled else {
+                client.close()
+                return false
+            }
+            guard launchIfNeeded else {
+                client.close()
+                self.client = nil
+                return false
+            }
             // Not running: stage binary and launch detached off the main actor.
             let dir = stateDirectory
             let idleMinutes = configuration.idleMinutes
             let logMiB = configuration.logMiB
             let version = clientVersion
+            let helperOverride = helperPathProvider()
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try DaemonLauncher.spawnServer(
                         stateDirectory: dir,
                         idleMinutes: idleMinutes,
                         logMiB: logMiB,
-                        clientVersion: version
+                        clientVersion: version,
+                        bundledHelperPath: helperOverride
                     )
                 }.value
             } catch {
-                lastError = "Unable to start the session daemon: \(error.localizedDescription)"
                 client.close()
-                self.client = nil
-                isAvailable = false
-                onStatusChanged?()
+                if self.client === client {
+                    lastError = "Unable to start the session daemon: \(error.localizedDescription)"
+                    self.client = nil
+                    isAvailable = false
+                    onStatusChanged?()
+                }
+                return false
+            }
+            guard self.client === client, configuration.enabled, !Task.isCancelled else {
+                client.close()
                 return false
             }
             // Poll briefly until the freshly spawned daemon binds its socket.
@@ -332,14 +408,29 @@ final class SessionDaemonController {
                     try await client.connect()
                 }
             } catch {
-                lastError = "The session daemon did not answer: \(describe(error))"
                 client.close()
-                self.client = nil
-                isAvailable = false
-                onStatusChanged?()
+                if self.client === client {
+                    lastError = "The session daemon did not answer: \(describe(error))"
+                    self.client = nil
+                    isAvailable = false
+                    onStatusChanged?()
+                }
                 return false
             }
         }
+
+        guard self.client === client, client.isConnected, configuration.enabled, !Task.isCancelled else {
+            client.close()
+            if self.client === client {
+                self.client = nil
+                isAvailable = false
+                serverVersion = nil
+                serverPID = nil
+                onStatusChanged?()
+            }
+            return false
+        }
+
         intentionalDisconnect = false
         controlReconnectTask?.cancel()
         controlReconnectTask = nil
@@ -348,7 +439,18 @@ final class SessionDaemonController {
         serverVersion = client.serverVersion
         serverPID = client.serverPID
         onStatusChanged?()
-        await refreshSessions()
+        // Populate the initial LIST snapshot before returning so callers that
+        // immediately check `isSessionAlive` see all surviving daemon sessions.
+        var listed = await listSessions(using: client)
+        guard self.client === client, client.isConnected, configuration.enabled else {
+            return false
+        }
+        if listed == nil {
+            listed = await listSessions(using: client)
+            guard self.client === client, client.isConnected, configuration.enabled else {
+                return false
+            }
+        }
         scheduleIdleVersionUpgradeIfNeeded()
         return true
     }
@@ -388,7 +490,7 @@ final class SessionDaemonController {
         serverPID = nil
         onStatusChanged?()
         Self.log.info("daemon control connection lost")
-        guard !intentionalDisconnect, configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return }
+        guard !intentionalDisconnect, configuration.enabled, !isBlockedByTestEnvironment else { return }
         scheduleControlReconnect()
     }
 
@@ -416,7 +518,7 @@ final class SessionDaemonController {
     /// Immediately re-establishes the control link if dropped and sends `WAKE`
     /// so the daemon probes or reconnects SSH relays without waiting for SSH keepalive.
     func handleWakeOrNetworkRecovery(reason: String) {
-        guard configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return }
+        guard configuration.enabled, !isBlockedByTestEnvironment else { return }
         controlReconnectTask?.cancel()
         controlReconnectTask = nil
         Task { [weak self] in
@@ -725,14 +827,16 @@ final class SessionDaemonController {
     }
 
     /// Nil when the daemon is not connected or did not answer.
-    private func listSessions() async -> [SessionSummary]? {
-        guard let client, client.isConnected else { return nil }
+    private func listSessions(using overrideClient: DaemonControlClient? = nil) async -> [SessionSummary]? {
+        let activeClient = overrideClient ?? client
+        guard let activeClient, activeClient.isConnected else { return nil }
         do {
-            let list: SessionsMessage = try await client.request(
+            let list: SessionsMessage = try await activeClient.request(
                 DaemonFrame(type: .list, payload: try DaemonMessageCoding.encode(ListMessage())),
                 expecting: .sessions,
                 as: SessionsMessage.self
             )
+            guard self.client === activeClient else { return nil }
             lastRefreshAt = Date()
             applySessions(list.sessions)
             return list.sessions

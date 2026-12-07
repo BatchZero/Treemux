@@ -251,4 +251,34 @@ final class ShellSessionReattachTests: XCTestCase {
                       "attached sessions stay attached when the control connection drops")
         XCTAssertFalse(SessionDaemonController.shared.isAvailable)
     }
+
+    func testSnapshotPreservesPendingDaemonSessionIDAndTerminateCancelsInFlightStart() async {
+        let savedID = UUID()
+        let surface = RecordingSurfaceController()
+        let session = ShellSession(
+            backendConfiguration: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: ["--login"])),
+            preferredWorkingDirectory: "/tmp",
+            surfaceController: surface,
+            initialDaemonSessionID: savedID
+        )
+        self.surface = surface
+        self.session = session
+
+        XCTAssertEqual(session.snapshot().sessionID, savedID, "snapshot before start must retain saved daemon sessionID")
+
+        session.start()
+        // Immediately after start(), while the async daemon connect task is still
+        // queued, snapshot() must continue reporting the pending sessionID so
+        // mid-launch saves never overwrite workspace-state.json with nil.
+        XCTAssertEqual(session.snapshot().sessionID, savedID)
+
+        // Terminating before the async start task resolves must cancel it so it
+        // never resurrects a surface on the closed pane.
+        session.terminate()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(session.lifecycle, .exited)
+        XCTAssertNil(session.snapshot().sessionID)
+        XCTAssertFalse(surface.calls.contains("start"), "cancelled start must not begin surface: \(surface.calls)")
+    }
 }

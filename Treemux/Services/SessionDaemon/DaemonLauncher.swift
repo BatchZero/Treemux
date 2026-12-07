@@ -282,9 +282,10 @@ enum DaemonLauncher {
         stateDirectory: URL,
         idleMinutes: Int,
         logMiB: Int,
-        clientVersion: String
+        clientVersion: String,
+        bundledHelperPath: String? = nil
     ) throws {
-        guard let bundledHelper = helperExecutablePath() else { throw LaunchError.helperMissing }
+        guard let bundledHelper = bundledHelperPath ?? helperExecutablePath() else { throw LaunchError.helperMissing }
         let helper = stageServerHelper(from: bundledHelper, stateDirectory: stateDirectory, version: clientVersion)
         guard let directory = DaemonPaths.ensureServerDirectory(stateDirectory: stateDirectory) else {
             throw LaunchError.logUnreadable

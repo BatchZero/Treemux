@@ -388,4 +388,123 @@ final class DaemonHardeningTests: XCTestCase {
             as: PongMessage.self
         )
     }
+
+    /// Regression test for the upgrade/launch race where `terminateLeakedDaemonSessions`
+    /// (`launchIfNeeded: false`) and initial active-tab panes (`launchIfNeeded: true`)
+    /// called `ensureConnected()` simultaneously, spawning two overlapping clients so
+    /// the first caller observed an empty `sessions` table and fell back to direct shells.
+    @MainActor
+    func testEnsureConnectedCoalescesConcurrentProbeAndLaunchCallsWithLiveSessions() async throws {
+        let helperURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/treemux-helper")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: helperURL.path), "bundled treemux-helper not available")
+
+        let rootDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("tm-race-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let server = Process()
+        server.executableURL = helperURL
+        server.arguments = ["server", "--state-dir", rootDir.path, "--idle-minutes", "0", "--app-version", "0.0.35"]
+        server.standardOutput = FileHandle.nullDevice
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer {
+            if server.isRunning {
+                server.terminate()
+                server.waitUntilExit()
+            }
+        }
+
+        // Pre-populate a surviving session on the daemon (as after an app update).
+        let socketPath = DaemonPaths.socketURL(stateDirectory: rootDir).path
+        let setupClient = DaemonControlClient(socketPath: socketPath, clientVersion: "0.0.35")
+        defer { setupClient.close() }
+        try await SessionDaemonController.retryConnect(maxAttempts: 40, retryIntervalNanoseconds: 50_000_000) {
+            try await setupClient.connect()
+        }
+        let spawnPayload = try DaemonMessageCoding.encode(SpawnMessage(
+            backend: DaemonSpawnBackend(
+                executable: "/bin/sleep",
+                arguments: ["30"],
+                environment: [:],
+                workingDirectory: "/tmp",
+                displayName: "sleep"
+            ),
+            binding: nil,
+            rows: 24,
+            cols: 80
+        ))
+        let spawned: SpawnedMessage = try await setupClient.request(
+            DaemonFrame(type: .spawn, payload: spawnPayload),
+            expecting: .spawned,
+            as: SpawnedMessage.self
+        )
+        let survivingSessionID = spawned.sessionID
+
+        // Simulate startup: one `launchIfNeeded: false` probe (leaked-session sweep)
+        // racing with multiple `launchIfNeeded: true` pane starts.
+        let controller = SessionDaemonController(stateDirectory: rootDir, clientVersion: "0.0.35", allowUnderTests: true)
+        defer {
+            Task { @MainActor in
+                _ = await controller.stopServer(ifIdle: false)
+            }
+        }
+
+        let probeTask = Task { @MainActor in
+            await controller.ensureConnected(launchIfNeeded: false, refreshIfStale: false)
+        }
+        let pane1Task = Task { @MainActor in
+            await controller.ensureConnected(launchIfNeeded: true, refreshIfStale: true)
+        }
+        let pane2Task = Task { @MainActor in
+            await controller.ensureConnected(launchIfNeeded: true, refreshIfStale: true)
+        }
+        let pane3Task = Task { @MainActor in
+            await controller.ensureConnected(launchIfNeeded: true, refreshIfStale: true)
+        }
+
+        let results = await [probeTask.value, pane1Task.value, pane2Task.value, pane3Task.value]
+        XCTAssertEqual(results, [true, true, true, true], "every concurrent caller must observe a ready connection")
+        XCTAssertEqual(controller.connectAttemptCount, 1, "concurrent startup callers must coalesce onto one connect attempt")
+        XCTAssertTrue(controller.isAvailable)
+        XCTAssertTrue(
+            controller.isSessionAlive(survivingSessionID),
+            "initial LIST snapshot must be populated before ensureConnected returns"
+        )
+
+        await controller.kill(survivingSessionID)
+        _ = await controller.stopServer(ifIdle: false)
+    }
+
+    @MainActor
+    func testEnsureConnectedRetriesWithLaunchWhenCoalescedProbeFindsNoDaemon() async throws {
+        let rootDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("tm-nodaemon-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let controller = SessionDaemonController(stateDirectory: rootDir, clientVersion: "0.0.35", allowUnderTests: true)
+        // Make spawnServer fail deterministically with .helperMissing so no real daemon starts.
+        controller.helperPathProvider = { nil }
+
+        let probeTask = Task { @MainActor in
+            await controller.ensureConnected(launchIfNeeded: false, refreshIfStale: false)
+        }
+        let launchTask = Task { @MainActor in
+            await controller.ensureConnected(launchIfNeeded: true, refreshIfStale: true)
+        }
+
+        let probeOK = await probeTask.value
+        let launchOK = await launchTask.value
+        XCTAssertFalse(probeOK)
+        XCTAssertFalse(launchOK)
+        XCTAssertEqual(
+            controller.connectAttemptCount,
+            2,
+            "the launchIfNeeded:true caller must retry with launch after a coalesced probe-only failure"
+        )
+        XCTAssertNotNil(controller.lastError, "launch attempt should record the spawn failure")
+    }
 }

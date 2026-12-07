@@ -88,7 +88,10 @@ final class ShellSession: Identifiable {
     /// is the surface command). Nil when libghostty spawned the process itself.
     private(set) var daemonSessionID: UUID?
     /// Snapshot's `sessionID` waiting to be re-attached on the first `start()`.
+    /// Kept until `start()` attaches, spawns, falls back, or terminates so
+    /// mid-startup `snapshot()` calls never transiently clear `sessionID`.
     @ObservationIgnored private var pendingDaemonSessionID: UUID?
+    @ObservationIgnored private var startTask: Task<Void, Never>?
 
     // MARK: Self-healing (attach client of a live session went away)
 
@@ -425,6 +428,8 @@ final class ShellSession: Identifiable {
     /// the pane re-attaches to a live session recorded in its snapshot first.
     /// Falls back to a direct libghostty spawn when the daemon is unavailable.
     func start() {
+        startTask?.cancel()
+        startTask = nil
         var baseEnv = Self.defaultEnvironment()
         baseEnv["TREEMUX_PANE_ID"] = id.uuidString
         let launchBackend = pendingInitialLaunchBackend ?? backendConfiguration
@@ -440,6 +445,7 @@ final class ShellSession: Identifiable {
         let daemon = SessionDaemonController.shared
         let directLaunch = makeDirectLaunch(for: launchBackend, baseEnvironment: baseEnv)
         guard daemon.configuration.enabled else {
+            pendingDaemonSessionID = nil
             launchConfiguration = directLaunch
             title = directLaunch.command.displayName
             beginSurface(with: directLaunch)
@@ -447,14 +453,23 @@ final class ShellSession: Identifiable {
         }
 
         let sessionID = pendingDaemonSessionID
-        pendingDaemonSessionID = nil
         title = directLaunch.command.displayName
-        Task { [weak self] in
+        startTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.startTask = nil }
             let ready = await daemon.ensureConnected()
-            if ready, let sessionID, daemon.isSessionAlive(sessionID),
-               self.attachToDaemonSession(sessionID, baseEnvironment: baseEnv) {
-                return
+            guard !Task.isCancelled, self.lifecycle == .starting else { return }
+            if ready, let sessionID {
+                // If the saved session isn't in the cached snapshot yet, force a
+                // fresh LIST once before deciding it is gone and spawning anew.
+                if daemon.sessions[sessionID] == nil {
+                    _ = await daemon.refreshSessions()
+                    guard !Task.isCancelled, self.lifecycle == .starting else { return }
+                }
+                if daemon.isSessionAlive(sessionID),
+                   self.attachToDaemonSession(sessionID, baseEnvironment: baseEnv) {
+                    return
+                }
             }
             if ready {
                 let spec = self.daemonBackend(for: directLaunch, launchBackend: launchBackend)
@@ -472,14 +487,18 @@ final class ShellSession: Identifiable {
                             cols: UInt16(clamping: self.cols),
                             existingSessionID: sessionID,
                             replacesSessionID: sessionID
-                        ), self.attachToRemoteTunnelSession(
-                            tunneled.sessionID,
-                            socketPath: tunneled.socketPath,
-                            target: sshConfig.target,
-                            baseEnvironment: baseEnv
                         ) {
-                            return
+                            guard !Task.isCancelled, self.lifecycle == .starting else { return }
+                            if self.attachToRemoteTunnelSession(
+                                tunneled.sessionID,
+                                socketPath: tunneled.socketPath,
+                                target: sshConfig.target,
+                                baseEnvironment: baseEnv
+                            ) {
+                                return
+                            }
                         }
+                        guard !Task.isCancelled, self.lifecycle == .starting else { return }
                     }
                     // Fallback: legacy per-pane relay transport.
                     if let id = try? await daemon.spawn(
@@ -489,8 +508,11 @@ final class ShellSession: Identifiable {
                         cols: self.cols,
                         sessionID: sessionID,
                         replacesSessionID: sessionID
-                    ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
-                        return
+                    ) {
+                        guard !Task.isCancelled, self.lifecycle == .starting else { return }
+                        if self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                            return
+                        }
                     }
                 } else {
                     if let sessionID,
@@ -502,9 +524,12 @@ final class ShellSession: Identifiable {
                             rows: self.rows,
                             cols: self.cols,
                             replacesSessionID: sessionID
-                       ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
-                        // The program resumed itself (OSC 7577 or detect rule) in place of the shell.
-                        return
+                       ) {
+                        guard !Task.isCancelled, self.lifecycle == .starting else { return }
+                        if self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                            // The program resumed itself (OSC 7577 or detect rule) in place of the shell.
+                            return
+                        }
                     }
                     if let id = try? await daemon.spawn(
                         backend: spec,
@@ -512,12 +537,20 @@ final class ShellSession: Identifiable {
                         rows: self.rows,
                         cols: self.cols,
                         replacesSessionID: sessionID
-                    ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
-                        return
+                    ) {
+                        guard !Task.isCancelled, self.lifecycle == .starting else { return }
+                        if self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
+                            return
+                        }
                     }
                 }
             }
+            guard !Task.isCancelled, self.lifecycle == .starting else { return }
+            if ready {
+                SessionDaemonController.log.warning("pane \(self.id): daemon connected but attach/spawn failed (saved session \(sessionID?.uuidString ?? "nil")); falling back to direct shell")
+            }
             // Daemon unavailable or failed to spawn: run directly.
+            self.pendingDaemonSessionID = nil
             self.daemonSessionID = nil
             self.launchConfiguration = directLaunch
             self.beginSurface(with: directLaunch)
@@ -580,13 +613,16 @@ final class ShellSession: Identifiable {
     }
 
     private func finish(killProcess: Bool) -> UUID? {
+        startTask?.cancel()
+        startTask = nil
         cancelReattach()
         stopActivityPolling()
         isSurfaceSuspended = false
-        let sessionID = daemonSessionID
+        let sessionID = daemonSessionID ?? pendingDaemonSessionID
         let tunnelTarget = remoteTunnelTarget
         remoteTunnelSocketPath = nil
         remoteTunnelTarget = nil
+        pendingDaemonSessionID = nil
         if let sessionID {
             SessionDaemonController.shared.detachPane(sessionID)
             if killProcess {
@@ -608,11 +644,14 @@ final class ShellSession: Identifiable {
 
     /// Kills the daemon session (if any) in preparation for a restart.
     private func teardownDaemonSession() {
+        startTask?.cancel()
+        startTask = nil
         cancelReattach()
         isSurfaceSuspended = false
         let tunnelTarget = remoteTunnelTarget
         remoteTunnelSocketPath = nil
         remoteTunnelTarget = nil
+        pendingDaemonSessionID = nil
         guard let sessionID = daemonSessionID else { return }
         SessionDaemonController.shared.detachPane(sessionID)
         daemonSessionID = nil
@@ -820,6 +859,7 @@ final class ShellSession: Identifiable {
         ) else { return false }
         remoteTunnelSocketPath = socketPath
         remoteTunnelTarget = target
+        pendingDaemonSessionID = nil
         daemonSessionID = sessionID
         beginSurface(with: launch)
         onDaemonSessionChanged?()
@@ -829,6 +869,7 @@ final class ShellSession: Identifiable {
     /// Marks the pane as attached to `sessionID` (events routed here, LIST
     /// reconciliation armed). The surface must follow via `beginSurface`.
     func adoptDaemonSession(_ sessionID: UUID) {
+        pendingDaemonSessionID = nil
         daemonSessionID = sessionID
         SessionDaemonController.shared.attachPane(self, to: sessionID)
         // Hydrate any live OSC 7501 status already recorded by the daemon
@@ -912,7 +953,7 @@ final class ShellSession: Identifiable {
             backend: backendConfiguration,
             workingDirectory: preferredWorkingDirectory,
             detectedTmuxSession: tmuxSession,
-            sessionID: daemonSessionID
+            sessionID: daemonSessionID ?? pendingDaemonSessionID
         )
     }
 
@@ -1036,6 +1077,9 @@ final class ShellSession: Identifiable {
 
     private func performReconnect(using backend: SessionBackendConfiguration) {
         guard !isReconnecting else { return }
+        startTask?.cancel()
+        startTask = nil
+        pendingDaemonSessionID = nil
         cancelReattach()
 
         isReconnecting = true
