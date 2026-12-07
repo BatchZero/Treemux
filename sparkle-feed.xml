@@ -3,6 +3,83 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.32</title>
+            <pubDate>Mon, 07 Dec 2026 09:02:50 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.32/Treemux-0.0.32.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.32</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>32</sparkle:version>
+            <sparkle:shortVersionString>0.0.32</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.32
+
+- DMG: `Treemux-0.0.32.dmg`
+- Previous release: `v0.0.31`
+
+## Included Commits
+
+- `0bb1a4d` merge: fix/release-debug-body-count — guard debugBodyCount increment for Release builds
+- `2033306` fix(release): guard RenderedMarkdownView.debugBodyCount increment with #if DEBUG
+- `f51cad5` merge: chore/sync-version-0.0.31 — sync project.yml and pbxproj to 0.0.31 and update bump_version.sh
+- `a65f1e1` chore(release): sync version metadata to 0.0.31 and keep project.yml in sync on bump
+- `28be1e1` merge: perf/make-100x-faster — eliminate hot-path overhead across rendering, terminal, editor, sidebar, startup, and session daemon
+- `a802d4a` perf: eliminate hot-path overhead across rendering, terminal, editor, sidebar, startup, and session daemon
+- `3242230` merge: fix/tab-height-and-gap — raise tab height to 27pt and match 8pt gap to stage
+- `368dc60` fix(ui): raise integrated tab height to 27pt for uniform 8pt spacing
+- `711fa90` merge: feat/rex-chrome-and-pane-headers — toolbarless chrome, Rex-style pane headers, live multi-icon tabs, and split resize fix
+- `7938be8` feat(ui): toolbarless Rex-style chrome, per-pane headers, and live tab polish
+- `3d96222` merge: fix/sidebar-row-height — raise sidebar row heights (36/30pt) and restore 22pt workspace icon
+- `c90c875` fix(sidebar): increase project and worktree row heights for comfortable density
+- `a1c0d40` merge: feat/optimize-shortcuts — swap split shortcuts, prevent reserved/Ghostty conflicts, and improve keycap legibility
+- `f2e2f34` feat(shortcuts): optimize default bindings, prevent conflicts, and unify shortcut UI
+- `b990680` merge: fix/agent-runtime-ui-and-daemon-startup — daemon cold-start retry, tab activity refresh, in-app banners, and sound picker
+- `469e874` feat(notifications): route in-app vs system banners exclusively and add sound picker defaulting to Pop
+- `0bec4ed` feat(notifications): add live visibility check, independent sounds, in-app banners, and settings test
+- `dc53c8f` fix(activity): retry daemon cold start, refresh tab dots, and enable default notification audio
+- `8a4eb27` merge: feat/session-recovery-enhancements — remote relay reconnect, 7-day ghost persistence, and extensible resume rules
+- `61c10e2` feat(sessions): enhance reboot recovery, ghost persistence, and resume rules
+- `57a3666` merge: fix/agent-notifications-and-hidden-polling — agent notifications, hidden polling, and daemon deadlock fix
+- `57fdd9b` fix(daemon): eliminate DaemonSession/SessionRegistry AB-BA deadlock and main-thread socket writes
+- `4f90d50` fix(activity): emit OSC 7501 & heuristic notifications, foreground sound, and hidden agent polling
+- `d9ae48c` merge: feat/rex-pane-splits-and-drag — Rex-style smart splits, autobalance, and canvas-level pane drag
+- `9d71ce7` feat(splits): add Rex-style smart splits, autobalance, and canvas-level pane drag
+- `e53923b` merge: feat/menu-bar-background-mode — Rex-style menu bar background mode and daemon reattach fix
+- `56f38b4` chore(docs): remove archived plans, research, and perf docs
+- `56fac08` chore: ignore local AGENTS.md
+- `3609183` Merge branch 'main' into feat/menu-bar-background-mode
+- `ad478f2` fix(daemon): clear attach PTY and restore alternate screen cleanly on reattach
+- `72a74e7` feat(menubar): add Rex-style menu bar background mode and stage daemon helper
+- `d0fd7c8` merge: chore/gitignore-agents — ignore local .agents directory
+- `71c2769` chore: ignore local .agents directory alongside .claude
+- `13e3f88` merge: fix/sidebar-selection-double-layer — fix double-layer sidebar selection card
+- `d587fbf` fix(sidebar): remove opaque cell selection background causing double-layer card
+- `4ddba4a` merge: docs/design-system — document Quiet Precision design language
+- `9d3cfff` docs: add Quiet Precision global design system and UI engineering guidelines
+- `1d5a76b` merge: feat/ui-aesthetic-upgrade — Quiet Precision global UI redesign
+- `b4220e1` feat(ui): Quiet Precision global aesthetic upgrade across themes, controls, layout, motion, and settings
+- `5acf8bf` merge: Phase B + review pass — tab bar always on, sidebar faces at full row width, token-styled sheets and settings
+- `454b5ca` fix(sidebar): hide the NSVisualEffectView AppKit inserts into selected rows on macOS 26
+- `0e5b5fc` fix(sidebar): selected row content carries the face color so SwiftUI's row selection can never show; drop the isSelected getter hack
+- `6dcc9fc` fix(sidebar): stop the cell's NSHostingView from painting the platform list-row selection
+- `2738e30` fix(sidebar): skip the row view's own drawing so the Tahoe selection capsule never lands on the face; fix(open-project): leading-aligned form column
+- `06aec4d` feat(sidebar): selection and hover faces drawn by the AppKit row view at full row width
+- `08d4ce8` feat(ui): sidebar selection back to the raised card; tab track with equal margins; bordered capsule segment; uniform tab widths
+- `5f25f4b` merge: terminal font base 14→11pt, offset range -10…+39, floor aligned with Ghostty's 1pt
+- `7d5e984` feat(ui): sidebar selection as a neutral fill; tab bar as a segmented track
+- `312d0fd` feat(settings): lower terminal font base to 11pt and widen offset range to -10…+39
+- `a002631` feat(tabs): selected tab is a neutral raised capsule; inactive tabs separated by hairlines; terminal padding
+
+_Truncated to the most recent 50 commits out of 95._
+
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.31...v0.0.32
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.32/Treemux-0.0.32.app.zip" length="34088652" type="application/octet-stream" sparkle:edSignature="cewNwjhZN+omoHaO2ihAYqMdl5rNhpQUR1B6M/OVFuQtTnXeidPK4MrTjcg/OUCznboPB965d395iKVohTLNBg=="/>
+        </item>
+        <item>
             <title>0.0.31</title>
             <pubDate>Tue, 03 Nov 2026 09:41:27 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.31/Treemux-0.0.31.dmg</link>
