@@ -138,6 +138,7 @@ final class DaemonSession {
     private var attached: [ClientConnection] = []
     private var pendingEvents: [DaemonEventMessage] = []
     private var lastResumeTimeByPID: [Int32: Date] = [:]
+    private var foregroundProbeScheduled = false
     private var hooks: Hooks?
     private var started = false
 
@@ -889,9 +890,14 @@ final class DaemonSession {
                 if processLive(token, at: now, broadcasts: &pendingBroadcasts) { metaChanged = true }
             }
             flushOutputBufferLocked()
-            if let observed = observeForegroundLocked(at: now) {
-                fgEvent = observed.event
-                changedForegroundPID = observed.pgid
+            let forceForegroundProbe = pendingBroadcasts.contains {
+                $0.type == .promptStarted || $0.type == .commandFinished
+            }
+            let observed = observeForegroundLocked(at: now, force: forceForegroundProbe)
+            fgEvent = observed.event
+            changedForegroundPID = observed.pgid
+            if observed.needsTrailingProbe {
+                scheduleTrailingForegroundProbeLocked()
             }
         }
         let hook = hooks
@@ -911,22 +917,65 @@ final class DaemonSession {
     /// `tcgetpgrp` on the PTY master: the process group currently in the
     /// foreground. Emits a `foregroundChanged` event whenever it changes, so
     /// the GUI identifies the running program without polling. Throttled to
-    /// 20 Hz during output bursts so `cat` / builds don't hammer `tcgetpgrp`.
-    private func observeForegroundLocked(at now: Date) -> (event: DaemonEventMessage, pgid: pid_t)? {
-        guard !backend.isRelay else { return nil }
-        guard now.timeIntervalSince(lastForegroundProbeAt) >= Self.foregroundProbeInterval else { return nil }
+    /// 20 Hz during output bursts so `cat` / builds don't hammer `tcgetpgrp`,
+    /// with a trailing re-probe so the final transition (e.g. back to the
+    /// shell prompt after a short command) is never missed.
+    private func observeForegroundLocked(
+        at now: Date,
+        force: Bool = false
+    ) -> (event: DaemonEventMessage?, pgid: pid_t?, needsTrailingProbe: Bool) {
+        guard !backend.isRelay else { return (nil, nil, false) }
+        if !force, now.timeIntervalSince(lastForegroundProbeAt) < Self.foregroundProbeInterval {
+            return (nil, nil, true)
+        }
         let fd = masterFDForForeground
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { return (nil, nil, false) }
         lastForegroundProbeAt = now
         let pgid = tcgetpgrp(fd)
-        guard pgid > 0, pgid != lastForegroundPID else { return nil }
+        guard pgid > 0, pgid != lastForegroundPID else { return (nil, nil, false) }
+        guard let name = Platform.processName(pid: pgid), !name.isEmpty else {
+            // The process group leader already exited (short-lived command or
+            // subshell). Keep `lastForegroundPID` intact and schedule a
+            // trailing probe instead of broadcasting an unresolvable PID.
+            return (nil, nil, true)
+        }
         lastForegroundPID = pgid
-        let name = Platform.processName(pid: pgid)
         let event = DaemonEventMessage(
             type: .foregroundChanged, timestamp: now, sessionID: id,
             foregroundPID: pgid, foregroundName: name
         )
-        return (event, pgid)
+        return (event, pgid, false)
+    }
+
+    /// Schedules a single trailing foreground re-probe after output settles so
+    /// throttled or short-lived command exits always land back on the shell.
+    private func scheduleTrailingForegroundProbeLocked() {
+        guard !foregroundProbeScheduled, alive, !backend.isRelay else { return }
+        foregroundProbeScheduled = true
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            self?.runTrailingForegroundProbe()
+        }
+    }
+
+    private func runTrailingForegroundProbe() {
+        var fgEvent: DaemonEventMessage?
+        var changedForegroundPID: pid_t?
+        lock.lock()
+        foregroundProbeScheduled = false
+        if alive {
+            let observed = observeForegroundLocked(at: Date(), force: true)
+            fgEvent = observed.event
+            changedForegroundPID = observed.pgid
+        }
+        let hook = hooks
+        lock.unlock()
+
+        var metaChanged = false
+        if let pgid = changedForegroundPID, updateDetectedResume(forForegroundPID: pgid) {
+            metaChanged = true
+        }
+        if metaChanged { hook?.onMetaChanged(self) }
+        if let fgEvent { hook?.broadcastEvent(fgEvent, nil) }
     }
 
     /// Re-samples the current foreground process right before daemon shutdown

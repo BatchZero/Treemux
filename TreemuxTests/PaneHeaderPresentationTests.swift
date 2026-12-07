@@ -398,4 +398,78 @@ final class PaneHeaderPresentationTests: XCTestCase {
             1
         )
     }
+
+    // MARK: - Synthetic PID Filtering
+
+    func testPaneHeaderRejectsSyntheticPIDFallbackLabel() {
+        let presentation = PaneHeaderPresentation.resolve(
+            rawTitle: "~",
+            displayTitle: "~",
+            tool: nil,
+            foregroundProcessName: "pid 28114",
+            reportedWorkingDirectory: "/Users/yanu",
+            preferredWorkingDirectory: "/Users/yanu",
+            homeDirectory: "/Users/yanu"
+        )
+        XCTAssertEqual(presentation.title, "~")
+
+        let emptyTitlePresentation = PaneHeaderPresentation.resolve(
+            rawTitle: "",
+            displayTitle: "",
+            tool: nil,
+            foregroundProcessName: "pid 27915",
+            reportedWorkingDirectory: "/Users/yanu",
+            preferredWorkingDirectory: "/Users/yanu",
+            homeDirectory: "/Users/yanu"
+        )
+        XCTAssertEqual(emptyTitlePresentation.title, "zsh")
+
+        // Real binaries that merely start with "pid" must not be stripped.
+        let realBinary = PaneHeaderPresentation.resolve(
+            rawTitle: "~",
+            displayTitle: "~",
+            tool: nil,
+            foregroundProcessName: "pidstat",
+            reportedWorkingDirectory: "/Users/yanu",
+            preferredWorkingDirectory: "/Users/yanu",
+            homeDirectory: "/Users/yanu"
+        )
+        XCTAssertEqual(realBinary.title, "pidstat")
+    }
+
+    @MainActor
+    func testShellSessionIgnoresNamelessDeadForegroundPIDAndClearsStaleOnPrompt() {
+        let session = ShellSession(
+            backendConfiguration: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: [])),
+            preferredWorkingDirectory: "/tmp"
+        )
+        let deadPID: Int32 = 999_999
+
+        // A nameless foregroundChanged for an already-exited PID must not fabricate "pid <n>".
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .foregroundChanged,
+            timestamp: Date(),
+            sessionID: UUID(),
+            foregroundPID: deadPID,
+            foregroundName: nil
+        ))
+        XCTAssertNil(session.activity.foregroundProcess)
+
+        // A stale dead foreground process is cleared once promptStarted arrives.
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .foregroundChanged,
+            timestamp: Date(),
+            sessionID: UUID(),
+            foregroundPID: deadPID,
+            foregroundName: "curl"
+        ))
+        XCTAssertEqual(session.activity.foregroundProcess?.name, "curl")
+
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .promptStarted,
+            timestamp: Date(),
+            sessionID: UUID()
+        ))
+        XCTAssertNil(session.activity.foregroundProcess)
+    }
 }

@@ -41,9 +41,10 @@ enum ForegroundProcessInspector {
         let executablePath = arguments?.execPath.nilIfEmpty
             ?? ProcessTree.executablePath(pid: pid)
             ?? ""
-        let name = Self.basename(of: executablePath)
-            ?? processName(pid: pid)
-            ?? "pid \(pid)"
+        guard let name = Self.basename(of: executablePath) ?? processName(pid: pid),
+              !name.isEmpty else {
+            return nil
+        }
 
         return ForegroundProcessSnapshot(
             pid: pid,

@@ -113,7 +113,16 @@ struct PaneHeaderPresentation: Equatable, Sendable {
         var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.hasPrefix("-") { name.removeFirst() }
         let base = (name as NSString).lastPathComponent
-        return base.isEmpty ? nil : base
+        guard !base.isEmpty, !isSyntheticPIDLabel(base) else { return nil }
+        return base
+    }
+
+    /// Rejects synthetic fallback labels like `"pid 28114"` emitted when a
+    /// short-lived foreground process exits before its name can be resolved.
+    private static func isSyntheticPIDLabel(_ name: String) -> Bool {
+        guard name.lowercased().hasPrefix("pid ") else { return false }
+        let digits = name.dropFirst(4)
+        return !digits.isEmpty && digits.allSatisfy(\.isNumber)
     }
 
     private static func resolveTitle(

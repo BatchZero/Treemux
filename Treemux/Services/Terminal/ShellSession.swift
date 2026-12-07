@@ -916,6 +916,9 @@ final class ShellSession: Identifiable {
             }
         case .promptStarted:
             applyActivity(.promptStarted)
+            if let current = activity.foregroundProcess, kill(current.pid, 0) != 0 {
+                applyActivity(.foregroundProcessChanged(nil))
+            }
         case .notify where pending:
             applyActivity(.desktopNotification(title: event.title ?? "", body: event.body))
         case .bell where pending:
@@ -925,13 +928,26 @@ final class ShellSession: Identifiable {
         case .foregroundChanged:
             // `tcgetpgrp` observed by the daemon; enrich with argv / env markers.
             guard let pid = event.foregroundPID else { return }
-            let snapshot = ForegroundProcessInspector.snapshot(pid: pid) ?? ForegroundProcessSnapshot(
-                pid: pid,
-                name: event.foregroundName ?? "pid \(pid)",
-                executablePath: "",
-                arguments: [],
-                environmentMarkers: [:]
-            )
+            let snapshot: ForegroundProcessSnapshot
+            if let live = ForegroundProcessInspector.snapshot(pid: pid) {
+                snapshot = live
+            } else if let name = event.foregroundName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty {
+                snapshot = ForegroundProcessSnapshot(
+                    pid: pid,
+                    name: name,
+                    executablePath: "",
+                    arguments: [],
+                    environmentMarkers: [:]
+                )
+            } else {
+                // Short-lived process exited before either side could name it.
+                // Clear any stale dead snapshot instead of displaying "pid <n>".
+                if let current = activity.foregroundProcess, kill(current.pid, 0) != 0 {
+                    applyActivity(.foregroundProcessChanged(nil))
+                }
+                return
+            }
             if snapshot != activity.foregroundProcess {
                 applyActivity(.foregroundProcessChanged(snapshot))
             }
