@@ -91,6 +91,7 @@ struct SidebarNodeRow: View {
 private struct SidebarRowActionButton: View {
     let theme: ThemeManager
     let isHovered: Bool
+    var isRowSelected: Bool = false
     var background: Color? = nil
     let action: () -> Void
     @State private var isButtonHovered = false
@@ -109,6 +110,9 @@ private struct SidebarRowActionButton: View {
                     ZStack {
                         if let background {
                             shape.fill(background)
+                            if !isRowSelected {
+                                shape.fill(theme.hoverColor)
+                            }
                         }
                         shape
                             .fill(theme.hoverColor)
@@ -130,7 +134,7 @@ private struct SidebarRowActionButton: View {
 
 // MARK: - WorkspaceRowContent
 
-/// Displays workspace icon, name, and optional branch.
+/// Displays workspace icon and name.
 struct WorkspaceRowContent: View {
     let workspace: WorkspaceModel
     /// Resolved by the caller; see `SidebarNodeRow.icon`.
@@ -142,14 +146,8 @@ struct WorkspaceRowContent: View {
     let activityIndicator: SidebarIconActivityIndicator
 
     @State private var isHovered = false
-    /// Width of the row as laid out (the outline cell's width). The branch
-    /// label is dropped below 220pt so the name keeps room (§4.1 "workspace
-    /// 行高"); 0 until the first layout pass, which hides it for one frame.
-    @State private var rowWidth: CGFloat = 0
 
     var body: some View {
-        // Single line (B2-2): tile, name, then the branch label at the
-        // trailing edge with the hover action beside it (not replacing it).
         HStack(spacing: Spacing.p8) {
             SidebarItemIconView(
                 icon: icon,
@@ -160,38 +158,12 @@ struct WorkspaceRowContent: View {
                 attentionColor: activityIndicator.attentionColor(theme: theme),
                 appearance: theme.activeTheme.appearance
             )
-            // The name is the primary label and the branch is metadata. The
-            // priority makes the HStack size the name first: without it the
-            // stack splits the free width in half and truncates the name while
-            // an equally wide gap sits next to it.
             Text(workspace.name)
                 .font(DesignFonts.sectionTitle)
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
-                .layoutPriority(1)
-            // Hidden once worktrees are listed as children: each child row
-            // shows its own branch, so the parent's would be ambiguous.
-            if rowWidth >= 220,
-               workspace.worktrees.count <= 1,
-               let branch = workspace.currentBranch, !branch.isEmpty {
-                // A trailing-aligned flexible frame, not `Spacer` + `Text`:
-                // it takes exactly the room the name leaves and the label
-                // truncates inside it. A low-priority truncating Text beside
-                // a Spacer makes the row overflow by the ellipsis width.
-                Text(branch)
-                    .font(DesignFonts.dataMeta)
-                    .foregroundStyle(theme.textSecondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            } else {
-                Spacer(minLength: Spacing.p8)
-            }
-            SidebarRowActionButton(theme: theme, isHovered: isHovered) {
-                let root = workspace.repositoryRoot?.path ?? workspace.activeWorktreePath
-                workspace.createFileBrowserTab(rootPath: root, rootKind: .project,
-                                              title: workspace.name)
-            }
-            .padding(.trailing, Spacing.p2)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         // 8pt on each side keeps the icon and the action inside the selection
         // face (itself inset 8pt), i.e. the icon starts at x = 16 (§4.1
@@ -202,8 +174,20 @@ struct WorkspaceRowContent: View {
         // 36) so the highlight layers are sized from the row bounds and the
         // content is centered inside it.
         .frame(maxWidth: .infinity, minHeight: 36, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .overlay(alignment: .trailing) {
+            SidebarRowActionButton(
+                theme: theme,
+                isHovered: isHovered,
+                isRowSelected: isSelected,
+                background: isSelected ? theme.raisedColor : theme.sidebarBackground
+            ) {
+                let root = workspace.repositoryRoot?.path ?? workspace.activeWorktreePath
+                workspace.createFileBrowserTab(rootPath: root, rootKind: .project,
+                                              title: workspace.name)
+            }
+            .padding(.trailing, Spacing.p8)
+        }
+        .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
         }
@@ -340,6 +324,7 @@ struct WorktreeRowContent: View {
             SidebarRowActionButton(
                 theme: theme,
                 isHovered: isHovered,
+                isRowSelected: isSelected,
                 background: isSelected ? theme.raisedColor : theme.sidebarBackground
             ) {
                 workspace.createFileBrowserTab(rootPath: worktree.path.path, rootKind: .worktree,

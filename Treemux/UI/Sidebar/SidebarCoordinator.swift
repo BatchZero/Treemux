@@ -1110,6 +1110,12 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         return row
     }
 
+    func outlineView(_ outlineView: NSOutlineView, didRemove rowView: NSTableRowView, forRow row: Int) {
+        if let sidebarRow = rowView as? SidebarRowView {
+            (outlineView as? SidebarOutlineView)?.rowViewDidLeaveOutline(sidebarRow)
+        }
+    }
+
     /// Row heights. Each value is mirrored by the SwiftUI row's `minHeight` in
     /// `SidebarNodeRow.swift`: section 28, workspace 36 (32pt selection face,
     /// 22pt tile with comfortable vertical breathing room), worktree 30 (26pt
@@ -1133,6 +1139,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
+        (notification.object as? SidebarOutlineView)?.syncHoverToCurrentMouseLocation(animated: false)
         guard let node = notification.userInfo?["NSObject"] as? SidebarNodeItem,
               case .section(let section) = node.kind else { return }
         store?.collapsedSections.insert(section.persistenceKey)
@@ -1140,6 +1147,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
+        (notification.object as? SidebarOutlineView)?.syncHoverToCurrentMouseLocation(animated: false)
         guard let node = notification.userInfo?["NSObject"] as? SidebarNodeItem,
               case .section(let section) = node.kind else { return }
         store?.collapsedSections.remove(section.persistenceKey)
@@ -1193,6 +1201,9 @@ extension SidebarCoordinator {
         // view with no valid target also yields [] but must NOT tear off.
         guard outlineView === container?.outlineView,
               let window = outlineView.window else { return }
+        defer {
+            (outlineView as? SidebarOutlineView)?.syncHoverToCurrentMouseLocation(animated: false)
+        }
 
         let viewRectInScreen = window.convertToScreen(
             outlineView.convert(outlineView.bounds, to: nil)

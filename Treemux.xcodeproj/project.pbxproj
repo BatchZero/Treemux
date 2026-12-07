@@ -317,6 +317,7 @@
 		DDB379227505CCDD96BB62C1 /* TreemuxKeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7DBEF3A8FDA651804A6D8A /* TreemuxKeyboardShortcuts.swift */; };
 		DDDEF7B960C5F076099D8E86 /* WorkspaceStoreBuiltInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2036C4C917DE175BEEF342C /* WorkspaceStoreBuiltInTests.swift */; };
 		DE6EAB7D7462C0840364D1F2 /* UnsavedQuitPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83FB54806051215EA124EE47 /* UnsavedQuitPrompt.swift */; };
+		DEB989946365278D69D37AC8 /* SidebarHoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B4B19816F16037203222CD0 /* SidebarHoverTests.swift */; };
 		E140A719022E59E56633B434 /* WorkspaceStoreDetachTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71B61720EBB0C01A02B2D18F /* WorkspaceStoreDetachTests.swift */; };
 		E1DE0D95217E95CD1EB1A02D /* FileIconCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B7D707F4CF11D6790D042C0 /* FileIconCatalog.swift */; };
 		E72FAED1376EB9235DA523BF /* SSHTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8629D2D5813F897F85840289 /* SSHTarget.swift */; };
@@ -410,6 +411,7 @@
 		195EA28E9C93EE6E874ED6ED /* SidebarNodeItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarNodeItem.swift; sourceTree = "<group>"; };
 		197D61EE0BE5EC292F2CF1EC /* FileTransferCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferCoordinatorTests.swift; sourceTree = "<group>"; };
 		1A9CDE57C31CB86555664239 /* AgentActivityPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivityPopover.swift; sourceTree = "<group>"; };
+		1B4B19816F16037203222CD0 /* SidebarHoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarHoverTests.swift; sourceTree = "<group>"; };
 		1B7DA1A998D11E73EDFA515F /* LocalFileTransferEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFileTransferEndpoint.swift; sourceTree = "<group>"; };
 		1B7DBEF3A8FDA651804A6D8A /* TreemuxKeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxKeyboardShortcuts.swift; sourceTree = "<group>"; };
 		1CD08E7B01424EEE84196006 /* DaemonMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonMessages.swift; sourceTree = "<group>"; };
@@ -850,6 +852,7 @@
 				B2D665689118DE2FCD16245C /* ShellSessionReattachTests.swift */,
 				5C4F64E16954A106E36D7073 /* SidebarContextMenuTests.swift */,
 				5B4CAE7D355049E59497B7B6 /* SidebarDetachFilterTests.swift */,
+				1B4B19816F16037203222CD0 /* SidebarHoverTests.swift */,
 				58D18B497A777BA7FEBC2C03 /* SidebarIconScorerTests.swift */,
 				DC82917EEAF35FCC4E0362BC /* SidebarLiveRefreshTests.swift */,
 				B3B56AC19B0EF0ED4EF00F4A /* SSHConfigDocumentTests.swift */,
@@ -1828,6 +1831,7 @@
 				FC39AF86C469FF82E3AA5FD6 /* ShellSessionReattachTests.swift in Sources */,
 				01CDE66498B869D0064757AC /* SidebarContextMenuTests.swift in Sources */,
 				51EA2206785449D07E833BF4 /* SidebarDetachFilterTests.swift in Sources */,
+				DEB989946365278D69D37AC8 /* SidebarHoverTests.swift in Sources */,
 				FB4FCDA7C2486303DE92A632 /* SidebarIconScorerTests.swift in Sources */,
 				0F509493A420F6F50001BEF5 /* SidebarLiveRefreshTests.swift in Sources */,
 				D489C4C4FC19FD474C946FCB /* TabGroupingTests.swift in Sources */,

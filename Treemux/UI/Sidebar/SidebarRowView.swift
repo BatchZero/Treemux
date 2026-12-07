@@ -63,8 +63,10 @@ final class SidebarRowView: NSTableRowView {
         topHighlight: .clear,
         shadow: nil
     )
-    private var isHovered = false
-    private var trackingArea: NSTrackingArea?
+    private(set) var isHovered = false
+
+    /// Exposed for tests verifying the actual rendered CALayer state.
+    var isHoverFaceVisible: Bool { hoverLayer.opacity > 0 }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -96,6 +98,8 @@ final class SidebarRowView: NSTableRowView {
     func apply(palette: Palette) {
         guard palette != self.palette else { return }
         self.palette = palette
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         hoverLayer.backgroundColor = palette.hover.cgColor
         selectionLayer.backgroundColor = palette.fill.cgColor
         selectionLayer.borderColor = palette.selectionBorder.cgColor
@@ -112,6 +116,7 @@ final class SidebarRowView: NSTableRowView {
         } else {
             selectionLayer.shadowOpacity = 0
         }
+        CATransaction.commit()
         render(animated: false)
     }
 
@@ -166,27 +171,26 @@ final class SidebarRowView: NSTableRowView {
 
     // MARK: Hover
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
+    /// Updates the hover face. Driven exclusively by `SidebarOutlineView` so at
+    /// most one row in the outline can hold a hover face at a time, eliminating
+    /// stale hover fills left behind when per-row tracking areas are torn down
+    /// during scrolling, layout, menus, or focus changes.
+    func setHovered(_ hovered: Bool, animated: Bool) {
+        guard hovered != isHovered else { return }
+        isHovered = hovered
+        render(animated: animated)
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        render(animated: true)
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        setHovered(false, animated: false)
     }
 
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        render(animated: true)
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            setHovered(false, animated: false)
+        }
     }
 
     // MARK: Rendering
@@ -198,10 +202,13 @@ final class SidebarRowView: NSTableRowView {
     private func render(animated: Bool) {
         CATransaction.begin()
         if animated {
-            CATransaction.setAnimationDuration(isHovered ? Motion.Duration.fast : 0.08)
+            CATransaction.setAnimationDuration((showsHover || isSelected) ? Motion.Duration.fast : 0.08)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         } else {
             CATransaction.setDisableActions(true)
+            hoverLayer.removeAnimation(forKey: "opacity")
+            selectionLayer.removeAnimation(forKey: "opacity")
+            topHighlightLayer.removeAnimation(forKey: "opacity")
         }
         hoverLayer.opacity = showsHover ? 1 : 0
         selectionLayer.opacity = isSelected ? 1 : 0
