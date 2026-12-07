@@ -3,6 +3,35 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.33</title>
+            <pubDate>Mon, 07 Dec 2026 10:40:27 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.33/Treemux-0.0.33.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.33</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>33</sparkle:version>
+            <sparkle:shortVersionString>0.0.33</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.33
+
+- DMG: `Treemux-0.0.33.dmg`
+- Previous release: `v0.0.32`
+
+## Included Commits
+
+- `b5817fc` fix(settings): eliminate scrollbar and animation jitter when switching sections
+- `f807efd` feat(file-browser): upgrade HTML sandbox, Markdown rendering, SVG preview, full language highlighting, and auto-refresh
+- `c1d1be3` fix(terminal): avoid synthetic pid fallback labels and missed foreground transitions
+- `3952380` refactor(sidebar): distinguish background server, idle, working, and attention indicators
+- `0a795e0` fix(sidebar): eliminate stale hover fills and remove single-branch label on project rows
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.32...v0.0.33
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.33/Treemux-0.0.33.app.zip" length="35416136" type="application/octet-stream" sparkle:edSignature="G8t0OgJ2+j4Jn6Om8CvZszsZgLpoalYMoFPY/FTJCpRTPvJkxRJWC0h3aD8OZxRDoIsZ1d7JdU/rBXFbPcJ3Bw=="/>
+        </item>
+        <item>
             <title>0.0.32</title>
             <pubDate>Mon, 07 Dec 2026 09:02:50 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.32/Treemux-0.0.32.dmg</link>
