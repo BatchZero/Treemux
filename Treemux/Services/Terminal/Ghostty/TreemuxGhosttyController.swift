@@ -655,7 +655,7 @@ private final class TreemuxGhosttySurfaceView: NSView {
         }
         let trackingAreaToken = NSTrackingArea(
             rect: bounds,
-            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate],
             owner: self,
             userInfo: nil
         )
@@ -761,13 +761,21 @@ private final class TreemuxGhosttySurfaceView: NSView {
     override func mouseEntered(with event: NSEvent) {
         mouseInside = true
         updateCursorVisibility()
-        applyCursor()
+        applyCursor(atWindowPoint: event.locationInWindow)
         sendMousePosition(event)
     }
 
     override func mouseExited(with event: NSEvent) {
         mouseInside = false
         updateCursorVisibility()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard isPointerTargetingSelf(atWindowPoint: event.locationInWindow) else {
+            super.cursorUpdate(with: event)
+            return
+        }
+        applyCursor(atWindowPoint: event.locationInWindow)
     }
 
     func syncSurfaceMetrics(allowDetachedInitialSync: Bool = false, forceRefresh: Bool = false) {
@@ -970,8 +978,9 @@ private final class TreemuxGhosttySurfaceView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard isPointerTargetingSelf(atWindowPoint: event.locationInWindow) else { return }
         sendMousePosition(event)
-        applyCursor()
+        applyCursor(atWindowPoint: event.locationInWindow)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -1564,9 +1573,20 @@ private final class TreemuxGhosttySurfaceView: NSView {
         return String(cString: text.text)
     }
 
-    private func applyCursor() {
+    private func applyCursor(atWindowPoint windowPoint: NSPoint? = nil) {
         guard mouseInside, cursorVisible else { return }
+        if let window {
+            let point = windowPoint ?? window.mouseLocationOutsideOfEventStream
+            guard isPointerTargetingSelf(atWindowPoint: point) else { return }
+        }
         cursor(for: pointerShape).set()
+    }
+
+    private func isPointerTargetingSelf(atWindowPoint windowPoint: NSPoint) -> Bool {
+        guard let contentView = window?.contentView else { return false }
+        let hitPoint = contentView.superview?.convert(windowPoint, from: nil) ?? windowPoint
+        guard let hitView = contentView.hitTest(hitPoint) else { return false }
+        return hitView === self || hitView.isDescendant(of: self)
     }
 
     private func updateCursorVisibility() {

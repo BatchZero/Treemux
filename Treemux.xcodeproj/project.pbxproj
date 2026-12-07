@@ -122,6 +122,7 @@
 		4F9E95D41F6425020510710C /* PaneHeaderPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10509A8E042C00E2BBF7A0C2 /* PaneHeaderPresentation.swift */; };
 		50703AC7FE57471B65F8443A /* SSHConfigParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0ABA0B08B1F2185D6C82B5 /* SSHConfigParserTests.swift */; };
 		50C21D8AC4C1ED7392DFE623 /* SidebarNodeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B54286475B6DAD0B729F4A46 /* SidebarNodeRow.swift */; };
+		511803DE51E29F17B9AD4324 /* SplitDividerInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1503CC2C16F300D178E14CFC /* SplitDividerInteractionTests.swift */; };
 		51E58D5B034D435320BDDDFF /* RenderedDocumentPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BDF2D02A3B59AF1CAC8834 /* RenderedDocumentPolicy.swift */; };
 		51EA2206785449D07E833BF4 /* SidebarDetachFilterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B4CAE7D355049E59497B7B6 /* SidebarDetachFilterTests.swift */; };
 		527270F31405E3CCEFE8CF79 /* TreemuxGhosttyShellIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = F59B5026A96BF865D41D0890 /* TreemuxGhosttyShellIntegration.swift */; };
@@ -408,6 +409,7 @@
 		10509A8E042C00E2BBF7A0C2 /* PaneHeaderPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneHeaderPresentation.swift; sourceTree = "<group>"; };
 		1268822711C015C7535F8B2B /* RenderedMarkdownViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderedMarkdownViewTests.swift; sourceTree = "<group>"; };
 		146197866DA01552D3FD974E /* WorkspaceModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModelsTests.swift; sourceTree = "<group>"; };
+		1503CC2C16F300D178E14CFC /* SplitDividerInteractionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitDividerInteractionTests.swift; sourceTree = "<group>"; };
 		152A6DB2E2D1E8BC411967BF /* AttachDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachDiagnostics.swift; sourceTree = "<group>"; };
 		169A224EED50A9EF4A84116F /* EditorHighlightPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorHighlightPolicyTests.swift; sourceTree = "<group>"; };
 		16FE9D700089232316516F73 /* TreemuxGhosttyBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxGhosttyBootstrap.swift; sourceTree = "<group>"; };
@@ -869,6 +871,7 @@
 				1B4B19816F16037203222CD0 /* SidebarHoverTests.swift */,
 				58D18B497A777BA7FEBC2C03 /* SidebarIconScorerTests.swift */,
 				DC82917EEAF35FCC4E0362BC /* SidebarLiveRefreshTests.swift */,
+				1503CC2C16F300D178E14CFC /* SplitDividerInteractionTests.swift */,
 				B3B56AC19B0EF0ED4EF00F4A /* SSHConfigDocumentTests.swift */,
 				FB0ABA0B08B1F2185D6C82B5 /* SSHConfigParserTests.swift */,
 				E2A3167157DB1ABD5C9461ED /* SSHConfigServiceWriteTests.swift */,
@@ -1867,6 +1870,7 @@
 				FCE62D1B72DAD6B60526A18A /* SidebarIconReferenceOracle.swift in Sources */,
 				FB4FCDA7C2486303DE92A632 /* SidebarIconScorerTests.swift in Sources */,
 				0F509493A420F6F50001BEF5 /* SidebarLiveRefreshTests.swift in Sources */,
+				511803DE51E29F17B9AD4324 /* SplitDividerInteractionTests.swift in Sources */,
 				D489C4C4FC19FD474C946FCB /* TabGroupingTests.swift in Sources */,
 				5F2888FA2D7296D2A8D63ECE /* TextEncodingDetectorTests.swift in Sources */,
 				06E22E43AD282436F95AD810 /* ThemeManagerDerivedColorTests.swift in Sources */,

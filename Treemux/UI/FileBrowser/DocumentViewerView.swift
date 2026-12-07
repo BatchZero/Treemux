@@ -184,6 +184,7 @@ struct DocumentViewerView: View {
                     .background(theme.paneBackground)
                     .overlay(alignment: .leading) { theme.hairlineColor.frame(width: 1) }
                     .overlay(alignment: .trailing) { theme.hairlineColor.frame(width: 1) }
+                    .zIndex(1)
                     renderedSide(scrollSync: kind == .markdown ? scrollSync : nil)
                         .frame(maxWidth: .infinity)
                 }

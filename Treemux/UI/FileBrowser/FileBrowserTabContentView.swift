@@ -37,6 +37,7 @@ struct FileBrowserTabContentView: View {
                 ) { newFraction in
                     fraction = min(max(newFraction, lowerBound), upperBound)
                 }
+                .zIndex(1)
                 FileViewerPanelView(controller: controller)
                     .frame(width: rightWidth)
             }
