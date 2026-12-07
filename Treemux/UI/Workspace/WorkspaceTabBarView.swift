@@ -309,7 +309,6 @@ struct WorkspaceTabBarView: View {
                     paneCount: tabPaneCount,
                     isDirty: dirtyState(for: tab),
                     dotKind: dotKind(for: tab),
-                    isOnlyTab: workspace.tabs.count == 1,
                     otherTerminalTabs: otherTerminalTabs,
                     sliderNamespace: activeTabSliderNamespace,
                     onSelect: {
@@ -420,8 +419,6 @@ private struct TabButton: View {
     let paneCount: Int
     let isDirty: Bool
     let dotKind: TabActivityDot.Kind?
-    /// True when this is the workspace's only tab (no close affordance).
-    var isOnlyTab: Bool = false
     var otherTerminalTabs: [PaneTransferTabTarget] = []
     let sliderNamespace: Namespace.ID
     let onSelect: () -> Void
@@ -439,8 +436,7 @@ private struct TabButton: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.md, style: .continuous) }
 
     /// Close affordance is revealed on hover and stays visible on the selected
-    /// tab. A lone tab has no × at all: nothing to tell apart, and the tab
-    /// keeps its compact width.
+    /// tab, including when it is the workspace's only tab.
     private var showsClose: Bool { isHovered || isSelected }
 
     var body: some View {
@@ -506,19 +502,18 @@ private struct TabButton: View {
                 // Close button: always laid out (16pt frame, 20pt hit area) so the
                 // title width never shifts; only opacity and hit-testing follow
                 // hover / selection.
-                if !isOnlyTab {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(DesignFonts.glyph(10, weight: .semibold))
-                            .foregroundStyle(theme.textSecondary)
-                            .frame(width: 16, height: 16)
-                            .contentShape(Rectangle().inset(by: -2))
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(showsClose ? 1 : 0)
-                    .allowsHitTesting(showsClose)
-                    .animation(Motion.hoverAnimation(showsClose), value: showsClose)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(DesignFonts.glyph(10, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle().inset(by: -2))
                 }
+                .buttonStyle(.plain)
+                .opacity(showsClose ? 1 : 0)
+                .allowsHitTesting(showsClose)
+                .animation(Motion.hoverAnimation(showsClose), value: showsClose)
+                .accessibilityLabel(Text("Close Tab"))
             }
             .padding(.horizontal, Spacing.p8)
             .frame(height: WindowChromeMetrics.tabHeight)
