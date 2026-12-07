@@ -339,7 +339,8 @@ struct SessionActivityState: Equatable, Sendable {
     }
 
     private mutating func foregroundProcessChanged(_ snapshot: ForegroundProcessSnapshot?) {
-        if let snapshot, let previous = foregroundProcess, previous.pid != snapshot.pid {
+        if let snapshot, let previous = foregroundProcess,
+           previous.pid != snapshot.pid || (previous.pid == 0 && snapshot.pid == 0 && previous.name != snapshot.name) {
             // A different program may not speak OSC 7501; give OSC 9;4 a chance again.
             hasProgramStatus = false
         }

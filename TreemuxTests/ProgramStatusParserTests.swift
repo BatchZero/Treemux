@@ -322,9 +322,37 @@ final class ProgramStatusParserTests: XCTestCase {
         XCTAssertEqual(tracker.root?.state, .working)
         XCTAssertEqual(tracker.root?.progress, 25)
         tracker.apply(ReplayFilter.osc9Progress(in: Data("4;2;80".utf8))!, at: t1)
+        XCTAssertEqual(tracker.root?.state, .error)
         XCTAssertEqual(tracker.root?.progress, 80)
+        tracker.apply(ReplayFilter.osc9Progress(in: Data("4;4;80".utf8))!, at: t1)
+        XCTAssertEqual(tracker.root?.state, .error, "pause preserves the existing progress state")
+        tracker.apply(ReplayFilter.osc9Progress(in: Data("4;3".utf8))!, at: t1)
+        XCTAssertEqual(tracker.root?.state, .working)
+        XCTAssertNil(tracker.root?.progress)
         tracker.apply(ReplayFilter.osc9Progress(in: Data("4;0".utf8))!, at: t1)
         XCTAssertNil(tracker.root)
+    }
+
+    func testTrackerReplaceSyncsAuthoritativeRemoteSnapshot() {
+        var tracker = ProgramStatusTracker()
+        let working = ProgramStatusSnapshot(records: [
+            ProgramStatusRecord(state: .working, id: "", app: "antigravity", since: t0),
+        ])
+        XCTAssertTrue(tracker.replace(with: working))
+        XCTAssertEqual(tracker.snapshot(), working)
+        XCTAssertFalse(tracker.mapsProgressReports, "remote 7501 app locks out OSC 9;4 fallback")
+        XCTAssertFalse(tracker.replace(with: working), "identical snapshot is a no-op")
+
+        let blocked = ProgramStatusSnapshot(records: [
+            ProgramStatusRecord(state: .blocked, id: "", kind: .permission, app: "antigravity", since: t1),
+        ])
+        XCTAssertTrue(tracker.replace(with: blocked))
+        XCTAssertEqual(tracker.root?.state, .blocked)
+        XCTAssertEqual(tracker.root?.kind, .permission)
+
+        XCTAssertTrue(tracker.replace(with: nil))
+        XCTAssertNil(tracker.snapshot())
+        XCTAssertFalse(tracker.replace(with: nil))
     }
 
     func testEffectiveAppInheritsFromNearestAncestor() {

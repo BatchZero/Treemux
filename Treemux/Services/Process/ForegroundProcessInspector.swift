@@ -70,10 +70,11 @@ enum ForegroundProcessInspector {
         return String(slice)
     }
 
-    /// `proc_name` gives the executable basename (truncated by the kernel to
-    /// MAXCOMLEN-1 chars) even when arguments are unreadable.
+    /// `proc_name` gives the executable basename even when arguments are
+    /// unreadable. macOS requires `buffersize >= 2 * MAXCOMLEN` (otherwise
+    /// `proc_name` returns 0).
     private static func processName(pid: pid_t) -> String? {
-        withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXCOMLEN) + 1) { buf in
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: max(256, Int(MAXCOMLEN) * 2 + 1)) { buf in
             guard let base = buf.baseAddress else { return nil }
             let length = proc_name(pid, base, UInt32(buf.count))
             guard length > 0 else { return nil }

@@ -302,10 +302,74 @@ struct ProgramStatusTracker: Sendable {
                                    title: nil, message: nil, since: now)
     }
 
+    /// OSC 9;4 with state 2: maps a progress error onto the root `error` record
+    /// while no OSC 7501 report has been seen, preserving any reported percentage.
+    mutating func progressError(state percent: Double?, at now: Date) {
+        guard mapsProgressReports else { return }
+        let value: Double?
+        if let percent, percent.isFinite {
+            value = min(max(percent, 0), 100)
+        } else {
+            value = nil
+        }
+        let since = (root?.state == .error && root?.app == nil) ? (root?.since ?? now) : now
+        root = ProgramStatusRecord(state: .error, id: "", kind: nil, progress: value, app: nil,
+                                   title: nil, message: "Progress report: error", since: since)
+    }
+
     /// OSC 9;4 with state 0: removes the progress-derived root record.
     mutating func progressCleared(at now: Date) {
         guard mapsProgressReports, let current = root, current.app == nil else { return }
         root = nil
+    }
+
+    /// Replaces the tracked record tree with an authoritative remote snapshot
+    /// (used by relay sessions when syncing `ATTACHING.meta.programStatus` or
+    /// forwarded `programStatus` events from the remote server).
+    /// Returns `true` when the semantic content differs from the previous one
+    /// (ignoring clock/timestamp drift in `since` between remote and local parsing).
+    @discardableResult
+    mutating func replace(with snapshot: ProgramStatusSnapshot?) -> Bool {
+        let before = self.snapshot()
+        guard !Self.semanticallyEqual(before, snapshot) else { return false }
+        root = nil
+        children.removeAll()
+        if let snapshot {
+            for record in snapshot.records {
+                if record.id.isEmpty {
+                    root = record
+                } else if recordCount < Self.maxRecords {
+                    children[record.id] = record
+                }
+            }
+            if root?.app != nil || !children.isEmpty {
+                mapsProgressReports = false
+            }
+        }
+        return true
+    }
+
+    private static func semanticallyEqual(_ lhs: ProgramStatusSnapshot?, _ rhs: ProgramStatusSnapshot?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (a?, b?):
+            guard a.records.count == b.records.count else { return false }
+            for (r1, r2) in zip(a.records, b.records) {
+                if r1.id != r2.id
+                    || r1.state != r2.state
+                    || r1.kind != r2.kind
+                    || r1.progress != r2.progress
+                    || r1.app != r2.app
+                    || r1.title != r2.title
+                    || r1.message != r2.message {
+                    return false
+                }
+            }
+            return true
+        default:
+            return false
+        }
     }
 
     /// OSC 133;A — a new prompt started: drop `working` / `blocked` / `idle`.

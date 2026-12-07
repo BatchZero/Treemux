@@ -749,12 +749,22 @@ struct ReplayFilter: Sendable {
 extension ProgramStatusTracker {
 
     /// Applies an OSC 9;4 report: state 0 clears the progress-derived root
-    /// record, any other state maps to a root `working` record.
+    /// record, state 1/3 map to `working`, state 2 maps to `error`, and
+    /// state 4 (pause) preserves the current record.
     mutating func apply(_ progress: OSC9Progress, at now: Date) {
-        if progress.state == 0 {
+        switch progress.state {
+        case 0:
             progressCleared(at: now)
-        } else {
+        case 1:
             progressReport(state: progress.percent, at: now)
+        case 2:
+            progressError(state: progress.percent, at: now)
+        case 3:
+            progressReport(state: nil, at: now)
+        case 4:
+            break
+        default:
+            break
         }
     }
 }

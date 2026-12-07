@@ -614,7 +614,7 @@ private struct TabActivityDot: View {
     enum Kind: Equatable {
         /// A pane exited or failed to reconnect; the reconnect controls wait on the pane.
         case unhealthy
-        /// An agent is working (static accent dot).
+        /// An agent is working (breathing accent dot).
         case working
         /// Unviewed blocked / error / done / long-command attention.
         case attention(AgentAttentionKind)
@@ -624,53 +624,40 @@ private struct TabActivityDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
     let kind: Kind
-    @State private var pulsing = false
 
     private static let diameter: CGFloat = 6
     private static let ringWidth: CGFloat = 1
 
-    private var pulseAnimation: Animation? {
-        guard !reduceMotion, controlActiveState != .inactive else { return nil }
+    private var pulseMode: SidebarIconActivityBadge.PulseMode {
+        guard !reduceMotion, controlActiveState != .inactive else { return .staticDot }
         switch kind {
-        case .working: return Motion.breathing
-        case .attention(.blocked): return Motion.attention
-        default: return nil
+        case .working: return .working
+        case .attention(.blocked): return .attention
+        default: return .staticDot
         }
     }
 
     var body: some View {
         ZStack {
-            if pulseAnimation != nil {
-                Circle()
-                    .fill(color.opacity(kind == .working ? 0.25 : 0.35))
-                    .frame(width: Self.diameter, height: Self.diameter)
-                    .scaleEffect(pulsing ? 1.85 : 1.0)
-                    .opacity(pulsing ? 0.0 : 0.85)
-            }
             Circle()
                 .fill(theme.windowBackground)
                 .frame(
                     width: Self.diameter + Self.ringWidth * 2,
                     height: Self.diameter + Self.ringWidth * 2
                 )
+            if pulseMode != .staticDot {
+                ActivityPulseHalo(
+                    diameter: Self.diameter,
+                    color: color,
+                    mode: pulseMode
+                )
+                .id(pulseMode)
+            }
             Circle()
                 .fill(color)
                 .frame(width: Self.diameter, height: Self.diameter)
         }
-        .onAppear { syncPulse() }
-        .onChange(of: kind) { _, _ in syncPulse() }
-        .onChange(of: controlActiveState) { _, _ in syncPulse() }
-        .onChange(of: reduceMotion) { _, _ in syncPulse() }
         .accessibilityLabel(accessibilityText)
-    }
-
-    private func syncPulse() {
-        guard let anim = pulseAnimation else {
-            pulsing = false
-            return
-        }
-        pulsing = false
-        withAnimation(anim) { pulsing = true }
     }
 
     private var color: Color {

@@ -72,11 +72,18 @@ final class ClientConnection {
     var isAttachClient: Bool { kind == .attach }
 
     private var attachedSessionID: UUID?
+    private var forwardsEvents = false
     /// Attach clients: the session they attached to.
     var sessionID: UUID? {
         state.lock()
         defer { state.unlock() }
         return attachedSessionID
+    }
+    /// True for relay attach clients that opted into live session event forwarding.
+    var forwardsSessionEvents: Bool {
+        state.lock()
+        defer { state.unlock() }
+        return forwardsEvents
     }
     weak var session: DaemonSession?
 
@@ -107,6 +114,7 @@ final class ClientConnection {
         session = nil
         state.lock()
         attachedSessionID = nil
+        forwardsEvents = false
         state.unlock()
     }
 
@@ -490,6 +498,9 @@ final class ClientConnection {
         guard let session = server.registry.session(id: message.sessionID) else {
             return fail(code: "session_gone", message: "no session \(message.sessionID)")
         }
+        state.lock()
+        forwardsEvents = message.forwardEvents ?? false
+        state.unlock()
         session.attach(self, rows: message.rows, cols: message.cols)
         if let binding = message.binding { session.setBinding(binding) }
         return .continue

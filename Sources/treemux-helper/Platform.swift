@@ -103,7 +103,9 @@ enum Platform {
     /// Name of the program running as `pid`, for foreground-process reporting.
     static func processName(pid: pid_t) -> String? {
         #if canImport(Darwin)
-        var buffer = [CChar](repeating: 0, count: Int(MAXCOMLEN) + 1)
+        // macOS `proc_name` writes up to `2 * MAXCOMLEN` bytes (`p_name`) and
+        // returns 0 if `buffersize < 2 * MAXCOMLEN`, so `MAXCOMLEN + 1` fails.
+        var buffer = [CChar](repeating: 0, count: max(256, Int(MAXCOMLEN) * 2 + 1))
         guard proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return String(cString: buffer)
         #else

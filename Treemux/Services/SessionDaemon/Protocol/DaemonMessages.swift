@@ -157,6 +157,23 @@ struct AttachMessage: Codable, Equatable, Sendable {
     var rows: UInt16
     var cols: UInt16
     var binding: DaemonSessionBinding?
+    /// Relay clients set this to `true` so the remote server forwards session
+    /// activity events (`programStatus`, `foregroundChanged`) over the attach stream.
+    var forwardEvents: Bool?
+
+    init(
+        sessionID: UUID,
+        rows: UInt16,
+        cols: UInt16,
+        binding: DaemonSessionBinding?,
+        forwardEvents: Bool? = nil
+    ) {
+        self.sessionID = sessionID
+        self.rows = rows
+        self.cols = cols
+        self.binding = binding
+        self.forwardEvents = forwardEvents
+    }
 }
 
 /// Session metadata tracked by the daemon.

@@ -122,6 +122,9 @@ final class TitleNormalizerTests: XCTestCase {
         XCTAssertEqual(TitleNormalizer.classify(raw: "Build parser - fix bug - GitHub Copilot"),
                        TitleClassification(tool: .copilot, state: nil))
         XCTAssertEqual(TitleNormalizer.classify(raw: "Cursor Agent (main)"), TitleClassification(tool: .cursorAgent, state: nil))
+        XCTAssertEqual(TitleNormalizer.classify(raw: "Antigravity"), TitleClassification(tool: .antigravity, state: nil))
+        XCTAssertEqual(TitleNormalizer.classify(raw: "agy"), TitleClassification(tool: .antigravity, state: nil))
+        XCTAssertEqual(TitleNormalizer.classify(raw: "agy --dangerously-skip-permissions"), TitleClassification(tool: .antigravity, state: nil))
     }
 
     func testClassifiesThroughTmuxFormat() {

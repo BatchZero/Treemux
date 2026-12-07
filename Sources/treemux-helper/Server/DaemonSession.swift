@@ -87,6 +87,8 @@ final class DaemonSession {
     private let rulesStore: ResumeRulesStore
     /// Foreground process group last observed on the PTY (`tcgetpgrp`).
     private var lastForegroundPID: pid_t = 0
+    /// Executable name of `lastForegroundPID`, surfaced in `ATTACHING.meta` for relays.
+    private var lastForegroundName: String?
     /// Minimum interval between `tcgetpgrp` probes during high-throughput PTY output bursts.
     private static let foregroundProbeInterval: TimeInterval = 0.05
     private var lastForegroundProbeAt: Date = .distantPast
@@ -316,7 +318,7 @@ final class DaemonSession {
             title: self.title,
             workingDirectory: self.workingDirectory,
             programStatus: self.programStatusTracker.snapshot(),
-            foregroundName: nil
+            foregroundName: self.lastForegroundName
         )
         lock.unlock()
 
@@ -663,10 +665,30 @@ final class DaemonSession {
                 ingest(frame.payload)
             case .attaching:
                 guard let message = try? DaemonMessageCoding.decode(AttachingMessage.self, from: frame.payload) else { continue }
+                let now = Date()
+                var statusBroadcast: DaemonEventMessage?
+                var foregroundBroadcast: DaemonEventMessage?
+                var metaChanged = false
                 lock.lock()
                 reconnectAttempt = 0
                 let currentRows = self.rows
                 let currentCols = self.cols
+                if programStatusTracker.replace(with: message.meta.programStatus) {
+                    metaChanged = true
+                    var tmp: [DaemonEventMessage] = []
+                    appendProgramStatusEvent(report: nil, at: now, to: &tmp)
+                    statusBroadcast = tmp.first
+                }
+                if let fgName = message.meta.foregroundName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !fgName.isEmpty {
+                    lastForegroundName = fgName
+                    foregroundBroadcast = DaemonEventMessage(
+                        type: .foregroundChanged,
+                        timestamp: now,
+                        sessionID: id,
+                        foregroundName: fgName
+                    )
+                }
                 let hook = hooks
                 lock.unlock()
                 // RelayClient attaches with a fixed 24x80 default (no remote tty);
@@ -677,18 +699,66 @@ final class DaemonSession {
                     _ = currentRelay()?.send(DaemonFrame(type: .resize, payload: resizePayload))
                 }
                 updateMeta(title: message.meta.title, workingDirectory: message.meta.workingDirectory)
+                if metaChanged { hook?.onMetaChanged(self) }
                 DaemonLog.info("session \(id): relay attached (\(message.replayBytes) replay bytes, remote alive=\(message.alive))")
-                hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "connected"), nil)
-            case .event:
-                guard let event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload) else { continue }
+                hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: now, sessionID: id, state: "connected"), nil)
+                if let statusBroadcast { hook?.broadcastEvent(statusBroadcast, nil) }
+                if let foregroundBroadcast { hook?.broadcastEvent(foregroundBroadcast, nil) }
+            case .replayEnd:
+                guard let message = try? DaemonMessageCoding.decode(ReplayEndMessage.self, from: frame.payload),
+                      !message.pendingEvents.isEmpty else { continue }
+                var forwardEvents: [DaemonEventMessage] = []
                 lock.lock()
-                if event.type == .exited { remoteExitCode = event.exitCode }
+                for var pendingEvent in message.pendingEvents {
+                    pendingEvent.sessionID = id
+                    pendingEvent.pending = true
+                    if attached.isEmpty {
+                        pendingEvents.append(pendingEvent)
+                        if pendingEvents.count > Self.pendingEventsCap {
+                            pendingEvents.removeFirst(pendingEvents.count - Self.pendingEventsCap)
+                        }
+                    }
+                    forwardEvents.append(pendingEvent)
+                }
                 let hook = hooks
                 lock.unlock()
-                // GUI control clients, and attach clients for `exited` (so the
-                // GUI's attach client exits with the remote's code like a local
-                // session would).
-                hook?.broadcastEvent(event, event.type == .exited ? id : nil)
+                for pendingEvent in forwardEvents {
+                    hook?.broadcastEvent(pendingEvent, nil)
+                }
+            case .event:
+                guard var event = try? DaemonMessageCoding.decode(DaemonEventMessage.self, from: frame.payload) else { continue }
+                event.sessionID = id
+                var shouldBroadcast = true
+                var metaChanged = false
+                lock.lock()
+                switch event.type {
+                case .exited:
+                    remoteExitCode = event.exitCode
+                case .programStatus:
+                    // Deduplicate against live OUTPUT parsing so upgraded remote
+                    // servers do not emit duplicate programStatus broadcasts.
+                    if programStatusTracker.replace(with: event.programStatus) {
+                        metaChanged = true
+                    } else {
+                        shouldBroadcast = false
+                    }
+                case .foregroundChanged:
+                    if let fgName = event.foregroundName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !fgName.isEmpty {
+                        lastForegroundName = fgName
+                    }
+                default:
+                    break
+                }
+                let hook = hooks
+                lock.unlock()
+                if metaChanged { hook?.onMetaChanged(self) }
+                if shouldBroadcast {
+                    // GUI control clients, and attach clients for `exited` (so the
+                    // GUI's attach client exits with the remote's code like a local
+                    // session would).
+                    hook?.broadcastEvent(event, event.type == .exited ? id : nil)
+                }
             case .error:
                 if let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: frame.payload) {
                     DaemonLog.error("session \(id): relay error \(message.code): \(message.message)")
@@ -1031,6 +1101,7 @@ final class DaemonSession {
             return (nil, nil, true)
         }
         lastForegroundPID = pgid
+        lastForegroundName = name
         let event = DaemonEventMessage(
             type: .foregroundChanged, timestamp: now, sessionID: id,
             foregroundPID: pgid, foregroundName: name
@@ -1173,10 +1244,14 @@ final class DaemonSession {
             case .offlineEvent:
                 break // never produced in live mode
             case .programStatus(let report):
-                // Relay: the remote tracks status and sends the events.
-                guard !backend.isRelay else { return }
+                // Also track OSC 7501 parsed from relayed OUTPUT so both legacy
+                // and upgraded remote servers keep local status/summaries in sync.
+                let before = programStatusTracker.snapshot()
                 programStatusTracker.apply(report, at: now)
-                appendProgramStatusEvent(report: report, at: now, to: &broadcasts)
+                if programStatusTracker.snapshot() != before || !report.isClear {
+                    appendProgramStatusEvent(report: report, at: now, to: &broadcasts)
+                    metaChanged = true
+                }
             case .programResume(let report):
                 guard !backend.isRelay else { return }
                 if handleResumeReport(report, at: now, broadcasts: &broadcasts) {
@@ -1243,8 +1318,11 @@ final class DaemonSession {
         case 9:
             if let payload = ReplayFilter.oscPayload(after: 9, in: body),
                let progress = ReplayFilter.osc9Progress(in: payload) {
+                let before = programStatusTracker.snapshot()
                 programStatusTracker.apply(progress, at: now)
-                appendProgramStatusEvent(report: nil, at: now, to: &broadcasts)
+                if programStatusTracker.snapshot() != before {
+                    appendProgramStatusEvent(report: nil, at: now, to: &broadcasts)
+                }
             }
             return false
 

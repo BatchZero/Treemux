@@ -3,6 +3,7 @@
 //  Treemux
 //
 
+import AppKit
 import SwiftUI
 
 // MARK: - Activity Indicator State
@@ -276,10 +277,37 @@ struct SidebarIconActivityBadge: View {
         case hollow
     }
 
-    enum PulseMode: Equatable {
+    enum PulseMode: Hashable, Equatable {
         case staticDot
         case working
         case attention
+
+        /// Maximum outer expansion scale for the diffusing pulse halo.
+        var haloTargetScale: CGFloat {
+            switch self {
+            case .staticDot: return 1.0
+            case .working: return 2.05
+            case .attention: return 2.35
+            }
+        }
+
+        /// Starting opacity of the diffusing halo before it fades to zero.
+        var haloStartOpacity: Double {
+            switch self {
+            case .staticDot: return 0.0
+            case .working: return 0.72
+            case .attention: return 0.85
+            }
+        }
+
+        /// Duration (seconds) for one outward ripple cycle.
+        var haloDuration: CFTimeInterval {
+            switch self {
+            case .staticDot: return 0
+            case .working: return 1.8
+            case .attention: return 1.1
+            }
+        }
     }
 
     let size: CGFloat
@@ -293,7 +321,6 @@ struct SidebarIconActivityBadge: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
-    @State private var pulsing = false
 
     private var badgeSize: CGFloat {
         max(6, size * 0.28)
@@ -303,22 +330,20 @@ struct SidebarIconActivityBadge: View {
         pulseMode != .staticDot && !reduceMotion && controlActiveState != .inactive
     }
 
-    private var pulseAnimation: Animation {
-        pulseMode == .attention ? Motion.attention : Motion.breathing
-    }
-
     var body: some View {
         ZStack {
-            if shouldAnimate {
-                Circle()
-                    .fill(color.opacity(pulseMode == .attention ? 0.35 : 0.24))
-                    .frame(width: badgeSize, height: badgeSize)
-                    .scaleEffect(pulsing ? (pulseMode == .attention ? 1.9 : 1.55) : 1.0)
-                    .opacity(pulsing ? 0.0 : 0.9)
-            }
+            // Cutout backdrop sits at the bottom so the icon tile never bleeds
+            // into the badge, while keeping the pulse halo unobstructed above it.
             Circle()
                 .fill(ringColor)
                 .frame(width: badgeSize + 2.5, height: badgeSize + 2.5)
+            if shouldAnimate {
+                ActivityPulseHalo(
+                    diameter: badgeSize,
+                    color: color,
+                    mode: pulseMode
+                )
+            }
             switch style {
             case .solid:
                 Circle()
@@ -330,19 +355,162 @@ struct SidebarIconActivityBadge: View {
                     .frame(width: badgeSize + 0.5, height: badgeSize + 0.5)
             }
         }
-        .onAppear { syncPulse() }
-        .onChange(of: shouldAnimate) { _, _ in syncPulse() }
-        .onChange(of: pulseMode) { _, _ in syncPulse() }
+    }
+}
+
+/// Outward-diffusing halo shared by sidebar and tab activity indicators.
+/// Uses a Core Animation `CAAnimationGroup` hosted in an `NSViewRepresentable`
+/// so the repeating pulse runs cleanly in the render server without SwiftUI
+/// `NSHostingView` transaction-coalescing issues or main-thread timer wakeups.
+struct ActivityPulseHalo: View {
+    let diameter: CGFloat
+    let color: Color
+    let mode: SidebarIconActivityBadge.PulseMode
+
+    var body: some View {
+        ActivityPulseHaloLayerView(
+            diameter: diameter,
+            color: NSColor(color),
+            targetScale: mode.haloTargetScale,
+            startOpacity: Float(mode.haloStartOpacity),
+            duration: mode.haloDuration
+        )
+        .frame(width: diameter, height: diameter)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ActivityPulseHaloLayerView: NSViewRepresentable {
+    let diameter: CGFloat
+    let color: NSColor
+    let targetScale: CGFloat
+    let startOpacity: Float
+    let duration: CFTimeInterval
+
+    func makeNSView(context: Context) -> PulseHaloNSView {
+        let view = PulseHaloNSView()
+        view.configure(
+            diameter: diameter,
+            color: color,
+            targetScale: targetScale,
+            startOpacity: startOpacity,
+            duration: duration
+        )
+        return view
     }
 
-    private func syncPulse() {
-        guard shouldAnimate else {
-            pulsing = false
+    func updateNSView(_ nsView: PulseHaloNSView, context: Context) {
+        nsView.configure(
+            diameter: diameter,
+            color: color,
+            targetScale: targetScale,
+            startOpacity: startOpacity,
+            duration: duration
+        )
+    }
+}
+
+private final class PulseHaloNSView: NSView {
+    static let animationKey = "treemux.activityPulse"
+
+    private let haloLayer = CALayer()
+    private var currentDiameter: CGFloat = 0
+    private var currentTargetScale: CGFloat = 1
+    private var currentStartOpacity: Float = 0
+    private var currentDuration: CFTimeInterval = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.addSublayer(haloLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        layer?.masksToBounds = false
+        if window != nil {
+            restartAnimationIfNeeded(force: true)
+        } else {
+            haloLayer.removeAnimation(forKey: Self.animationKey)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        haloLayer.bounds = CGRect(x: 0, y: 0, width: currentDiameter, height: currentDiameter)
+        haloLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        haloLayer.cornerRadius = currentDiameter / 2
+        CATransaction.commit()
+    }
+
+    func configure(
+        diameter: CGFloat,
+        color: NSColor,
+        targetScale: CGFloat,
+        startOpacity: Float,
+        duration: CFTimeInterval
+    ) {
+        let resolvedColor = color.usingColorSpace(.sRGB)?.cgColor ?? color.cgColor
+        let geometryChanged = currentDiameter != diameter
+        let paramsChanged = currentTargetScale != targetScale
+            || currentStartOpacity != startOpacity
+            || currentDuration != duration
+
+        currentDiameter = diameter
+        currentTargetScale = targetScale
+        currentStartOpacity = startOpacity
+        currentDuration = duration
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        haloLayer.backgroundColor = resolvedColor
+        if geometryChanged {
+            haloLayer.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+            haloLayer.cornerRadius = diameter / 2
+            haloLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        CATransaction.commit()
+
+        restartAnimationIfNeeded(force: paramsChanged)
+    }
+
+    private func restartAnimationIfNeeded(force: Bool) {
+        guard window != nil, currentDuration > 0, currentTargetScale > 1.0 else {
+            haloLayer.removeAnimation(forKey: Self.animationKey)
             return
         }
-        pulsing = false
-        withAnimation(pulseAnimation) {
-            pulsing = true
+        if !force, haloLayer.animation(forKey: Self.animationKey) != nil {
+            return
         }
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1.0
+        scale.toValue = currentTargetScale
+
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = currentStartOpacity
+        opacity.toValue = 0.0
+
+        let group = CAAnimationGroup()
+        group.animations = [scale, opacity]
+        group.duration = currentDuration
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        group.repeatCount = .infinity
+        group.isRemovedOnCompletion = false
+
+        haloLayer.opacity = 0
+        haloLayer.add(group, forKey: Self.animationKey)
     }
 }

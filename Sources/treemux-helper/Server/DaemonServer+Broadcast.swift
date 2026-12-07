@@ -48,7 +48,8 @@ extension DaemonServer {
 
     /// Sends an event to every GUI / CLI control client and, when `sessionID`
     /// is given, to the attach clients of that session (after whatever output
-    /// is already queued for them).
+    /// is already queued for them). Relay attach clients (`forwardsSessionEvents`)
+    /// also receive `programStatus` and `foregroundChanged` for their session.
     func broadcastEvent(_ event: DaemonEventMessage, toAttachClientsOf sessionID: UUID?) {
         let encoded = DaemonFrameCodec.encode(
             DaemonFrame(type: .event, payload: (try? DaemonMessageCoding.encode(event)) ?? Data())
@@ -57,8 +58,16 @@ extension DaemonServer {
         for client in allClients where client.handshakeCompleted && client.kind != .attach {
             client.sendEncoded(encoded)
         }
-        guard let sessionID else { return }
-        for client in allClients where client.kind == .attach && client.sessionID == sessionID {
+        if let sessionID {
+            for client in allClients where client.kind == .attach && client.sessionID == sessionID {
+                client.sendEncoded(encoded)
+            }
+            return
+        }
+        guard let targetSessionID = event.sessionID,
+              event.type == .programStatus || event.type == .foregroundChanged else { return }
+        for client in allClients
+        where client.kind == .attach && client.forwardsSessionEvents && client.sessionID == targetSessionID {
             client.sendEncoded(encoded)
         }
     }

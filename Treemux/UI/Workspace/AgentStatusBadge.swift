@@ -26,6 +26,20 @@ struct AgentStatusGlyph: View {
         !reduceMotion && controlActiveState != .inactive
     }
 
+    private struct PulseTaskKey: Equatable {
+        let shouldAnimate: Bool
+        let state: AgentState
+        let hasProgress: Bool
+    }
+
+    private var pulseTaskKey: PulseTaskKey {
+        PulseTaskKey(
+            shouldAnimate: shouldAnimate,
+            state: status.state,
+            hasProgress: status.progress != nil
+        )
+    }
+
     var body: some View {
         Group {
             switch status.state {
@@ -43,25 +57,22 @@ struct AgentStatusGlyph: View {
                     .frame(width: size, height: size)
             }
         }
-        .onAppear { syncPulse() }
-        .onChange(of: status.state) { _, _ in syncPulse() }
-        .onChange(of: shouldAnimate) { _, _ in syncPulse() }
-    }
-
-    private func syncPulse() {
-        guard shouldAnimate else {
+        .task(id: pulseTaskKey) {
             pulsing = false
-            return
-        }
-        switch status.state {
-        case .working where status.progress == nil:
-            pulsing = false
-            withAnimation(Motion.breathing) { pulsing = true }
-        case .blocked:
-            pulsing = false
-            withAnimation(Motion.attention) { pulsing = true }
-        default:
-            pulsing = false
+            guard shouldAnimate else { return }
+            let animation: Animation?
+            switch status.state {
+            case .working where status.progress == nil:
+                animation = Motion.breathing
+            case .blocked:
+                animation = Animation.easeOut(duration: 1.1).repeatForever(autoreverses: false)
+            default:
+                animation = nil
+            }
+            guard let animation else { return }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(animation) { pulsing = true }
         }
     }
 

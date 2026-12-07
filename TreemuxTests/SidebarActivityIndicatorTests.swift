@@ -389,4 +389,228 @@ final class SidebarActivityIndicatorTests: XCTestCase {
         let blocked = SidebarActivitySummary(indicator: .attention(.blocked), activeSessionCount: 1, backgroundSessionCount: 0)
         XCTAssertTrue(blocked.tooltipText?.contains("·") == true)
     }
+
+    // MARK: - Pulse Halo Visibility Geometry
+
+    func testPulseHaloExpandsClearlyBeyondCutoutRingForWorkspaceAndWorktreeSizes() {
+        let iconSizes: [CGFloat] = [22, 16]
+        for size in iconSizes {
+            let badgeSize = max(6, size * 0.28)
+            let cutoutDiameter = badgeSize + 2.5
+
+            let workingDiameter = badgeSize * SidebarIconActivityBadge.PulseMode.working.haloTargetScale
+            let attentionDiameter = badgeSize * SidebarIconActivityBadge.PulseMode.attention.haloTargetScale
+
+            // Halo must clearly clear the cutout ring so breathing/attention pulses are visible.
+            XCTAssertGreaterThan(workingDiameter, cutoutDiameter + 2.5, "working halo too small for icon size \(size)")
+            XCTAssertGreaterThan(attentionDiameter, workingDiameter, "blocked pulse should expand wider than working")
+            XCTAssertGreaterThan(
+                SidebarIconActivityBadge.PulseMode.attention.haloStartOpacity,
+                SidebarIconActivityBadge.PulseMode.working.haloStartOpacity
+            )
+            XCTAssertGreaterThanOrEqual(SidebarIconActivityBadge.PulseMode.working.haloStartOpacity, 0.5)
+        }
+    }
+
+    // MARK: - Local & Remote All-State Coverage (including agy)
+
+    func testLocalAgyAllIndicatorStatesViaOSC7501AndFallbackHeuristics() throws {
+        let path = "/srv/repo"
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: path))
+        defer { ws.terminateAllSessions() }
+
+        let ctrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: path))
+        let session = try XCTUnwrap(ctrl.sessions.values.first)
+
+        // Idle opened terminal -> .sessionRunning.
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .sessionRunning)
+
+        // agy OSC 7501 lifecycle: working -> blocked -> error -> done -> idle -> clear.
+        session.applyActivity(.programStatus(ProgramStatusReport(state: .working, app: "antigravity")))
+        XCTAssertEqual(session.activity.tool, .antigravity)
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .working)
+
+        session.applyActivity(.programStatus(ProgramStatusReport(state: .blocked, kind: .permission, app: "antigravity", message: "Approve tool?")))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.blocked))
+
+        session.applyActivity(.programStatus(ProgramStatusReport(state: .error, app: "antigravity", message: "Failed")))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.error))
+
+        session.applyActivity(.programStatus(ProgramStatusReport(state: .done, app: "antigravity", message: "Done")))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.done))
+
+        session.applyActivity(.programStatus(ProgramStatusReport(state: .idle, app: "antigravity")))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .sessionRunning)
+
+        // Non-7501 fallback: agy command title + screen heuristics -> working / blocked.
+        var fallback = SessionActivityState()
+        let t0 = Date(timeIntervalSince1970: 2_000)
+        fallback.apply(.titleChanged("agy --dangerously-skip-permissions"), at: t0)
+        XCTAssertEqual(fallback.tool, .antigravity)
+        fallback.apply(.screenText(["Thinking... (esc to cancel)"]), at: t0)
+        fallback.apply(.screenText(["Thinking... (esc to cancel)"]), at: t0.addingTimeInterval(0.7))
+        XCTAssertEqual(fallback.status?.state, .working)
+        fallback.apply(.screenText(["Do you want to proceed?"]), at: t0.addingTimeInterval(1.4))
+        fallback.apply(.screenText(["Do you want to proceed?"]), at: t0.addingTimeInterval(2.1))
+        XCTAssertEqual(fallback.status?.state, .blocked)
+    }
+
+    func testRemoteSSHWorkspaceSupportsAllActivityIndicatorsAndIgnoresLocalPIDLookup() throws {
+        let target = SSHTarget(
+            host: "remote.example.com",
+            port: 22,
+            user: "dev",
+            identityFile: nil,
+            displayName: "dev@remote.example.com",
+            remotePath: "/srv/remote-app"
+        )
+        let bgID = UUID()
+        let paneID = UUID()
+        let tab = WorkspaceTabStateRecord(
+            title: "Remote",
+            kind: .terminal,
+            layout: .pane(PaneLeaf(paneID: paneID)),
+            panes: [
+                PaneSnapshot(
+                    id: paneID,
+                    backend: .ssh(SSHSessionConfig(target: target, remoteCommand: nil)),
+                    workingDirectory: "/srv/remote-app",
+                    sessionID: bgID
+                ),
+            ],
+            focusedPaneID: paneID
+        )
+        let record = WorkspaceRecord(
+            id: UUID(),
+            kind: .repository,
+            name: "remote-app",
+            repositoryPath: nil,
+            isPinned: false,
+            isArchived: false,
+            sshTarget: target,
+            worktreeStates: [
+                WorktreeSessionStateRecord(
+                    worktreePath: "/srv/remote-app",
+                    branch: nil,
+                    tabs: [tab],
+                    selectedTabID: tab.id
+                ),
+            ],
+            worktreeOrder: nil,
+            workspaceIcon: nil,
+            worktreeIconOverrides: nil
+        )
+        let ws = WorkspaceModel(from: record, restoreTabs: true)
+        defer { ws.terminateAllSessions() }
+
+        // 0. No daemon sessions -> .none.
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .none)
+
+        // 1. Unopened remote background relay session -> .backgroundSession (hollow ring).
+        let relayBackend = try XCTUnwrap(RemoteRelay.backend(config: SSHSessionConfig(target: target, remoteCommand: nil), workingDirectory: "/srv/remote-app"))
+        var remoteSummary = SessionSummary(
+            sessionID: bgID,
+            alive: true,
+            exitCode: nil,
+            title: "dev@remote.example.com",
+            workingDirectory: "/srv/remote-app",
+            backend: relayBackend,
+            binding: nil,
+            attachedClients: 0,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            pendingEventCount: 0,
+            programStatus: nil,
+            resume: nil
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [bgID: remoteSummary], unattachedAttention: [:]).indicator, .backgroundSession)
+
+        // Background remote agent working -> .working.
+        remoteSummary.programStatus = ProgramStatusSnapshot(records: [
+            ProgramStatusRecord(state: .working, id: "", app: "antigravity", since: Date()),
+        ])
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [bgID: remoteSummary], unattachedAttention: [:]).indicator, .working)
+
+        // Background remote unattached bell -> .attention(.done), blocked notification -> .attention(.blocked).
+        remoteSummary.programStatus = nil
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [bgID: remoteSummary], unattachedAttention: [bgID: .done]).indicator, .attention(.done))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [bgID: remoteSummary], unattachedAttention: [bgID: .blocked]).indicator, .attention(.blocked))
+
+        // 2. Opened remote session: verify foregroundChanged uses remote foregroundName
+        //    rather than inspecting the local macOS process with the same PID (e.g. PID 1 / self PID).
+        let ctrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: "/srv/remote-app"))
+        let session = try XCTUnwrap(ctrl.sessions.values.first)
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .sessionRunning)
+
+        let localSelfPID = ProcessInfo.processInfo.processIdentifier
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .foregroundChanged,
+            timestamp: Date(),
+            sessionID: bgID,
+            foregroundPID: localSelfPID,
+            foregroundName: "agy"
+        ))
+        XCTAssertEqual(session.activity.foregroundProcess?.name, "agy", "remote foregroundChanged must never resolve the local PID")
+        XCTAssertEqual(session.activity.tool, .antigravity)
+
+        // Live remote states via daemon events: working, done, error, blocked, bell, longCommand.
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .programStatus,
+            timestamp: Date(),
+            sessionID: bgID,
+            programStatus: ProgramStatusSnapshot(records: [
+                ProgramStatusRecord(state: .working, id: "", app: "antigravity", since: Date()),
+            ])
+        ))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .working)
+
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .programStatus,
+            timestamp: Date(),
+            sessionID: bgID,
+            programStatus: ProgramStatusSnapshot(records: [
+                ProgramStatusRecord(state: .done, id: "", app: "antigravity", since: Date()),
+            ])
+        ))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.done))
+
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .programStatus,
+            timestamp: Date(),
+            sessionID: bgID,
+            programStatus: ProgramStatusSnapshot(records: [
+                ProgramStatusRecord(state: .error, id: "", app: "antigravity", since: Date()),
+            ])
+        ))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.error))
+
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .programStatus,
+            timestamp: Date(),
+            sessionID: bgID,
+            programStatus: ProgramStatusSnapshot(records: [
+                ProgramStatusRecord(state: .blocked, id: "", kind: .permission, app: "antigravity", since: Date()),
+            ])
+        ))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.blocked))
+
+        // User input clears attention back to .sessionRunning.
+        session.applyActivity(.userInput)
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .sessionRunning)
+
+        // Pending offline bell on remote session -> .attention(.done).
+        session.applyDaemonEvent(DaemonEventMessage(type: .bell, timestamp: Date(), sessionID: bgID, pending: true))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.done))
+
+        // Pending offline permission notify -> .attention(.blocked).
+        session.applyDaemonEvent(DaemonEventMessage(
+            type: .notify,
+            timestamp: Date(),
+            sessionID: bgID,
+            title: "Antigravity",
+            body: "Needs your permission",
+            pending: true
+        ))
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.blocked))
+    }
 }

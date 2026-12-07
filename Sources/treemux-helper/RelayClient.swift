@@ -165,7 +165,11 @@ private final class RelayRunner {
 
     private func sendAttach() throws {
         try send(DaemonFrame(type: .attach, payload: try DaemonMessageCoding.encode(AttachMessage(
-            sessionID: options.sessionID, rows: RelaySupport.defaultRows, cols: RelaySupport.defaultCols, binding: nil
+            sessionID: options.sessionID,
+            rows: RelaySupport.defaultRows,
+            cols: RelaySupport.defaultCols,
+            binding: nil,
+            forwardEvents: true
         ))))
     }
 

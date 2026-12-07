@@ -565,4 +565,233 @@ final class SidebarLiveRefreshTests: XCTestCase {
         XCTAssertFalse(outline.isItemExpanded(collapsedNode), "collapsed workspace must stay collapsed when its section expands")
         XCTAssertTrue(outline.isItemExpanded(expandedNode), "non-collapsed workspace must expand when its section expands")
     }
+
+    /// Drives the real SwiftUI/AppKit outline sidebar through every activity
+    /// indicator state on both a local workspace and a remote SSH workspace,
+    /// confirming that in-place cell updates render the right indicator and
+    /// pulse halo mode in `SidebarCellView`'s `NSHostingView`.
+    func testAllActivityIndicatorStatesRefreshLiveForLocalAndRemoteWorkspaces() throws {
+        let localWS = WorkspaceModel(name: "local-repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/srv/local-repo"))
+        let target = SSHTarget(
+            host: "box.example.com",
+            port: 22,
+            user: "dev",
+            identityFile: nil,
+            displayName: "dev@box.example.com",
+            remotePath: "/srv/remote-repo"
+        )
+        let remoteWS = WorkspaceModel(name: "remote-repo", kind: .repository, sshTarget: target)
+        defer {
+            localWS.terminateAllSessions()
+            remoteWS.terminateAllSessions()
+        }
+
+        let store = WorkspaceStore()
+        store.workspaces = [localWS, remoteWS]
+        store.selectedWorkspaceID = localWS.id
+
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let rootView = WorkspaceSidebarView()
+            .environment(store)
+            .environment(theme)
+            .environment(LanguageManager(languageCode: "en"))
+            .environment(WindowManager(store: store))
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 280, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.makeKeyAndOrderFront(nil)
+        self.window = window
+        spin()
+
+        let outline = try XCTUnwrap(findOutlineView(in: hostingView))
+
+        func rowIndex(for workspace: WorkspaceModel) -> Int? {
+            (0..<outline.numberOfRows).first { row in
+                (outline.item(atRow: row) as? SidebarNodeItem)?.nodeID == workspace.id.uuidString
+            }
+        }
+
+        func hostedCell(for workspace: WorkspaceModel) -> SidebarCellView? {
+            guard let row = rowIndex(for: workspace) else { return nil }
+            return outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView
+        }
+
+        func hostedRow(for workspace: WorkspaceModel) -> SidebarNodeRow? {
+            guard let cell = hostedCell(for: workspace),
+                  let hosting = cell.subviews.lazy.compactMap({ $0 as? NSHostingView<AnyView> }).first else {
+                return nil
+            }
+            return firstValue(ofType: SidebarNodeRow.self, in: hosting.rootView, depth: 10)
+        }
+
+        func collectAnimations(in layer: CALayer?) -> [String] {
+            guard let layer else { return [] }
+            var keys = layer.animationKeys() ?? []
+            for sub in layer.sublayers ?? [] {
+                keys.append(contentsOf: collectAnimations(in: sub))
+            }
+            return keys
+        }
+
+        for (ws, path) in [(localWS, "/srv/local-repo"), (remoteWS, "/srv/remote-repo")] {
+            XCTAssertEqual(hostedRow(for: ws)?.activityIndicator, SidebarIconActivityIndicator.none)
+
+            let ctrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: path))
+            let session = try XCTUnwrap(ctrl.sessions.values.first)
+            spin()
+            XCTAssertEqual(hostedRow(for: ws)?.activityIndicator, .sessionRunning)
+
+            // Working (breathing pulse).
+            session.applyActivity(.programStatus(ProgramStatusReport(state: .working, app: "antigravity")))
+            spin(0.1)
+            let workingRow = try XCTUnwrap(hostedRow(for: ws))
+            XCTAssertEqual(workingRow.activityIndicator, .working)
+            XCTAssertEqual(workingRow.activityIndicator.pulseMode(isAnimated: true), .working)
+            if NSApp.isActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let workingAnims = collectAnimations(in: hostedCell(for: ws)?.layer)
+                XCTAssertTrue(
+                    workingAnims.contains("treemux.activityPulse"),
+                    "expected active Core Animation on working badge halo in NSHostingView for \(ws.name); got \(workingAnims)"
+                )
+            }
+
+            // Done (green static).
+            session.applyActivity(.programStatus(ProgramStatusReport(state: .done, app: "antigravity")))
+            spin()
+            let doneRow = try XCTUnwrap(hostedRow(for: ws))
+            XCTAssertEqual(doneRow.activityIndicator, .attention(.done))
+            XCTAssertEqual(doneRow.activityIndicator.pulseMode(isAnimated: true), .staticDot)
+
+            // Error (red static).
+            session.applyActivity(.programStatus(ProgramStatusReport(state: .error, app: "antigravity")))
+            spin()
+            XCTAssertEqual(hostedRow(for: ws)?.activityIndicator, .attention(.error))
+
+            // Blocked (amber attention pulse).
+            session.applyActivity(.programStatus(ProgramStatusReport(state: .blocked, kind: .permission, app: "antigravity")))
+            spin(0.1)
+            let blockedRow = try XCTUnwrap(hostedRow(for: ws))
+            XCTAssertEqual(blockedRow.activityIndicator, .attention(.blocked))
+            XCTAssertEqual(blockedRow.activityIndicator.pulseMode(isAnimated: true), .attention)
+            if NSApp.isActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let blockedAnims = collectAnimations(in: hostedCell(for: ws)?.layer)
+                XCTAssertTrue(
+                    blockedAnims.contains("treemux.activityPulse"),
+                    "expected active Core Animation on blocked badge halo in NSHostingView for \(ws.name); got \(blockedAnims)"
+                )
+            }
+
+            // User input clears attention back to .sessionRunning.
+            session.applyActivity(.userInput)
+            spin()
+            XCTAssertEqual(hostedRow(for: ws)?.activityIndicator, .sessionRunning)
+
+            // Terminate clears back to .none.
+            ws.terminateAllSessions()
+            spin()
+            XCTAssertEqual(hostedRow(for: ws)?.activityIndicator, SidebarIconActivityIndicator.none)
+        }
+    }
+
+    /// Verifies at the Core Animation layer level that `SidebarIconActivityBadge`
+    /// attaches its repeating `treemux.activityPulse` animation for `.working`
+    /// and `.attention` when active, and removes it when inactive or static.
+    func testSidebarIconActivityBadgeMountsAndPausesCoreAnimationHalo() throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion is enabled on this host")
+
+        func collectAnimations(in layer: CALayer?) -> [String] {
+            guard let layer else { return [] }
+            var keys = layer.animationKeys() ?? []
+            for sub in layer.sublayers ?? [] {
+                keys.append(contentsOf: collectAnimations(in: sub))
+            }
+            return keys
+        }
+
+        let hosting = NSHostingView(
+            rootView: AnyView(
+                SidebarIconActivityBadge(
+                    size: 22,
+                    color: .blue,
+                    ringColor: .white,
+                    style: .solid,
+                    pulseMode: .working
+                )
+                .environment(\.controlActiveState, .key)
+            )
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 64, height: 64),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        self.window = window
+        spin(0.1)
+
+        XCTAssertTrue(
+            collectAnimations(in: hosting.layer).contains("treemux.activityPulse"),
+            "working badge must attach Core Animation pulse halo when active"
+        )
+
+        // Switching to blocked (.attention) keeps the Core Animation halo active.
+        hosting.rootView = AnyView(
+            SidebarIconActivityBadge(
+                size: 22,
+                color: .orange,
+                ringColor: .white,
+                style: .solid,
+                pulseMode: .attention
+            )
+            .environment(\.controlActiveState, .key)
+        )
+        spin(0.1)
+        XCTAssertTrue(
+            collectAnimations(in: hosting.layer).contains("treemux.activityPulse"),
+            "blocked badge must attach Core Animation pulse halo when active"
+        )
+
+        // Inactive window pauses/removes the halo animation for zero background cost.
+        hosting.rootView = AnyView(
+            SidebarIconActivityBadge(
+                size: 22,
+                color: .blue,
+                ringColor: .white,
+                style: .solid,
+                pulseMode: .working
+            )
+            .environment(\.controlActiveState, .inactive)
+        )
+        spin(0.1)
+        XCTAssertFalse(
+            collectAnimations(in: hosting.layer).contains("treemux.activityPulse"),
+            "inactive window must pause and remove the pulse halo animation"
+        )
+
+        // Static indicators (.sessionRunning / .done / .error / .backgroundSession) never animate.
+        hosting.rootView = AnyView(
+            SidebarIconActivityBadge(
+                size: 22,
+                color: .gray,
+                ringColor: .white,
+                style: .solid,
+                pulseMode: .staticDot
+            )
+            .environment(\.controlActiveState, .key)
+        )
+        spin(0.1)
+        XCTAssertFalse(
+            collectAnimations(in: hosting.layer).contains("treemux.activityPulse"),
+            "static indicators must never attach pulse animations"
+        )
+    }
 }

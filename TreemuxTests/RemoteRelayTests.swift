@@ -122,4 +122,238 @@ final class RemoteRelayTests: XCTestCase {
         XCTAssertEqual(legacyResume.argv, ["pi", "--session", "abc"])
     }
 
+    func testAttachMessageForwardEventsIsBackwardCompatible() throws {
+        let withForward = AttachMessage(sessionID: UUID(), rows: 24, cols: 80, binding: nil, forwardEvents: true)
+        let encoded = try DaemonMessageCoding.encode(withForward)
+        let decoded = try DaemonMessageCoding.decode(AttachMessage.self, from: encoded)
+        XCTAssertEqual(decoded.forwardEvents, true)
+
+        let legacyJSON = #"{"cols":80,"rows":24,"sessionID":"AB12CD34-0000-4000-8000-000000000000"}"#.data(using: .utf8)!
+        let legacy = try DaemonMessageCoding.decode(AttachMessage.self, from: legacyJSON)
+        XCTAssertNil(legacy.forwardEvents)
+    }
+
+    /// Full two-process integration test: launches two isolated `treemux-helper server`
+    /// instances (local daemon + simulated remote server) connected via a real
+    /// `treemux-helper attach --relay` transport, and verifies that OSC 7501 states
+    /// (`working`, `blocked`, `error`, `done`, `idle`), `foregroundChanged`, and
+    /// reconnect `ATTACHING.meta.programStatus` + `REPLAY_END.pendingEvents` all
+    /// propagate end-to-end into the local daemon's live events and `LIST` summaries.
+    @MainActor
+    func testRelayEndToEndPropagatesProgramStatusForegroundAndOfflineEvents() async throws {
+        let helperURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/treemux-helper")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: helperURL.path), "bundled treemux-helper not available")
+
+        // Keep paths short so Unix socket paths stay well under macOS's 104-byte sun_path limit.
+        let rootDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("tm-r-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let remoteDir = rootDir.appendingPathComponent("remote", isDirectory: true)
+        let localDir = rootDir.appendingPathComponent("local", isDirectory: true)
+        try FileManager.default.createDirectory(at: remoteDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        func startServer(stateDir: URL) throws -> Process {
+            let proc = Process()
+            proc.executableURL = helperURL
+            proc.arguments = ["server", "--state-dir", stateDir.path, "--idle-minutes", "2"]
+            var env = ProcessInfo.processInfo.environment
+            env["LLVM_PROFILE_FILE"] = "/dev/null"
+            proc.environment = env
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            try proc.run()
+            return proc
+        }
+
+        let remoteServer = try startServer(stateDir: remoteDir)
+        let localServer = try startServer(stateDir: localDir)
+        defer {
+            remoteServer.terminate()
+            localServer.terminate()
+            remoteServer.waitUntilExit()
+            localServer.waitUntilExit()
+        }
+
+        let remoteSocket = DaemonPaths.socketURL(stateDirectory: remoteDir).path
+        let localSocket = DaemonPaths.socketURL(stateDirectory: localDir).path
+
+        let remoteClient = DaemonControlClient(socketPath: remoteSocket, clientVersion: "test")
+        let localClient = DaemonControlClient(socketPath: localSocket, clientVersion: "test")
+        defer {
+            remoteClient.close()
+            localClient.close()
+        }
+
+        try await SessionDaemonController.retryConnect(maxAttempts: 60, retryIntervalNanoseconds: 50_000_000) {
+            try await remoteClient.connect()
+        }
+        try await SessionDaemonController.retryConnect(maxAttempts: 60, retryIntervalNanoseconds: 50_000_000) {
+            try await localClient.connect()
+        }
+
+        var localEvents: [DaemonEventMessage] = []
+        localClient.onEvent = { event in
+            localEvents.append(event)
+        }
+
+        // Part 1: Live relay session emitting OSC 7501 states sequentially.
+        let liveSessionID = UUID()
+        let script = """
+        printf '\\033]7501;state=working:app=antigravity\\033\\\\'
+        sleep 0.25
+        printf '\\033]7501;state=blocked:kind=permission:app=antigravity\\033\\\\'
+        sleep 0.25
+        printf '\\033]7501;state=error:app=antigravity\\033\\\\'
+        sleep 0.25
+        printf '\\033]7501;state=done:app=antigravity\\033\\\\'
+        sleep 0.25
+        printf '\\033]7501;state=idle:app=antigravity\\033\\\\'
+        sleep 3
+        """
+        let remoteSpawn = DaemonSpawnBackend(
+            executable: "/bin/sh",
+            arguments: ["-c", script],
+            environment: ["TERM": "xterm-256color"],
+            workingDirectory: "/tmp",
+            displayName: "remote-script"
+        )
+        let spawnB64 = try XCTUnwrap(RemoteRelay.spawnPayload(remoteSpawn))
+        let relayBackend = DaemonSpawnBackend(
+            executable: helperURL.path,
+            arguments: [],
+            environment: [:],
+            workingDirectory: nil,
+            displayName: "sim-remote",
+            transport: DaemonSpawnBackend.transportRelay,
+            relayCommand: [helperURL.path, "attach", DaemonSpawnBackend.relaySessionPlaceholder, "--relay", "--state-dir", remoteDir.path, "--spawn", spawnB64],
+            relayKillCommand: [helperURL.path, "kill", DaemonSpawnBackend.relaySessionPlaceholder, "--state-dir", remoteDir.path]
+        )
+
+        let spawnMsg = SpawnMessage(sessionID: liveSessionID, backend: relayBackend, binding: nil, rows: 24, cols: 80)
+        let spawned: SpawnedMessage = try await localClient.request(
+            DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(spawnMsg)),
+            expecting: .spawned,
+            as: SpawnedMessage.self
+        )
+        XCTAssertEqual(spawned.sessionID, liveSessionID)
+
+        // Wait until all 5 states have been observed on the local daemon control stream.
+        let expectedStates: [AgentState] = [.working, .blocked, .error, .done, .idle]
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline {
+            let observedStates = localEvents
+                .filter { $0.sessionID == liveSessionID && $0.type == .programStatus }
+                .compactMap { $0.programStatus?.records.first(where: { $0.id.isEmpty })?.state }
+            if expectedStates.allSatisfy({ observedStates.contains($0) }) {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        let observedStates = localEvents
+            .filter { $0.sessionID == liveSessionID && $0.type == .programStatus }
+            .compactMap { $0.programStatus?.records.first(where: { $0.id.isEmpty })?.state }
+        for state in expectedStates {
+            XCTAssertTrue(observedStates.contains(state), "local daemon missed relayed OSC 7501 state \(state); got \(observedStates)")
+        }
+
+        // Verify local daemon LIST summary carries the synced remote programStatus.
+        let listReply: SessionsMessage = try await localClient.request(
+            DaemonFrame(type: .list, payload: try DaemonMessageCoding.encode(ListMessage())),
+            expecting: .sessions,
+            as: SessionsMessage.self
+        )
+        let summary = try XCTUnwrap(listReply.sessions.first(where: { $0.sessionID == liveSessionID }))
+        XCTAssertEqual(summary.programStatus?.records.first(where: { $0.id.isEmpty })?.state, .idle)
+        XCTAssertEqual(summary.programStatus?.records.first(where: { $0.id.isEmpty })?.app, "antigravity")
+
+        // Verify foregroundChanged was forwarded over the relay from the remote server.
+        let sawForeground = localEvents.contains { $0.sessionID == liveSessionID && $0.type == .foregroundChanged && !($0.foregroundName ?? "").isEmpty }
+        let debugEvents = localEvents.filter { $0.sessionID == liveSessionID }.map { "\($0.type.rawValue)(fg=\($0.foregroundName ?? "nil"),state=\($0.state ?? "nil"))" }
+        XCTAssertTrue(sawForeground, "expected remote foregroundChanged to propagate through relay; got: \(debugEvents)")
+
+        // Part 2: Pre-existing remote session with offline blocked status + BEL,
+        // attached later via relay -> must hydrate ATTACHING.meta.programStatus and REPLAY_END.pendingEvents.
+        let offlineSessionID = UUID()
+        let offlineScript = """
+        printf '\\033]7501;state=blocked:kind=question:app=antigravity\\033\\\\\\007'
+        sleep 4
+        """
+        let remoteOfflineSpawn = SpawnMessage(
+            sessionID: offlineSessionID,
+            backend: DaemonSpawnBackend(
+                executable: "/bin/sh",
+                arguments: ["-c", offlineScript],
+                environment: ["TERM": "xterm-256color"],
+                workingDirectory: "/tmp",
+                displayName: "offline-remote"
+            ),
+            binding: nil,
+            rows: 24,
+            cols: 80
+        )
+        let _: SpawnedMessage = try await remoteClient.request(
+            DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(remoteOfflineSpawn)),
+            expecting: .spawned,
+            as: SpawnedMessage.self
+        )
+        // Give the remote session a moment to emit its offline OSC 7501 + BEL before local relay attaches.
+        try await Task.sleep(nanoseconds: 350_000_000)
+
+        let attachRelayBackend = DaemonSpawnBackend(
+            executable: helperURL.path,
+            arguments: [],
+            environment: [:],
+            workingDirectory: nil,
+            displayName: "sim-offline-remote",
+            transport: DaemonSpawnBackend.transportRelay,
+            relayCommand: [helperURL.path, "attach", DaemonSpawnBackend.relaySessionPlaceholder, "--relay", "--state-dir", remoteDir.path],
+            relayKillCommand: [helperURL.path, "kill", DaemonSpawnBackend.relaySessionPlaceholder, "--state-dir", remoteDir.path]
+        )
+        let _: SpawnedMessage = try await localClient.request(
+            DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(
+                SpawnMessage(sessionID: offlineSessionID, backend: attachRelayBackend, binding: nil, rows: 24, cols: 80)
+            )),
+            expecting: .spawned,
+            as: SpawnedMessage.self
+        )
+
+        let offlineDeadline = Date().addingTimeInterval(5)
+        while Date() < offlineDeadline {
+            let hasBlocked = localEvents.contains {
+                $0.sessionID == offlineSessionID
+                    && $0.type == .programStatus
+                    && $0.programStatus?.records.first(where: { $0.id.isEmpty })?.state == .blocked
+            }
+            let hasPendingBell = localEvents.contains {
+                $0.sessionID == offlineSessionID && $0.type == .bell && $0.pending == true
+            }
+            if hasBlocked && hasPendingBell { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        XCTAssertTrue(
+            localEvents.contains {
+                $0.sessionID == offlineSessionID
+                    && $0.type == .programStatus
+                    && $0.programStatus?.records.first(where: { $0.id.isEmpty })?.state == .blocked
+            },
+            "relay ATTACHING.meta.programStatus must hydrate blocked state into local daemon"
+        )
+        XCTAssertTrue(
+            localEvents.contains { $0.sessionID == offlineSessionID && $0.type == .bell && $0.pending == true },
+            "relay REPLAY_END.pendingEvents must forward offline bell into local daemon"
+        )
+
+        let listAfterOffline: SessionsMessage = try await localClient.request(
+            DaemonFrame(type: .list, payload: try DaemonMessageCoding.encode(ListMessage())),
+            expecting: .sessions,
+            as: SessionsMessage.self
+        )
+        let offlineSummary = try XCTUnwrap(listAfterOffline.sessions.first(where: { $0.sessionID == offlineSessionID }))
+        XCTAssertEqual(offlineSummary.programStatus?.records.first(where: { $0.id.isEmpty })?.state, .blocked)
+    }
+
 }

@@ -181,7 +181,11 @@ enum TitleNormalizer {
         }
 
         // Static titles.
-        if title == "Antigravity" || title.hasPrefix("Antigravity ") || title.contains("Antigravity CLI") {
+        if title == "Antigravity"
+            || title.hasPrefix("Antigravity ")
+            || title.contains("Antigravity CLI")
+            || title == "agy"
+            || title.hasPrefix("agy ") {
             return TitleClassification(tool: .antigravity, state: nil)
         }
         if title.hasPrefix("π - ") {

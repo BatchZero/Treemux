@@ -846,6 +846,17 @@ final class ShellSession: Identifiable {
         )
     }
 
+    /// True when this pane connects to a remote host (SSH or Treemux Server relay).
+    /// Remote PIDs belong to the remote kernel and must never be inspected locally.
+    private var isRemoteBackend: Bool {
+        if case .ssh = backendConfiguration { return true }
+        if let daemonSessionID,
+           SessionDaemonController.shared.sessions[daemonSessionID]?.backend.isRelay == true {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Daemon events
 
     /// Applies a daemon `EVENT` frame addressed to this pane. Online, the
@@ -863,7 +874,7 @@ final class ShellSession: Identifiable {
             }
         case .promptStarted:
             applyActivity(.promptStarted)
-            if let current = activity.foregroundProcess, kill(current.pid, 0) != 0 {
+            if !isRemoteBackend, let current = activity.foregroundProcess, current.pid > 0, kill(current.pid, 0) != 0 {
                 applyActivity(.foregroundProcessChanged(nil))
             }
         case .notify where pending:
@@ -873,13 +884,28 @@ final class ShellSession: Identifiable {
         case .commandFinished where pending:
             applyActivity(.commandFinished(exitCode: event.exitCode, duration: event.duration ?? 0))
         case .foregroundChanged:
-            // `tcgetpgrp` observed by the daemon; enrich with argv / env markers.
+            let trimmedName = event.foregroundName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let remote = isRemoteBackend
+            if remote {
+                guard let name = trimmedName, !name.isEmpty else { return }
+                let snapshot = ForegroundProcessSnapshot(
+                    pid: event.foregroundPID ?? 0,
+                    name: name,
+                    executablePath: "",
+                    arguments: [],
+                    environmentMarkers: [:]
+                )
+                if snapshot != activity.foregroundProcess {
+                    applyActivity(.foregroundProcessChanged(snapshot))
+                }
+                return
+            }
+            // Local session: `tcgetpgrp` observed by the daemon; enrich with argv / env markers.
             guard let pid = event.foregroundPID else { return }
             let snapshot: ForegroundProcessSnapshot
             if let live = ForegroundProcessInspector.snapshot(pid: pid) {
                 snapshot = live
-            } else if let name = event.foregroundName?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !name.isEmpty {
+            } else if let name = trimmedName, !name.isEmpty {
                 snapshot = ForegroundProcessSnapshot(
                     pid: pid,
                     name: name,
@@ -890,7 +916,7 @@ final class ShellSession: Identifiable {
             } else {
                 // Short-lived process exited before either side could name it.
                 // Clear any stale dead snapshot instead of displaying "pid <n>".
-                if let current = activity.foregroundProcess, kill(current.pid, 0) != 0 {
+                if let current = activity.foregroundProcess, current.pid > 0, kill(current.pid, 0) != 0 {
                     applyActivity(.foregroundProcessChanged(nil))
                 }
                 return
