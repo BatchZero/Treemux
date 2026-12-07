@@ -105,6 +105,7 @@ struct SettingsSheet: View {
                         .padding(.horizontal, Spacing.p24)
                         .padding(.vertical, Spacing.p16)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                        .background(SettingsScrollViewBridge(section: selection))
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -140,6 +141,7 @@ struct SettingsSheet: View {
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.windowBackground)
             .clipped()
+            .animation(nil, value: selection)
         }
         .frame(width: 780, height: 640)
         .task {
@@ -212,6 +214,7 @@ private struct SettingsSidebar: View {
                     row(for: section)
                 }
             }
+            .animation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion), value: selection)
             .padding(Spacing.p8)
             .frame(maxWidth: .infinity)
         }
@@ -222,9 +225,7 @@ private struct SettingsSidebar: View {
         let isSelected = selection == section
         let isHovered = hovered == section
         return Button {
-            withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
-                selection = section
-            }
+            selection = section
             focusedSection = section
         } label: {
             HStack(spacing: Spacing.p8) {
@@ -246,10 +247,8 @@ private struct SettingsSidebar: View {
         .focusEffectDisabled()
         .focused($focusedSection, equals: section)
         .onChange(of: focusedSection) { _, next in
-            if let next {
-                withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
-                    selection = next
-                }
+            if let next, selection != next {
+                selection = next
             }
         }
         .onKeyPress(.downArrow) { moveSelection(from: section, offset: 1) }
@@ -292,9 +291,7 @@ private struct SettingsSidebar: View {
         let all = SettingsSection.allCases
         guard let index = all.firstIndex(of: current) else { return .ignored }
         let next = all[(index + offset + all.count) % all.count]
-        withAnimation(Motion.adaptive(Motion.indicator, reduceMotion: reduceMotion)) {
-            selection = next
-        }
+        selection = next
         focusedSection = next
         return .handled
     }
@@ -842,12 +839,19 @@ private struct AppearanceSettingsView: View {
             }
 
             TreemuxSettingsSection(title: "Theme Palette") {
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: Spacing.p12), GridItem(.flexible(), spacing: Spacing.p12)],
-                    spacing: Spacing.p8
-                ) {
-                    ForEach(ThemePreset.allCases) { preset in
-                        presetCard(for: preset)
+                let presets = ThemePreset.allCases
+                Grid(horizontalSpacing: Spacing.p12, verticalSpacing: Spacing.p8) {
+                    ForEach(Array(stride(from: 0, to: presets.count, by: 2)), id: \.self) { rowStart in
+                        GridRow {
+                            presetCard(for: presets[rowStart])
+                                .frame(maxWidth: .infinity)
+                            if rowStart + 1 < presets.count {
+                                presetCard(for: presets[rowStart + 1])
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Color.clear
+                            }
+                        }
                     }
                 }
                 .padding(Spacing.p12)
@@ -1611,5 +1615,77 @@ private struct IconRowHover: ViewModifier {
             }
             .contentShape(shape)
             .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - ScrollView Bridge
+
+/// Keeps the settings content `NSScrollView` on overlay scrollers so switching
+/// between tall and short sections never shifts content width by the legacy
+/// scrollbar track (~17pt), and resets scroll position to the top on section change.
+private struct SettingsScrollViewBridge: NSViewRepresentable {
+    let section: SettingsSheet.SettingsSection
+
+    func makeNSView(context: Context) -> HelperView {
+        let view = HelperView()
+        view.currentSection = section
+        return view
+    }
+
+    func updateNSView(_ nsView: HelperView, context: Context) {
+        let didChangeSection = nsView.currentSection != section
+        nsView.currentSection = section
+        nsView.configureScrollView(resetScroll: didChangeSection)
+    }
+
+    final class HelperView: NSView {
+        var currentSection: SettingsSheet.SettingsSection = .general
+        private var scrollerStyleObserver: NSObjectProtocol?
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            configureScrollView(resetScroll: false)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configureScrollView(resetScroll: false)
+            installScrollerStyleObserverIfNeeded()
+        }
+
+        deinit {
+            if let scrollerStyleObserver {
+                NotificationCenter.default.removeObserver(scrollerStyleObserver)
+            }
+        }
+
+        private func installScrollerStyleObserverIfNeeded() {
+            guard scrollerStyleObserver == nil else { return }
+            scrollerStyleObserver = NotificationCenter.default.addObserver(
+                forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.configureScrollView(resetScroll: false)
+            }
+        }
+
+        func configureScrollView(resetScroll: Bool) {
+            guard let scrollView = enclosingScrollView else { return }
+            if scrollView.scrollerStyle != .overlay {
+                scrollView.scrollerStyle = .overlay
+            }
+            if resetScroll {
+                let topOrigin: NSPoint
+                if let documentView = scrollView.documentView, !documentView.isFlipped {
+                    let y = max(0, documentView.bounds.height - scrollView.contentView.bounds.height)
+                    topOrigin = NSPoint(x: 0, y: y)
+                } else {
+                    topOrigin = .zero
+                }
+                scrollView.contentView.setBoundsOrigin(topOrigin)
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
+        }
     }
 }
