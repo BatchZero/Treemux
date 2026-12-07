@@ -47,6 +47,67 @@ struct PaneHeaderActionsState: Equatable, Sendable {
     }
 }
 
+/// Visual and cursor affordance state for the pane header's top-left draggable
+/// title handle (Rex-inspired: hover capsule + 4-way move glyph swap +
+/// open-hand cursor when the pane can be dragged).
+struct PaneHeaderDragAffordanceState: Equatable, Sendable {
+    /// Swaps the leading program/tool icon to the 4-way move symbol.
+    let showsDragIcon: Bool
+    /// Reveals the subtle hover/active capsule behind the leading title handle.
+    let showsHandleSurface: Bool
+    /// Uses the pressed surface fill while this pane is actively being dragged.
+    let isPressedSurface: Bool
+    /// Elevates unfocused split titles to primary contrast while hovered/dragged.
+    let emphasizesTitle: Bool
+    /// Installs an `openHand` cursor rect over the top-left drag handle.
+    let showsOpenHandCursor: Bool
+
+    static func resolve(
+        canDrag: Bool,
+        isTitleHovered: Bool,
+        isBeingDragged: Bool,
+        isAnotherPaneDragging: Bool
+    ) -> PaneHeaderDragAffordanceState {
+        guard canDrag else {
+            return PaneHeaderDragAffordanceState(
+                showsDragIcon: false,
+                showsHandleSurface: false,
+                isPressedSurface: false,
+                emphasizesTitle: false,
+                showsOpenHandCursor: false
+            )
+        }
+
+        if isBeingDragged {
+            return PaneHeaderDragAffordanceState(
+                showsDragIcon: true,
+                showsHandleSurface: true,
+                isPressedSurface: true,
+                emphasizesTitle: true,
+                showsOpenHandCursor: false
+            )
+        }
+
+        if isAnotherPaneDragging {
+            return PaneHeaderDragAffordanceState(
+                showsDragIcon: false,
+                showsHandleSurface: false,
+                isPressedSurface: false,
+                emphasizesTitle: false,
+                showsOpenHandCursor: false
+            )
+        }
+
+        return PaneHeaderDragAffordanceState(
+            showsDragIcon: isTitleHovered,
+            showsHandleSurface: isTitleHovered,
+            isPressedSurface: false,
+            emphasizesTitle: isTitleHovered,
+            showsOpenHandCursor: true
+        )
+    }
+}
+
 /// Pure presentation model for a terminal pane's leading header info:
 /// `[Program Icon] [Program / Title] [Working Directory]`.
 struct PaneHeaderPresentation: Equatable, Sendable {

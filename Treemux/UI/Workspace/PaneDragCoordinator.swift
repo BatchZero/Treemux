@@ -493,3 +493,54 @@ struct PaneDragOverlayView: View {
         .background(theme.accentContainerColor, in: Capsule())
     }
 }
+
+// MARK: - Native cursor rect helper
+
+/// Installs a native AppKit cursor rect (such as `NSCursor.openHand`) over a
+/// pane header's draggable title handle without intercepting clicks, drags, or
+/// context menus. Using cursor rects instead of `NSCursor.push/pop` on hover
+/// guarantees zero cursor-stack drift when `PaneDragCoordinator` pushes
+/// `.closedHand` mid-drag or when panes unmount while hovered.
+struct PaneDragCursorRectView: NSViewRepresentable {
+    let cursor: NSCursor?
+
+    func makeNSView(context: Context) -> CursorRectNSView {
+        let view = CursorRectNSView()
+        view.cursor = cursor
+        return view
+    }
+
+    func updateNSView(_ nsView: CursorRectNSView, context: Context) {
+        if nsView.cursor !== cursor {
+            nsView.cursor = cursor
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
+    }
+
+    final class CursorRectNSView: NSView {
+        var cursor: NSCursor?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            guard let cursor else { return }
+            addCursorRect(bounds, cursor: cursor)
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            if let cursor {
+                cursor.set()
+            } else {
+                super.cursorUpdate(with: event)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+}

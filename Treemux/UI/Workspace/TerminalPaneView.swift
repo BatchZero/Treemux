@@ -46,6 +46,9 @@ struct TerminalPaneView: View {
     var onDragEnded: (() -> Void)? = nil
     /// True while this pane is the active source of an in-flight drag gesture.
     var isBeingDragged: Bool = false
+    /// True while a different pane in the same canvas is being dragged, so
+    /// passing the pointer over this pane's header suppresses hover affordance.
+    var isAnotherPaneDragging: Bool = false
     /// Context menu actions attached to the pane header.
     var contextActions: PaneContextMenuActions? = nil
     /// The focus ring only distinguishes panes from each other, so it is drawn
@@ -53,6 +56,7 @@ struct TerminalPaneView: View {
     var showsFocusRing: Bool = false
     @State private var showsReconnectConfirmation = false
     @State private var isHeaderHovered = false
+    @State private var isTitleHandleHovered = false
 
     private var drawsFocusRing: Bool { showsFocusRing && session.isFocusedInWorkspace }
     private var isDimmedInactive: Bool {
@@ -169,6 +173,19 @@ struct TerminalPaneView: View {
         )
     }
 
+    private var canDragPane: Bool {
+        onDragChanged != nil && onDragEnded != nil
+    }
+
+    private var dragAffordance: PaneHeaderDragAffordanceState {
+        PaneHeaderDragAffordanceState.resolve(
+            canDrag: canDragPane,
+            isTitleHovered: isTitleHandleHovered,
+            isBeingDragged: isBeingDragged,
+            isAnotherPaneDragging: isAnotherPaneDragging
+        )
+    }
+
     private func shortcutHelp(_ title: String, action: ShortcutAction) -> String {
         TreemuxKeyboardShortcuts.helpText(
             title: title,
@@ -195,11 +212,17 @@ struct TerminalPaneView: View {
             .allowsHitTesting(state.showsActions || showsReconnectHeader)
             .animation(Motion.hoverAnimation(state.showsActions), value: state.showsActions)
         }
-        .padding(.horizontal, Spacing.p8)
+        .padding(.leading, Spacing.p4)
+        .padding(.trailing, Spacing.p8)
         .frame(height: 30)
         .background(theme.paneBackground)
         .hairline(.bottom)
         .onHover { isHeaderHovered = $0 }
+        .onChange(of: canDragPane) { _, canDrag in
+            if !canDrag {
+                isTitleHandleHovered = false
+            }
+        }
         .contextMenu {
             paneContextMenu
         }
@@ -372,24 +395,71 @@ struct TerminalPaneView: View {
 
     private var paneHeaderContent: some View {
         let presentation = headerPresentation
+        let affordance = dragAffordance
         let showsHealthDot = session.lifecycle == .exited || session.lifecycle == .starting
         let isUnfocusedSplit = showsFocusRing && !session.isFocusedInWorkspace
+        let handleShape = RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+        let titleHelp: String = {
+            guard canDragPane else { return session.title }
+            let hint = String(
+                localized: "Drag to rearrange or move to another tab",
+                bundle: L10n.bundle
+            )
+            return session.title.isEmpty ? hint : "\(session.title) — \(hint)"
+        }()
+
         return HStack(spacing: Spacing.p4) {
-            PaneHeaderIconView(icon: presentation.icon, emphasized: !isUnfocusedSplit)
+            // Top-left draggable title handle (Rex-inspired): hovering reveals a
+            // subtle squircle capsule, swaps the program glyph for a 4-way move
+            // icon, and switches the pointer to an open-hand cursor.
+            HStack(spacing: Spacing.p4) {
+                PaneHeaderIconView(
+                    icon: presentation.icon,
+                    emphasized: !isUnfocusedSplit || affordance.emphasizesTitle,
+                    showsDragIcon: affordance.showsDragIcon
+                )
 
-            if showsHealthDot {
-                PaneStatusDot(color: statusColor)
+                if showsHealthDot {
+                    PaneStatusDot(color: statusColor)
+                }
+
+                AgentStatusBadge(activity: session.activity, showsToolIcon: false)
+
+                Text(presentation.title)
+                    .font(DesignFonts.dataRowMedium)
+                    .foregroundStyle(
+                        isUnfocusedSplit && !affordance.emphasizesTitle
+                            ? theme.textSecondary
+                            : theme.textPrimary
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
             }
-
-            AgentStatusBadge(activity: session.activity, showsToolIcon: false)
-
-            Text(presentation.title)
-                .font(DesignFonts.dataRowMedium)
-                .foregroundStyle(isUnfocusedSplit ? theme.textSecondary : theme.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(1)
-                .help(session.title)
+            .padding(.horizontal, Spacing.p4)
+            .frame(height: 22)
+            .background {
+                handleShape
+                    .fill(affordance.isPressedSurface ? theme.pressedColor : theme.hoverColor)
+                    .opacity(affordance.showsHandleSurface ? 1 : 0)
+            }
+            .overlay {
+                PaneDragCursorRectView(cursor: affordance.showsOpenHandCursor ? .openHand : nil)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(handleShape)
+            .animation(
+                Motion.adaptive(Motion.hoverAnimation(affordance.showsHandleSurface), reduceMotion: reduceMotion),
+                value: affordance.showsHandleSurface
+            )
+            .animation(Motion.press, value: affordance.isPressedSurface)
+            .onHover { isTitleHandleHovered = $0 }
+            .help(titleHelp)
+            .accessibilityHint(
+                canDragPane
+                    ? Text("Drag to rearrange or move to another tab")
+                    : Text("")
+            )
 
             if let path = presentation.displayPath {
                 Text(path)
@@ -397,7 +467,6 @@ struct TerminalPaneView: View {
                     .foregroundStyle(isUnfocusedSplit ? theme.textMuted : theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.leading, Spacing.p4)
                     .help(presentation.fullPath ?? path)
             }
 
@@ -501,25 +570,42 @@ struct TerminalPaneView: View {
 }
 
 /// Leading program/tool icon inside a terminal pane header (fixed 14pt slot so
-/// titles align vertically across stacked splits).
+/// titles align vertically across stacked splits). When `showsDragIcon` is true,
+/// crossfades in place to the 4-way move symbol without shifting layout.
 private struct PaneHeaderIconView: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let icon: PaneHeaderIcon
     let emphasized: Bool
+    var showsDragIcon: Bool = false
 
     var body: some View {
-        Group {
-            switch icon {
-            case .agent(let tool):
-                AgentToolIcon(tool: tool, size: 12, emphasized: emphasized)
-                    .help(tool.descriptor.displayName)
-            case .symbol(let symbolName):
-                Image(systemName: symbolName)
-                    .font(DesignFonts.glyph(11.5, weight: .medium))
-                    .foregroundStyle(emphasized ? theme.textSecondary : theme.textMuted)
+        ZStack {
+            Group {
+                switch icon {
+                case .agent(let tool):
+                    AgentToolIcon(tool: tool, size: 12, emphasized: emphasized)
+                case .symbol(let symbolName):
+                    Image(systemName: symbolName)
+                        .font(DesignFonts.glyph(11.5, weight: .medium))
+                        .foregroundStyle(emphasized ? theme.textSecondary : theme.textMuted)
+                }
             }
+            .opacity(showsDragIcon ? 0 : 1)
+            .scaleEffect(showsDragIcon && !reduceMotion ? 0.82 : 1)
+
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(DesignFonts.glyph(11, weight: .medium))
+                .foregroundStyle(theme.textPrimary)
+                .opacity(showsDragIcon ? 1 : 0)
+                .scaleEffect(showsDragIcon || reduceMotion ? 1 : 0.82)
+                .accessibilityHidden(true)
         }
         .frame(width: 14, height: 14)
+        .animation(
+            Motion.adaptive(Motion.hoverAnimation(showsDragIcon), reduceMotion: reduceMotion),
+            value: showsDragIcon
+        )
     }
 }
 

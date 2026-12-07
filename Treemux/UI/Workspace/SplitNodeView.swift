@@ -327,6 +327,7 @@ private struct PaneHostView: View {
                     dragCoordinator.endDrag(commit: onCommitDrag)
                 } : nil,
                 isBeingDragged: dragCoordinator.isDraggingPane(paneID),
+                isAnotherPaneDragging: dragCoordinator.isDragging && !dragCoordinator.isDraggingPane(paneID),
                 contextActions: contextActions,
                 showsFocusRing: showsFocusRing
             )

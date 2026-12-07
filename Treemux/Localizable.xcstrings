@@ -2290,6 +2290,16 @@
         }
       }
     },
+    "Drag to rearrange or move to another tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖动以重排窗格或移至其他标签页"
+          }
+        }
+      }
+    },
     "Drop flags (optional)": {
       "extractionState": "manual",
       "localizations": {

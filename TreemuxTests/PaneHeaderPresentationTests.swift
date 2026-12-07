@@ -186,6 +186,83 @@ final class PaneHeaderPresentationTests: XCTestCase {
         XCTAssertTrue(state.showsActions)
     }
 
+    // MARK: - Top-Left Drag Handle Affordance (Rex Parity)
+
+    func testDragAffordanceStaysInactiveWhenPaneCannotBeDragged() {
+        let state = PaneHeaderDragAffordanceState.resolve(
+            canDrag: false,
+            isTitleHovered: true,
+            isBeingDragged: false,
+            isAnotherPaneDragging: false
+        )
+
+        XCTAssertFalse(state.showsDragIcon)
+        XCTAssertFalse(state.showsHandleSurface)
+        XCTAssertFalse(state.isPressedSurface)
+        XCTAssertFalse(state.emphasizesTitle)
+        XCTAssertFalse(state.showsOpenHandCursor)
+    }
+
+    func testDragAffordanceAtRestRegistersOpenHandCursorWithoutHoverChrome() {
+        let state = PaneHeaderDragAffordanceState.resolve(
+            canDrag: true,
+            isTitleHovered: false,
+            isBeingDragged: false,
+            isAnotherPaneDragging: false
+        )
+
+        XCTAssertFalse(state.showsDragIcon)
+        XCTAssertFalse(state.showsHandleSurface)
+        XCTAssertFalse(state.isPressedSurface)
+        XCTAssertFalse(state.emphasizesTitle)
+        XCTAssertTrue(state.showsOpenHandCursor)
+    }
+
+    func testDragAffordanceOnHoverShowsMoveIconCapsuleAndEmphasizesTitle() {
+        let state = PaneHeaderDragAffordanceState.resolve(
+            canDrag: true,
+            isTitleHovered: true,
+            isBeingDragged: false,
+            isAnotherPaneDragging: false
+        )
+
+        XCTAssertTrue(state.showsDragIcon)
+        XCTAssertTrue(state.showsHandleSurface)
+        XCTAssertFalse(state.isPressedSurface)
+        XCTAssertTrue(state.emphasizesTitle)
+        XCTAssertTrue(state.showsOpenHandCursor)
+    }
+
+    func testDragAffordanceWhileDraggingSourceUsesPressedCapsuleAndDefersCursor() {
+        let state = PaneHeaderDragAffordanceState.resolve(
+            canDrag: true,
+            isTitleHovered: false,
+            isBeingDragged: true,
+            isAnotherPaneDragging: false
+        )
+
+        XCTAssertTrue(state.showsDragIcon)
+        XCTAssertTrue(state.showsHandleSurface)
+        XCTAssertTrue(state.isPressedSurface)
+        XCTAssertTrue(state.emphasizesTitle)
+        XCTAssertFalse(state.showsOpenHandCursor)
+    }
+
+    func testDragAffordanceSuppressesHoverWhileAnotherPaneIsDragging() {
+        let state = PaneHeaderDragAffordanceState.resolve(
+            canDrag: true,
+            isTitleHovered: true,
+            isBeingDragged: false,
+            isAnotherPaneDragging: true
+        )
+
+        XCTAssertFalse(state.showsDragIcon)
+        XCTAssertFalse(state.showsHandleSurface)
+        XCTAssertFalse(state.isPressedSurface)
+        XCTAssertFalse(state.emphasizesTitle)
+        XCTAssertFalse(state.showsOpenHandCursor)
+    }
+
     // MARK: - Session Controller Zoom Guard
 
     @MainActor
