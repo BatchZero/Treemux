@@ -87,6 +87,8 @@ final class SessionRegistry {
     private let logMiB: Int
     /// Invoked (without any lock held) whenever the set or state of sessions changed.
     var onSessionsChanged: () -> Void
+    /// Supplies the server's latest `SSH_AUTH_SOCK` for outgoing SSH relays.
+    var sshAuthSockProvider: () -> String?
     /// Daemon-side events for GUI / CLI clients (set by the server).
     var eventSink: ((DaemonEventMessage, UUID?) -> Void)?
 
@@ -105,12 +107,18 @@ final class SessionRegistry {
     private var dirtySince: Date?
     private var lastDirtyAt: Date?
 
-    init(stateDirectory: URL, logMiB: Int, onSessionsChanged: @escaping () -> Void) {
+    init(
+        stateDirectory: URL,
+        logMiB: Int,
+        onSessionsChanged: @escaping () -> Void,
+        sshAuthSockProvider: @escaping () -> String? = { ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] }
+    ) {
         self.stateDirectory = stateDirectory
         self.registryURL = DaemonPaths.registryURL(stateDirectory: stateDirectory)
         self.rulesStore = ResumeRulesStore(stateDirectory: stateDirectory)
         self.logMiB = logMiB
         self.onSessionsChanged = onSessionsChanged
+        self.sshAuthSockProvider = sshAuthSockProvider
         let now = Date()
         let records = Self.loadRecords(from: registryURL)
         var loadedCount = 0
@@ -182,7 +190,8 @@ final class SessionRegistry {
             cols: cols,
             logMiB: logMiB,
             stateDirectory: stateDirectory,
-            rulesStore: rulesStore
+            rulesStore: rulesStore,
+            sshAuthSockProvider: sshAuthSockProvider
         )
         session.start(hooks: makeHooks())
         lock.lock()
@@ -250,6 +259,19 @@ final class SessionRegistry {
         entries().filter { $0.session.isAlive }.count
     }
 
+    func aliveRelaySessions() -> [DaemonSession] {
+        entries().compactMap { entry in
+            entry.session.isAlive && entry.session.backend.isRelay ? entry.session : nil
+        }
+    }
+
+    /// All session IDs currently tracked by this daemon (alive or recently dead).
+    func knownSessionIDs() -> Set<UUID> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(sessions.keys)
+    }
+
     /// Whether every alive session is already terminating (see
     /// `DaemonSession.isTerminating`); true when nothing is alive.
     var allAliveAreTerminating: Bool {
@@ -285,6 +307,10 @@ final class SessionRegistry {
             ghosts.removeValue(forKey: id)
         }
         lock.unlock()
+        let serverDir = DaemonPaths.serverDirectory(stateDirectory: stateDirectory)
+        for id in expiredSessions {
+            DaemonLogMaintenance.removeRelayLog(for: id, in: serverDir)
+        }
         DaemonLog.debug("registry: dropped \(expiredSessions.count + expiredGhosts.count) expired session(s)")
         markDirty()
         onSessionsChanged()

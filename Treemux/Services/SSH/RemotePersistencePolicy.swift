@@ -458,10 +458,18 @@ enum RemoteRelay {
     static let sessionPlaceholder = DaemonSpawnBackend.relaySessionPlaceholder
 
     /// ssh arguments shared by the relay link and the one-shot kill command:
-    /// no tty, keep-alive so a dead network is noticed, host key accepted on
-    /// first use, the user's identity file and destination.
-    static func sshArguments(target: SSHTarget) -> [String] {
+    /// no tty, keep-alive so a dead network is noticed, OpenSSH connection
+    /// multiplexing (`ControlMaster`) so multiple panes to the same host share
+    /// one TCP+auth session, and the user's identity file and destination.
+    static func sshArguments(
+        target: SSHTarget,
+        stateDirectory: URL = treemuxStateDirectoryURL(),
+        enableMultiplexing: Bool = true
+    ) -> [String] {
         var arguments = ["-T", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"]
+        if enableMultiplexing {
+            arguments.append(contentsOf: SSHMultiplexing.controlOptions(stateDirectory: stateDirectory))
+        }
         if target.port != 22 { arguments += ["-p", String(target.port)] }
         if let identityFile = target.identityFile, !identityFile.isEmpty { arguments += ["-i", identityFile] }
         arguments.append(target.displayName)
@@ -508,22 +516,28 @@ enum RemoteRelay {
     static func backend(
         config: SSHSessionConfig,
         workingDirectory: String?,
-        remoteStateDirectory: String? = nil
+        remoteStateDirectory: String? = nil,
+        localSSHAuthSock: String? = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
     ) -> DaemonSpawnBackend? {
         guard let payload = spawnPayload(remoteBackend(for: config, workingDirectory: workingDirectory)) else { return nil }
         var attach: [String] = [remoteHelperPath, "attach", sessionPlaceholder, "--relay", "--spawn", payload]
         if let remoteStateDirectory { attach += ["--state-dir", remoteStateDirectory] }
         var kill: [String] = [remoteHelperPath, "kill", sessionPlaceholder]
         if let remoteStateDirectory { kill += ["--state-dir", remoteStateDirectory] }
+        var relayEnv: [String: String] = [:]
+        if let localSSHAuthSock, !localSSHAuthSock.isEmpty {
+            relayEnv["SSH_AUTH_SOCK"] = localSSHAuthSock
+        }
+        let sshArgs = sshArguments(target: config.target)
         return DaemonSpawnBackend(
             executable: "/usr/bin/ssh",
             arguments: [],
-            environment: [:],
+            environment: relayEnv,
             workingDirectory: nil,
             displayName: config.target.displayName,
             transport: DaemonSpawnBackend.transportRelay,
-            relayCommand: ["/usr/bin/ssh"] + sshArguments(target: config.target) + attach,
-            relayKillCommand: ["/usr/bin/ssh"] + sshArguments(target: config.target) + kill
+            relayCommand: ["/usr/bin/ssh"] + sshArgs + attach,
+            relayKillCommand: ["/usr/bin/ssh"] + sshArgs + kill
         )
     }
 }

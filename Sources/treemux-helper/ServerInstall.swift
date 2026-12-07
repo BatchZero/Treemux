@@ -148,7 +148,7 @@ enum ServerInstaller {
 
         [Service]
         Type=simple
-        ExecStart=%h/.treemux/server/current/treemux-helper server --state-dir %h/.treemux
+        ExecStart=%h/.treemux/server/current/treemux-helper server --state-dir %h/.treemux --idle-minutes 0
         Restart=on-failure
         RestartSec=2
         KillMode=mixed
@@ -158,10 +158,21 @@ enum ServerInstaller {
 
         """
         let escaped = unit.replacingOccurrences(of: "'", with: "'\\''")
+        // Write unit, reload systemd, and upgrade cleanly: if an older server is
+        // running with zero active sessions (`stop --if-idle` succeeds), restart
+        // the unit onto the newly installed version; otherwise leave active
+        // sessions undisturbed.
         let script = """
         mkdir -p ~/.config/systemd/user && printf '%s' '\(escaped)' > ~/.config/systemd/user/\(serviceName).service \
         && systemctl --user daemon-reload 2>/dev/null \
-        && systemctl --user enable --now \(serviceName).service 2>/dev/null \
+        && if systemctl --user is-active --quiet \(serviceName).service 2>/dev/null; then \
+            if "\(remoteRoot)/current/treemux-helper" stop --if-idle 2>/dev/null; then \
+                systemctl --user restart \(serviceName).service 2>/dev/null; \
+            fi; \
+        else \
+            systemctl --user enable --now \(serviceName).service 2>/dev/null; \
+        fi \
+        && systemctl --user enable \(serviceName).service 2>/dev/null \
         && echo TREEMUX_SYSTEMD_OK
         """
         // No user manager (minimal container, `sshd` without PAM session):

@@ -107,8 +107,16 @@ final class AppVisibilityAndMenuBarTests: XCTestCase {
             environment: [:]
         )
         let expectedPath = DaemonPaths.stagedHelperURL(stateDirectory: stateDir, version: "0.0.30").path
+        let appURL = DaemonPaths.stagedServerAppURL(stateDirectory: stateDir, version: "0.0.30")
+        let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
         XCTAssertEqual(staged1, expectedPath)
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: staged1))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: plistURL.path), "staged server bundle should include Info.plist")
+        let plistData = try Data(contentsOf: plistURL)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any])
+        XCTAssertEqual(plist["CFBundleIdentifier"] as? String, "com.batchzero.treemux.server")
+        XCTAssertEqual(plist["LSUIElement"] as? Bool, true)
+        XCTAssertNotNil(plist["NSMicrophoneUsageDescription"])
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: staged1)), Data("#!/bin/sh\necho v1\n".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldDir.path), "older staged versions should be pruned")
 
@@ -146,6 +154,7 @@ final class AppVisibilityAndMenuBarTests: XCTestCase {
             hasOpenWindows: true
         )
         XCTAssertEqual(matching.serverVersionDisplay, "0.0.30")
+        XCTAssertFalse(matching.hasVersionUpdate)
         XCTAssertTrue(matching.copyableVersionSummary.contains("Treemux 0.0.30 (30)"))
         XCTAssertTrue(matching.copyableVersionSummary.contains("PID 4242"))
 
@@ -158,6 +167,7 @@ final class AppVisibilityAndMenuBarTests: XCTestCase {
             serverPID: 1001,
             hasOpenWindows: false
         )
+        XCTAssertTrue(mismatched.hasVersionUpdate)
         XCTAssertTrue(mismatched.serverVersionDisplay.contains("0.0.30"))
         XCTAssertTrue(mismatched.serverVersionDisplay.contains("0.0.31"))
         XCTAssertTrue(mismatched.copyableVersionSummary.contains("included 0.0.31"))
@@ -171,6 +181,7 @@ final class AppVisibilityAndMenuBarTests: XCTestCase {
             serverPID: nil,
             hasOpenWindows: false
         )
+        XCTAssertFalse(stopped.hasVersionUpdate)
         XCTAssertTrue(stopped.serverVersionDisplay.contains("0.0.30"))
         XCTAssertTrue(stopped.copyableVersionSummary.contains("stopped"))
     }
@@ -179,5 +190,32 @@ final class AppVisibilityAndMenuBarTests: XCTestCase {
         let icon = TreemuxMenuBarIcon.makeTemplateImage()
         XCTAssertTrue(icon.isTemplate)
         XCTAssertEqual(icon.size, NSSize(width: 18, height: 18))
+    }
+
+    func testMenuBarIconBadgeResolutionAndRendering() {
+        XCTAssertEqual(
+            MenuBarIconBadgeState.resolve(unreadCount: 0, highestKind: nil, serverHasIssue: false),
+            .none
+        )
+        XCTAssertEqual(
+            MenuBarIconBadgeState.resolve(unreadCount: 0, highestKind: nil, serverHasIssue: true),
+            .serverIssue
+        )
+        XCTAssertEqual(
+            MenuBarIconBadgeState.resolve(unreadCount: 3, highestKind: .blocked, serverHasIssue: true),
+            .attention(kind: .blocked, count: 3)
+        )
+
+        let theme = ThemeManager(appearance: .light, preset: .studio, systemAppearance: nil)
+        let plain = TreemuxMenuBarIcon.makeImage(badge: .none, theme: theme)
+        XCTAssertTrue(plain.isTemplate)
+
+        let attention = TreemuxMenuBarIcon.makeImage(badge: .attention(kind: .blocked, count: 2), theme: theme)
+        XCTAssertFalse(attention.isTemplate)
+        XCTAssertEqual(attention.size, NSSize(width: 18, height: 18))
+
+        let serverIssue = TreemuxMenuBarIcon.makeImage(badge: .serverIssue, theme: theme)
+        XCTAssertFalse(serverIssue.isTemplate)
+        XCTAssertEqual(serverIssue.size, NSSize(width: 18, height: 18))
     }
 }

@@ -451,14 +451,20 @@ enum QuitSessionsPolicy {
     /// `restoreLastSession` off ("blank window") has nothing to re-attach to on
     /// the next launch, so keeping processes alive would only hide them.
     /// `terminateAllRequested` is the explicit "Quit and Terminate All".
+    /// `isUpdateRelaunch` is true when Sparkle is restarting Treemux to install
+    /// an update: as long as the daemon is enabled and sessions will be restored
+    /// on relaunch, keep processes alive even if `keepRunningOnQuit` is off.
     static func decide(
         settings: SessionSettings,
         daemonEnabled: Bool,
         restoreLastSession: Bool,
-        terminateAllRequested: Bool
+        terminateAllRequested: Bool,
+        isUpdateRelaunch: Bool = false
     ) -> QuitSessionsDecision {
         guard daemonEnabled else { return .daemonDisabled }
-        guard settings.keepRunningOnQuit, restoreLastSession, !terminateAllRequested else { return .killAttached }
+        guard restoreLastSession, !terminateAllRequested else { return .killAttached }
+        if isUpdateRelaunch { return .leaveRunning }
+        guard settings.keepRunningOnQuit else { return .killAttached }
         return .leaveRunning
     }
 }

@@ -32,6 +32,8 @@ final class SessionDaemonController {
     /// Re-attach delays after the attach client of a still-alive session went
     /// away (exponential-ish backoff, then capped).
     static var reattachDelays: [TimeInterval] = [1, 2, 5, 30, 30]
+    /// Reconnect delays after the GUI control connection drops unexpectedly.
+    static var controlReconnectDelays: [TimeInterval] = [1, 2, 5, 10, 30]
 
     struct Configuration: Equatable {
         /// Master switch: when false, panes spawn directly through libghostty
@@ -79,6 +81,14 @@ final class SessionDaemonController {
     @ObservationIgnored private var clientVersion: String
     @ObservationIgnored private var panesByDaemonID: [UUID: WeakPaneBox] = [:]
     @ObservationIgnored private var connectTask: Task<Bool, Never>?
+    @ObservationIgnored private var controlReconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var idleUpgradeTask: Task<Void, Never>?
+    @ObservationIgnored private var intentionalDisconnect = false
+    /// Prevents repeated upgrade loops against the same daemon PID.
+    @ObservationIgnored private var lastUpgradeAttemptedPID: Int32?
+    /// Invoked whenever daemon availability or error state changes so the menu
+    /// bar icon can refresh its status badge.
+    @ObservationIgnored var onStatusChanged: (() -> Void)?
     /// When `attachPane` registered each session (see `attachReconcileGrace`).
     @ObservationIgnored private var attachedAt: [UUID: Date] = [:]
     /// Sessions whose lost attach client was already reported to their pane.
@@ -105,12 +115,20 @@ final class SessionDaemonController {
         }
         self.configuration = configuration
         if !configuration.enabled {
+            intentionalDisconnect = true
+            controlReconnectTask?.cancel()
+            controlReconnectTask = nil
+            idleUpgradeTask?.cancel()
+            idleUpgradeTask = nil
             connectTask?.cancel()
             client?.close()
             client = nil
             isAvailable = false
             serverVersion = nil
             serverPID = nil
+            onStatusChanged?()
+        } else {
+            intentionalDisconnect = false
         }
     }
 
@@ -199,6 +217,9 @@ final class SessionDaemonController {
             if !stopped, let pid, pid > 0 {
                 _ = Darwin.kill(pid, SIGTERM)
             }
+            intentionalDisconnect = true
+            controlReconnectTask?.cancel()
+            controlReconnectTask = nil
             currentClient.close()
             self.client = nil
             isAvailable = false
@@ -206,6 +227,7 @@ final class SessionDaemonController {
             serverPID = nil
             sessions.removeAll()
             unattachedAttention.removeAll()
+            onStatusChanged?()
             // Give the daemon a short window to unlink its socket.
             let dir = stateDirectory
             for _ in 0..<20 {
@@ -213,9 +235,19 @@ final class SessionDaemonController {
                     DaemonLauncher.isDaemonRunning(stateDirectory: dir)
                 }.value
                 if !running {
+                    if !ifIdle {
+                        await Task.detached(priority: .utility) {
+                            DaemonLauncher.bootoutLaunchAgent(stateDirectory: dir)
+                        }.value
+                    }
                     return true
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if !ifIdle {
+                await Task.detached(priority: .utility) {
+                    DaemonLauncher.bootoutLaunchAgent(stateDirectory: dir)
+                }.value
             }
             return await Task.detached(priority: .utility) {
                 !DaemonLauncher.isDaemonRunning(stateDirectory: dir)
@@ -265,6 +297,7 @@ final class SessionDaemonController {
                 client.close()
                 self.client = nil
                 isAvailable = false
+                onStatusChanged?()
                 return false
             }
             // Poll briefly until the freshly spawned daemon binds its socket.
@@ -278,14 +311,20 @@ final class SessionDaemonController {
                 client.close()
                 self.client = nil
                 isAvailable = false
+                onStatusChanged?()
                 return false
             }
         }
+        intentionalDisconnect = false
+        controlReconnectTask?.cancel()
+        controlReconnectTask = nil
         lastError = nil
         isAvailable = true
         serverVersion = client.serverVersion
         serverPID = client.serverPID
+        onStatusChanged?()
         await refreshSessions()
+        scheduleIdleVersionUpgradeIfNeeded()
         return true
     }
 
@@ -322,7 +361,80 @@ final class SessionDaemonController {
         isAvailable = false
         serverVersion = nil
         serverPID = nil
+        onStatusChanged?()
         Self.log.info("daemon control connection lost")
+        guard !intentionalDisconnect, configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return }
+        scheduleControlReconnect()
+    }
+
+    /// Reconnects the control channel with exponential backoff when the daemon
+    /// is still running (or comes back after a restart). Uses `launchIfNeeded: false`
+    /// so an explicit external stop never spawns an unwanted empty daemon.
+    private func scheduleControlReconnect() {
+        guard controlReconnectTask == nil else { return }
+        controlReconnectTask = Task { [weak self] in
+            defer { self?.controlReconnectTask = nil }
+            let delays = Self.controlReconnectDelays
+            for (index, delay) in delays.enumerated() {
+                try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+                guard !Task.isCancelled, let self else { return }
+                guard self.configuration.enabled, !self.intentionalDisconnect else { return }
+                if self.isAvailable { return }
+                Self.log.info("attempting daemon control reconnect (\(index + 1)/\(delays.count))")
+                let connected = await self.ensureConnected(launchIfNeeded: false, refreshIfStale: true)
+                if connected { return }
+            }
+        }
+    }
+
+    /// Called after macOS wakes from sleep or network connectivity recovers.
+    /// Immediately re-establishes the control link if dropped and sends `WAKE`
+    /// so the daemon probes or reconnects SSH relays without waiting for SSH keepalive.
+    func handleWakeOrNetworkRecovery(reason: String) {
+        guard configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return }
+        controlReconnectTask?.cancel()
+        controlReconnectTask = nil
+        Task { [weak self] in
+            guard let self else { return }
+            let connected = await self.ensureConnected(launchIfNeeded: false, refreshIfStale: true)
+            guard connected, let client = self.client, client.isConnected else { return }
+            guard client.supports(feature: "wake-reconnect") else { return }
+            Self.log.info("sending WAKE to session daemon (\(reason))")
+            let payload = (try? DaemonMessageCoding.encode(WakeMessage())) ?? Data()
+            client.send(DaemonFrame(type: .wake, payload: payload))
+        }
+    }
+
+    /// Seamlessly upgrades an outdated daemon when it has zero active sessions,
+    /// zero attached panes, and zero undo-close held sessions. Uses atomic
+    /// `STOP { ifIdle: true }` on the server so an active session is never killed.
+    private func scheduleIdleVersionUpgradeIfNeeded() {
+        guard !DaemonLauncher.isRunningUnderTests else { return }
+        guard idleUpgradeTask == nil else { return }
+        let shouldUpgrade = IdleVersionUpgradePolicy.shouldAutoUpgrade(
+            isAvailable: isAvailable,
+            isVersionMismatch: isVersionMismatch,
+            aliveSessionCount: aliveSessionCount,
+            attachedSessionCount: attachedSessionIDs.count,
+            heldClosedSessionCount: ClosedPaneHistory.shared.entries.count,
+            lastAttemptedPID: lastUpgradeAttemptedPID,
+            serverPID: serverPID
+        )
+        guard shouldUpgrade, let pid = serverPID else { return }
+        lastUpgradeAttemptedPID = pid
+        let oldVersion = serverVersion ?? "unknown"
+        let newVersion = bundledVersion
+        Self.log.info("auto-upgrading idle daemon pid \(pid) from \(oldVersion) to \(newVersion)")
+        idleUpgradeTask = Task { [weak self] in
+            defer { self?.idleUpgradeTask = nil }
+            guard let self else { return }
+            let stopped = await self.stopServer(ifIdle: true)
+            guard stopped else {
+                Self.log.info("skipped idle daemon upgrade: server became busy")
+                return
+            }
+            _ = await self.ensureConnected(launchIfNeeded: true)
+        }
     }
 
     private func describe(_ error: Error) -> String {
@@ -576,6 +688,7 @@ final class SessionDaemonController {
             }
         }
         reconcileAttachedSessions()
+        scheduleIdleVersionUpgradeIfNeeded()
     }
 
     /// Self-healing: a pane believes it is attached, the daemon says nobody is
@@ -679,6 +792,27 @@ final class SessionDaemonController {
             return
         }
         unattachedAttention[sessionID] = kind
+    }
+}
+
+/// Pure policy deciding whether an outdated daemon should be automatically
+/// restarted onto the newly bundled version. Only triggers when zero active
+/// sessions, zero attached panes, and zero undo-close sessions exist, and
+/// at most once per running daemon PID.
+enum IdleVersionUpgradePolicy {
+    static func shouldAutoUpgrade(
+        isAvailable: Bool,
+        isVersionMismatch: Bool,
+        aliveSessionCount: Int,
+        attachedSessionCount: Int,
+        heldClosedSessionCount: Int,
+        lastAttemptedPID: Int32?,
+        serverPID: Int32?
+    ) -> Bool {
+        guard isAvailable, isVersionMismatch else { return false }
+        guard aliveSessionCount == 0, attachedSessionCount == 0, heldClosedSessionCount == 0 else { return false }
+        guard let pid = serverPID, pid > 0 else { return false }
+        return lastAttemptedPID != pid
     }
 }
 

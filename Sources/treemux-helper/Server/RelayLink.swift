@@ -48,6 +48,10 @@ final class RelayLink {
 
     init(spec: Spec) throws {
         guard let executable = spec.command.first else { throw SpawnError.emptyCommand }
+        _ = DaemonLogMaintenance.rotateIfExceeding(
+            url: spec.logURL,
+            maxBytes: DaemonLogMaintenance.defaultRelayLogMaxBytes
+        )
         FileManager.default.createFile(atPath: spec.logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         let logFD = open(spec.logURL.path, O_WRONLY | O_APPEND | O_CLOEXEC)
         guard logFD >= 0 else { throw SpawnError.runFailed("cannot open \(spec.logURL.path)") }

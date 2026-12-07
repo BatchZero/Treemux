@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var treemuxApp: TreemuxApp?
     private var menuBarController: TreemuxMenuBarController?
     private var visibilityController: AppVisibilityController?
+    private var lifecycleMonitor: BackgroundLifecycleMonitor?
     private var settingsCancellable: AnyCancellable?
     private var lastAppliedLanguage: String?
     private var lastAppliedShortcutOverrides: [String: ShortcutOverride]?
@@ -130,15 +131,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         self.visibilityController = visibility
 
-        app.onBeforeShowMainWindow = { [weak visibility] in
+        let monitor = BackgroundLifecycleMonitor(
+            hasOpenWindows: initialHasWindows,
+            onRecovery: { reason in
+                SessionDaemonController.shared.handleWakeOrNetworkRecovery(reason: reason)
+            }
+        )
+        monitor.start()
+        self.lifecycleMonitor = monitor
+
+        app.onBeforeShowMainWindow = { [weak visibility, weak monitor] in
             visibility?.prepareForWindowPresentation()
+            monitor?.setHasOpenWindows(true)
         }
-        app.windowManager?.onWindowVisibilityChanged = { [weak visibility] hasOpen in
+        app.windowManager?.onWindowVisibilityChanged = { [weak visibility, weak monitor] hasOpen in
             visibility?.setHasOpenWindows(hasOpen)
+            monitor?.setHasOpenWindows(hasOpen)
         }
+
+        let syncBackgroundIndicators: @MainActor () -> Void = { [weak menuBar, weak monitor] in
+            let activity = AgentActivityCoordinator.shared
+            let daemon = SessionDaemonController.shared
+            let serverHasIssue = daemon.configuration.enabled && !daemon.isAvailable && daemon.lastError != nil
+            let badge = MenuBarIconBadgeState.resolve(
+                unreadCount: activity.unreadCount,
+                highestKind: activity.highestUnreadAttentionKind,
+                serverHasIssue: serverHasIssue
+            )
+            menuBar?.updateBadgeState(badge)
+            let hasActiveWork = activity.hasActiveSessions || daemon.aliveSessionCount > 0
+            monitor?.setHasActiveWork(hasActiveWork)
+        }
+        AgentActivityCoordinator.shared.onAttentionSummaryChanged = { _, _, _ in
+            syncBackgroundIndicators()
+        }
+        SessionDaemonController.shared.onStatusChanged = {
+            syncBackgroundIndicators()
+        }
+        syncBackgroundIndicators()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        lifecycleMonitor?.stop()
         treemuxApp?.shutdown()
     }
 
@@ -168,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancel.keyEquivalent = "\r"
             if alert.runModal() != .alertFirstButtonReturn {
                 terminateAllOnQuit = false
+                AppUpdaterController.shared.clearRelaunchingForUpdate()
                 return .terminateCancel
             }
         }
@@ -185,13 +220,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// lingers until its idle timer (see `stopIfIdleSync()`).
     private func settleDaemonSessionsOnQuit(store: WorkspaceStore) {
         let daemon = SessionDaemonController.shared
+        let isUpdateRelaunch = AppUpdaterController.shared.isRelaunchingForUpdate
         let decision = QuitSessionsPolicy.decide(
             settings: store.settings.sessions,
             daemonEnabled: daemon.configuration.enabled,
             restoreLastSession: store.settings.startup.restoreLastSession,
-            terminateAllRequested: terminateAllOnQuit
+            terminateAllRequested: terminateAllOnQuit,
+            isUpdateRelaunch: isUpdateRelaunch
         )
         terminateAllOnQuit = false
+        AppUpdaterController.shared.clearRelaunchingForUpdate()
         // Closes still undoable end with the app: their processes were released, not killed.
         ClosedPaneHistory.shared.terminateHeld()
         if decision == .killAttached { daemon.killAllAttachedSync() }

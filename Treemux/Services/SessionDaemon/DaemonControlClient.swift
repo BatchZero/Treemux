@@ -102,7 +102,8 @@ final class DaemonControlClient: NSObject {
             clientVersion: clientVersion,
             pid: ProcessInfo.processInfo.processIdentifier,
             uid: getuid(),
-            client: "gui"
+            client: "gui",
+            sshAuthSock: ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
         ))
         let path = socketPath
         let result: (fd: Int32, ack: Data) = try await withCheckedThrowingContinuation { continuation in

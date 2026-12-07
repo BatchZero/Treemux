@@ -84,15 +84,19 @@ enum DaemonLauncher {
         }
     }
 
-    /// Copies `treemux-helper` out of `Treemux.app/Contents/Helpers` into the
-    /// state directory (`server/bin/<version>/treemux-helper`) before spawning
-    /// the daemon. Keeping the server binary outside the app bundle ensures
-    /// macOS does not associate a running background daemon with `Treemux.app`
-    /// in the Dock after the GUI quits, and prevents app updates from replacing
-    /// a running helper underneath itself.
+    /// Stages `treemux-helper` inside a lightweight `Treemux Server.app` bundle
+    /// outside `Treemux.app` (`<state>/server/bin/<version>/Treemux Server.app/
+    /// Contents/MacOS/treemux-helper`).
     ///
-    /// Returns the staged path on success, or `bundledPath` if staging fails or
-    /// `TREEMUX_HELPER_PATH` is explicitly overridden.
+    /// Keeping the daemon inside its own `.app` bundle outside `Treemux.app`:
+    /// 1. Prevents macOS from associating the background daemon with `Treemux.app`
+    ///    in the Dock after the GUI quits.
+    /// 2. Gives macOS TCC privacy prompts a dedicated `Info.plist` with `LSUIElement`
+    ///    and `NS*UsageDescription` keys (matching Rex's `Rex Server.app`).
+    /// 3. Prevents Sparkle app updates from replacing a running binary underneath itself.
+    ///
+    /// Returns the staged executable path on success, or `bundledPath` if staging
+    /// fails or `TREEMUX_HELPER_PATH` is explicitly overridden.
     static func stageServerHelper(
         from bundledPath: String,
         stateDirectory: URL,
@@ -106,14 +110,26 @@ enum DaemonLauncher {
             return bundledPath
         }
         let sourceURL = URL(fileURLWithPath: bundledPath)
+        let appURL = DaemonPaths.stagedServerAppURL(stateDirectory: stateDirectory, version: version)
+        let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+        let macOSDir = contentsURL.appendingPathComponent("MacOS", isDirectory: true)
         let targetURL = DaemonPaths.stagedHelperURL(stateDirectory: stateDirectory, version: version)
-        let versionDir = targetURL.deletingLastPathComponent()
+        let versionDir = appURL.deletingLastPathComponent()
         let fm = FileManager.default
 
         do {
-            try fm.createDirectory(at: versionDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let plistURL = contentsURL.appendingPathComponent("Info.plist")
+            let plistData = try PropertyListSerialization.data(
+                fromPropertyList: makeServerBundleInfoPlist(version: version),
+                format: .xml,
+                options: 0
+            )
+            if (try? Data(contentsOf: plistURL)) != plistData {
+                try plistData.write(to: plistURL, options: .atomic)
+            }
             if !binariesMatch(sourceURL, targetURL) {
-                let tempURL = versionDir.appendingPathComponent(".\(helperFileName).\(UUID().uuidString).tmp")
+                let tempURL = macOSDir.appendingPathComponent(".\(helperFileName).\(UUID().uuidString).tmp")
                 defer { try? fm.removeItem(at: tempURL) }
                 try fm.copyItem(at: sourceURL, to: tempURL)
                 _ = chmod(tempURL.path, 0o755)
@@ -130,6 +146,111 @@ enum DaemonLauncher {
             return targetURL.path
         } catch {
             return bundledPath
+        }
+    }
+
+    /// Builds the `Info.plist` dictionary for the staged `Treemux Server.app` bundle.
+    static func makeServerBundleInfoPlist(version: String) -> [String: Any] {
+        [
+            "CFBundleDevelopmentRegion": "en",
+            "CFBundleDisplayName": "Treemux Server",
+            "CFBundleExecutable": helperFileName,
+            "CFBundleIdentifier": "com.batchzero.treemux.server",
+            "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundleName": "Treemux Server",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": version,
+            "LSMinimumSystemVersion": "15.0",
+            "LSUIElement": true,
+            "NSAppleEventsUsageDescription": "A program running in a Treemux terminal wants to control other apps with AppleScript. Treemux does not send these commands itself.",
+            "NSAudioCaptureUsageDescription": "A program running in a Treemux terminal wants to record your system's audio. Treemux does not record audio itself.",
+            "NSBluetoothAlwaysUsageDescription": "A program running in a Treemux terminal wants to use Bluetooth. Treemux does not use Bluetooth itself.",
+            "NSCalendarsFullAccessUsageDescription": "A program running in a Treemux terminal wants to read and change your calendars. Treemux does not read them itself.",
+            "NSCalendarsUsageDescription": "A program running in a Treemux terminal wants to read your calendars. Treemux does not read them itself.",
+            "NSCameraUsageDescription": "A program running in a Treemux terminal wants to use your camera. Treemux does not use the camera itself.",
+            "NSContactsUsageDescription": "A program running in a Treemux terminal wants to read your contacts. Treemux does not read them itself.",
+            "NSLocalNetworkUsageDescription": "Treemux and programs you run in its terminals use this to find and connect to devices on your local network.",
+            "NSLocationUsageDescription": "A program running in a Treemux terminal wants to know your location. Treemux does not track location itself.",
+            "NSMicrophoneUsageDescription": "A program running in a Treemux terminal wants to use your microphone. Treemux does not record audio itself.",
+            "NSPhotoLibraryUsageDescription": "A program running in a Treemux terminal wants to access your photo library. Treemux does not read your photos itself.",
+            "NSRemindersFullAccessUsageDescription": "A program running in a Treemux terminal wants to read and change your reminders. Treemux does not read them itself.",
+            "NSRemindersUsageDescription": "A program running in a Treemux terminal wants to read your reminders. Treemux does not read them itself.",
+        ]
+    }
+
+    /// Builds the session-scoped `launchd` LaunchAgent plist used to run the
+    /// daemon inside its own macOS resource/jetsam coalition.
+    static func makeLaunchAgentPlist(
+        label: String,
+        arguments: [String],
+        environment: [String: String],
+        logPath: String
+    ) -> [String: Any] {
+        [
+            "Label": label,
+            "ProgramArguments": arguments,
+            "EnvironmentVariables": environment,
+            "StandardOutPath": logPath,
+            "StandardErrorPath": logPath,
+            "RunAtLoad": true,
+            "KeepAlive": false,
+            "ProcessType": "Interactive",
+        ]
+    }
+
+    /// Removes any loaded session LaunchAgent for `stateDirectory` (best effort).
+    /// Also cleanly terminates a stale server left behind if `stateDirectory` was wiped.
+    @discardableResult
+    static func bootoutLaunchAgent(stateDirectory: URL) -> Bool {
+        let domain = "gui/\(getuid())"
+        let label = DaemonPaths.launchAgentLabel(stateDirectory: stateDirectory)
+        return runLaunchctl(["bootout", "\(domain)/\(label)"]) == 0
+    }
+
+    private static func bootstrapLaunchAgent(
+        stateDirectory: URL,
+        arguments: [String],
+        environment: [String: String],
+        logURL: URL
+    ) -> Bool {
+        let label = DaemonPaths.launchAgentLabel(stateDirectory: stateDirectory)
+        let plistURL = DaemonPaths.launchAgentPlistURL(stateDirectory: stateDirectory)
+        let plist = makeLaunchAgentPlist(
+            label: label,
+            arguments: arguments,
+            environment: environment,
+            logPath: logURL.path
+        )
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else {
+            return false
+        }
+        do {
+            try data.write(to: plistURL, options: .atomic)
+            _ = chmod(plistURL.path, 0o600)
+        } catch {
+            return false
+        }
+        let domain = "gui/\(getuid())"
+        // Clear any stale/exited job under the same label first so `bootstrap`
+        // succeeds cleanly and never leaves duplicate servers across state wipes.
+        _ = runLaunchctl(["bootout", "\(domain)/\(label)"])
+        return runLaunchctl(["bootstrap", domain, plistURL.path]) == 0
+    }
+
+    private static func runLaunchctl(_ arguments: [String]) -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        } catch {
+            return -1
         }
     }
 
@@ -154,7 +275,9 @@ enum DaemonLauncher {
         }
     }
 
-    /// Spawns the daemon detached. stdout/stderr go to the server log file.
+    /// Spawns the daemon detached. Prefers a session-scoped `launchd` LaunchAgent
+    /// running the staged `Treemux Server.app` bundle, falling back to `posix_spawn`
+    /// (`POSIX_SPAWN_SETSID`) if `launchctl` is unavailable.
     static func spawnServer(
         stateDirectory: URL,
         idleMinutes: Int,
@@ -167,31 +290,51 @@ enum DaemonLauncher {
             throw LaunchError.logUnreadable
         }
         let logURL = directory.appendingPathComponent(DaemonPaths.logFileName)
-        let logFD = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
-        guard logFD >= 0 else { throw LaunchError.logUnreadable }
-        defer { close(logFD) }
+        _ = DaemonLogMaintenance.rotateIfExceeding(
+            url: logURL,
+            maxBytes: DaemonLogMaintenance.defaultServerLogMaxBytes
+        )
 
         let arguments: [String] = [
             helper, serverArgument,
             "--state-dir", stateDirectory.path,
-            "--idle-minutes", String(max(1, idleMinutes)),
+            "--idle-minutes", String(max(0, idleMinutes)),
             "--log-mib", String(max(1, logMiB)),
             "--app-version", clientVersion,
         ]
-        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) }
-        argv.append(nil)
-        defer { argv.forEach { free($0) } }
 
         let environment = ProcessInfo.processInfo.environment
         // The daemon must not inherit a controlling terminal or the GUI's
         // process group; keep only what it needs to find shells and ssh.
         let allowedKeys: Set<String> = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"]
-        var envp: [UnsafeMutablePointer<CChar>?] = environment
-            .filter { allowedKeys.contains($0.key) }
-            .map { strdup("\($0.key)=\($0.value)") }
+        var serverEnvironment = environment.filter { allowedKeys.contains($0.key) }
         // Added after the filter (neither key is in `allowedKeys`): the marker
         // that tells the server it was launched by the GUI, not by hand.
-        envp += helperEnvironment(["TREEMUX_SERVER": "1"]).map { strdup("\($0.key)=\($0.value)") }
+        for (key, value) in helperEnvironment(["TREEMUX_SERVER": "1"]) {
+            serverEnvironment[key] = value
+        }
+
+        if environment["TREEMUX_DISABLE_LAUNCHD"] != "1",
+           bootstrapLaunchAgent(
+               stateDirectory: stateDirectory,
+               arguments: arguments,
+               environment: serverEnvironment,
+               logURL: logURL
+           ) {
+            return
+        }
+
+        // Fallback: direct detached posix_spawn if launchctl is unavailable.
+        let logFD = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        guard logFD >= 0 else { throw LaunchError.logUnreadable }
+        defer { close(logFD) }
+
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) }
+        argv.append(nil)
+        defer { argv.forEach { free($0) } }
+
+        var envp: [UnsafeMutablePointer<CChar>?] = serverEnvironment
+            .map { strdup("\($0.key)=\($0.value)") }
         envp.append(nil)
         defer { envp.forEach { free($0) } }
 

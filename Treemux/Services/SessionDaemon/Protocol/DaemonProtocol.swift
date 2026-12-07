@@ -51,6 +51,8 @@ enum DaemonFrameType: UInt8, Codable, Sendable {
     // Liveness
     case ping = 0x50
     case pong = 0x51
+    /// System wake / network recovery hint (`WakeMessage`); advertised as feature `wake-reconnect`.
+    case wake = 0x52
 }
 
 /// Protocol-level constants shared by both peers.

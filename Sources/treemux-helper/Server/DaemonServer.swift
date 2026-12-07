@@ -48,7 +48,7 @@ final class DaemonServer {
         var appVersion: String = "dev"
     }
 
-    static let features = ["program-status", "program-resume", "custom-resume-rules", "replay-v1", "stop-if-idle"]
+    static let features = ["program-status", "program-resume", "custom-resume-rules", "replay-v1", "stop-if-idle", "wake-reconnect", "ssh-auth-sock-sync"]
     static let tickInterval: TimeInterval = 30
     /// SESSIONS broadcasts are coalesced and slightly deferred so a request's
     /// reply frame (SPAWNED / SESSIONS / PONG) is always enqueued first.
@@ -67,6 +67,7 @@ final class DaemonServer {
     var sessionsDirtySince: Date?
     var sessionsLastDirtyAt: Date?
     private var shuttingDown = false
+    private var cachedSSHAuthSock: String? = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
 
     private var listenFD: Int32 = -1
     private var lockFD: Int32 = -1
@@ -85,7 +86,8 @@ final class DaemonServer {
         let registry = SessionRegistry(
             stateDirectory: configuration.stateDirectory,
             logMiB: configuration.logMiB,
-            onSessionsChanged: { [bridge] in bridge.server?.sessionsDidChange() }
+            onSessionsChanged: { [bridge] in bridge.server?.sessionsDidChange() },
+            sshAuthSockProvider: { [bridge] in bridge.server?.currentSSHAuthSock() }
         )
         registry.eventSink = { [bridge] event, sessionID in
             bridge.server?.broadcastEvent(event, toAttachClientsOf: sessionID)
@@ -120,9 +122,13 @@ final class DaemonServer {
             return 1
         }
         installSignalHandlers()
+        performLogMaintenance()
         startAcceptThread()
         startMaintenanceTimer()
-        DaemonLog.info("server \(configuration.appVersion) (protocol \(DaemonProtocol.version)) listening on \(DaemonPaths.socketURL(stateDirectory: stateDirectory).path); idle exit after \(configuration.idleMinutes) min, \(configuration.logMiB) MiB log per session")
+        let idleDescription = configuration.idleMinutes > 0
+            ? "idle exit after \(configuration.idleMinutes) min"
+            : "idle exit disabled"
+        DaemonLog.info("server \(configuration.appVersion) (protocol \(DaemonProtocol.version)) listening on \(DaemonPaths.socketURL(stateDirectory: stateDirectory).path); \(idleDescription), \(configuration.logMiB) MiB log per session")
         dispatchMain()
     }
 
@@ -257,19 +263,75 @@ final class DaemonServer {
     private func maintenanceTick() {
         registry.detachExpiredDeadSessions(now: Date())
         registry.persistIfDirty()
+        performLogMaintenance()
         checkIdleExit()
     }
 
+    private func performLogMaintenance() {
+        let stateDirectory = configuration.stateDirectory
+        if isatty(STDERR_FILENO) == 0 {
+            let logURL = DaemonPaths.logURL(stateDirectory: stateDirectory)
+            if DaemonLog.rotateIfNeeded(at: logURL) {
+                DaemonLog.info("rotated server.log (exceeded \(DaemonLogMaintenance.defaultServerLogMaxBytes / (1024 * 1024)) MiB)")
+            }
+        }
+        let attachLogURL = DaemonPaths.attachLogURL(stateDirectory: stateDirectory)
+        _ = DaemonLogMaintenance.rotateIfExceeding(
+            url: attachLogURL,
+            maxBytes: DaemonLogMaintenance.defaultAttachLogMaxBytes
+        )
+        let serverDir = DaemonPaths.serverDirectory(stateDirectory: stateDirectory)
+        let pruned = DaemonLogMaintenance.pruneStaleRelayLogs(
+            in: serverDir,
+            activeSessionIDs: registry.knownSessionIDs()
+        )
+        if pruned > 0 {
+            DaemonLog.debug("pruned \(pruned) stale relay log(s)")
+        }
+    }
+
     private func checkIdleExit() {
+        // `--idle-minutes 0` disables automatic idle shutdown (used by systemd-managed remote servers).
+        guard configuration.idleMinutes > 0 else { return }
         stateLock.lock()
         let idleFor = Date().timeIntervalSince(lastActivity)
         let clientCount = clients.count
         stateLock.unlock()
         let alive = registry.aliveCount
-        let limit = Double(max(0, configuration.idleMinutes)) * 60
+        let limit = Double(configuration.idleMinutes) * 60
         if alive == 0, clientCount == 0, idleFor >= limit {
             DaemonLog.info("idle exit: no alive session and no client for \(Int(idleFor)) s (limit \(configuration.idleMinutes) min)")
             shutdownAndExit(reason: "idle")
+        }
+    }
+
+    // MARK: - Wake & SSH agent refresh
+
+    func updateSSHAuthSock(_ path: String?) {
+        guard let path, !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return }
+        stateLock.lock()
+        let changed = cachedSSHAuthSock != path
+        cachedSSHAuthSock = path
+        stateLock.unlock()
+        if changed {
+            DaemonLog.info("updated SSH_AUTH_SOCK for relay connections")
+        }
+    }
+
+    func currentSSHAuthSock() -> String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return cachedSSHAuthSock
+    }
+
+    /// Invoked on `WAKE` from the GUI after macOS wakes from sleep or network
+    /// connectivity recovers: probes active relays and short-circuits reconnect backoff.
+    func handleWake() {
+        let relays = registry.aliveRelaySessions()
+        guard !relays.isEmpty else { return }
+        DaemonLog.info("wake notification: nudging \(relays.count) active relay session(s)")
+        for session in relays {
+            session.nudgeRelayAfterWake()
         }
     }
 
@@ -330,12 +392,24 @@ final class DaemonServer {
             var buffer = [UInt8](repeating: 0, count: 16)
             _ = Sys.read(fds[0], &buffer, buffer.count)
             let sig = DaemonServer.receivedSignal
+            if sig == SIGHUP && isatty(STDERR_FILENO) == 0 {
+                // Detached / launchd / systemd servers reopen their log file on SIGHUP
+                // rather than dying (matching Rex's daemon signal semantics).
+                if let self {
+                    let logURL = DaemonPaths.logURL(stateDirectory: self.configuration.stateDirectory)
+                    if DaemonLog.reopenLogFile(at: logURL) {
+                        DaemonLog.info("reopened server.log on SIGHUP")
+                    }
+                }
+                return
+            }
             self?.shutdownAndExit(reason: "signal \(sig)")
         }
         source.resume()
         sources.append(source)
         signal(SIGTERM, daemonSignalHandler)
         signal(SIGINT, daemonSignalHandler)
+        signal(SIGHUP, daemonSignalHandler)
     }
 
     fileprivate static func handleSignal(_ sig: Int32) {

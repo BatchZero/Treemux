@@ -428,6 +428,13 @@ final class ClientConnection {
         case .pong:
             return .continue
 
+        case .wake:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot send WAKE") }
+            server.handleWake()
+            send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+            return .continue
+
         default:
             return badFrame("unexpected frame \(frame.type)")
         }
@@ -451,6 +458,9 @@ final class ClientConnection {
         storedKind = kind
         peerPID = hello.pid
         state.unlock()
+        if kind == .gui, let sock = hello.sshAuthSock {
+            server.updateSSHAuthSock(sock)
+        }
         let ack = HelloAckMessage(
             protocolVersion: DaemonProtocol.version,
             serverVersion: server.configuration.appVersion,
