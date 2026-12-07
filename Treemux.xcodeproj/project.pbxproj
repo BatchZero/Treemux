@@ -325,6 +325,7 @@
 		DEB989946365278D69D37AC8 /* SidebarHoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B4B19816F16037203222CD0 /* SidebarHoverTests.swift */; };
 		E140A719022E59E56633B434 /* WorkspaceStoreDetachTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71B61720EBB0C01A02B2D18F /* WorkspaceStoreDetachTests.swift */; };
 		E1DE0D95217E95CD1EB1A02D /* FileIconCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B7D707F4CF11D6790D042C0 /* FileIconCatalog.swift */; };
+		E566D47E718902D80C2574A9 /* TreemuxSplitWindowScaffold.swift in Sources */ = {isa = PBXBuildFile; fileRef = 067A8CEF3A210DFAE4936311 /* TreemuxSplitWindowScaffold.swift */; };
 		E72FAED1376EB9235DA523BF /* SSHTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8629D2D5813F897F85840289 /* SSHTarget.swift */; };
 		E7BAC53680D60DCBDFB74EB8 /* HardenedWebContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF482F8A5D19B5272822AEBF /* HardenedWebContent.swift */; };
 		E81753F7FD9E974FBF683CB8 /* AgentNotificationAndPollingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEABEBE8617330FD72D57BC7 /* AgentNotificationAndPollingTests.swift */; };
@@ -390,6 +391,7 @@
 		047E97181E2D38B99C323CC0 /* ClientConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientConnection.swift; sourceTree = "<group>"; };
 		0535FA78D982D9F767A60E75 /* ScreenTextHeuristicsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTextHeuristicsTests.swift; sourceTree = "<group>"; };
 		05CBCE20169B08CF5CAC1924 /* SidebarIconReferenceOracle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarIconReferenceOracle.swift; sourceTree = "<group>"; };
+		067A8CEF3A210DFAE4936311 /* TreemuxSplitWindowScaffold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxSplitWindowScaffold.swift; sourceTree = "<group>"; };
 		075DBA2F82CD83D29BB5EF8B /* TreemuxKeyboardShortcutsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemuxKeyboardShortcutsTests.swift; sourceTree = "<group>"; };
 		076410C949B44BB7C357EBF0 /* ButtonStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonStyles.swift; sourceTree = "<group>"; };
 		07F078C6D132852EC60F4A72 /* LocalGitDiffService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalGitDiffService.swift; sourceTree = "<group>"; };
@@ -943,6 +945,7 @@
 				5C2110A46976203DDBF9D707 /* TerminalHostView.swift */,
 				D6A52756DA95F2B063BEAC40 /* TreemuxControls.swift */,
 				D42EFEEEC17155AB22FB09A2 /* TreemuxEmptyState.swift */,
+				067A8CEF3A210DFAE4936311 /* TreemuxSplitWindowScaffold.swift */,
 				F740B61C237047793AB2DC4F /* WindowToolbar.swift */,
 			);
 			path = Components;
@@ -1742,6 +1745,7 @@
 				527270F31405E3CCEFE8CF79 /* TreemuxGhosttyShellIntegration.swift in Sources */,
 				DDB379227505CCDD96BB62C1 /* TreemuxKeyboardShortcuts.swift in Sources */,
 				5AEAB2750DC5FDC62FEA027F /* TreemuxMenuBarController.swift in Sources */,
+				E566D47E718902D80C2574A9 /* TreemuxSplitWindowScaffold.swift in Sources */,
 				DE6EAB7D7462C0840364D1F2 /* UnsavedQuitPrompt.swift in Sources */,
 				F2657CC2394C64031435E376 /* UserNotificationService.swift in Sources */,
 				04885DA006A7F9D402450132 /* WindowContext.swift in Sources */,

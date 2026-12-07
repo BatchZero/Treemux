@@ -23,6 +23,14 @@ struct PaletteCommand: Identifiable {
 
 /// Fuzzy-search overlay for executing commands. Activated by ⌘⇧P.
 struct CommandPaletteView: View {
+    private struct IndexedCommand: Identifiable {
+        var id: String { command.id }
+        let command: PaletteCommand
+        /// Pre-lowercased concatenation of English & localized title/subtitle + shortcut
+        /// built once on palette open so arrow-key navigation performs zero L10n lookups.
+        let searchHaystack: String
+    }
+
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -30,6 +38,8 @@ struct CommandPaletteView: View {
     @Binding var isPresented: Bool
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
+    @State private var indexedCommands: [IndexedCommand] = []
+    @State private var filteredCommands: [IndexedCommand] = []
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -57,8 +67,10 @@ struct CommandPaletteView: View {
                         : .scale(scale: 0.98, anchor: .top)))
                     .onAppear {
                         // The view is now hosted for the window's lifetime, so
-                        // each presentation starts from an empty query.
+                        // each presentation starts from an empty query and
+                        // pre-indexes localized command labels once.
                         query = ""
+                        rebuildCommandIndex()
                         isSearchFocused = true
                         selectedIndex = 0
                     }
@@ -79,6 +91,7 @@ struct CommandPaletteView: View {
         }
         .onChange(of: query) { _, _ in
             selectedIndex = 0
+            updateFilteredCommands()
         }
     }
 
@@ -111,17 +124,16 @@ struct CommandPaletteView: View {
             // Results list
             ScrollView {
                 LazyVStack(spacing: Spacing.p2) {
-                    let filtered = filteredCommands
-                    if filtered.isEmpty {
+                    if filteredCommands.isEmpty {
                         Text("No matching commands")
                             .font(DesignFonts.callout)
                             .foregroundStyle(theme.textMuted)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(Spacing.p16)
                     } else {
-                        ForEach(Array(filtered.enumerated()), id: \.element.id) { index, command in
+                        ForEach(Array(filteredCommands.enumerated()), id: \.element.id) { index, item in
                             CommandRow(
-                                command: command,
+                                command: item.command,
                                 isSelected: index == selectedIndex,
                                 theme: theme
                             )
@@ -365,22 +377,37 @@ struct CommandPaletteView: View {
         ]
     }
 
-    private var filteredCommands: [PaletteCommand] {
-        guard !query.isEmpty else { return allCommands }
-        let lower = query.lowercased()
-        return allCommands.filter { cmd in
-            cmd.title.lowercased().contains(lower)
-                || L10n.localized(cmd.title).lowercased().contains(lower)
-                || (cmd.subtitle?.lowercased().contains(lower) ?? false)
-                || (cmd.subtitle.map { L10n.localized($0).lowercased().contains(lower) } ?? false)
-                || (cmd.shortcut?.displayString.lowercased().contains(lower) ?? false)
+    private func rebuildCommandIndex() {
+        let built = allCommands.map { cmd -> IndexedCommand in
+            var parts = [cmd.title, L10n.localized(cmd.title)]
+            if let subtitle = cmd.subtitle {
+                parts.append(subtitle)
+                parts.append(L10n.localized(subtitle))
+            }
+            if let shortcutText = cmd.shortcut?.displayString {
+                parts.append(shortcutText)
+            }
+            return IndexedCommand(
+                command: cmd,
+                searchHaystack: parts.joined(separator: "\n").lowercased()
+            )
         }
+        indexedCommands = built
+        updateFilteredCommands()
+    }
+
+    private func updateFilteredCommands() {
+        guard !query.isEmpty else {
+            filteredCommands = indexedCommands
+            return
+        }
+        let lower = query.lowercased()
+        filteredCommands = indexedCommands.filter { $0.searchHaystack.contains(lower) }
     }
 
     private func executeSelected() {
-        let filtered = filteredCommands
-        guard selectedIndex < filtered.count else { return }
-        filtered[selectedIndex].action()
+        guard selectedIndex < filteredCommands.count else { return }
+        filteredCommands[selectedIndex].command.action()
         isPresented = false
     }
 }

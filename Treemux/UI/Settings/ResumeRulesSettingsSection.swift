@@ -40,21 +40,17 @@ struct ResumeRulesSettingsSection: View {
                 title: "Program Resume",
                 footer: "Programs supporting OSC 7577 or matching an opt-in detection rule are automatically restored after a daemon or system restart. Changes take effect immediately without restarting the background service."
             ) {
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Enable built-in AI agent resume rules",
-                    subtitle: "Allows Claude, Codex, OpenCode, and pi to resume their conversations via OSC 7577."
-                ) {
-                    Toggle("", isOn: Binding(
+                    subtitle: "Allows Claude, Codex, OpenCode, and pi to resume their conversations via OSC 7577.",
+                    isOn: Binding(
                         get: { config.useBuiltInRules },
                         set: { newValue in
                             config.useBuiltInRules = newValue
                             persistConfig()
                         }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
+                    )
+                )
 
                 if config.useBuiltInRules {
                     ForEach(Array(ProgramResumeTrust.builtIn.enumerated()), id: \.element.program) { index, builtIn in
@@ -108,159 +104,137 @@ struct ResumeRulesSettingsSection: View {
 
     // MARK: - Rows
 
+    private func ruleRowContainer<Badges: View, Actions: View>(
+        program: String,
+        summary: String,
+        isDimmed: Bool,
+        showsDivider: Bool,
+        @ViewBuilder badges: () -> Badges,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Spacing.p12) {
+                VStack(alignment: .leading, spacing: Spacing.p2) {
+                    HStack(spacing: Spacing.p8) {
+                        Text(verbatim: program)
+                            .font(DesignFonts.dataRowMedium)
+                            .foregroundStyle(isDimmed ? theme.textMuted : theme.textPrimary)
+                        badges()
+                    }
+                    Text(verbatim: summary)
+                        .font(DesignFonts.dataCaption)
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: Spacing.p8)
+
+                actions()
+            }
+            .padding(.horizontal, Spacing.p16)
+            .padding(.vertical, Spacing.p12)
+
+            if showsDivider {
+                theme.hairlineColor
+                    .frame(height: 1)
+                    .padding(.horizontal, Spacing.p16)
+            }
+        }
+    }
+
     private func builtInRuleRow(_ builtIn: ResumeTrustRule, showsDivider: Bool) -> some View {
         let isEnabled = !config.disabledPrograms.contains(builtIn.program)
         let customOverride = overrideRule(for: builtIn.program)
         let effective = customOverride ?? builtIn
 
-        return VStack(spacing: 0) {
-            HStack(spacing: Spacing.p12) {
-                VStack(alignment: .leading, spacing: Spacing.p2) {
-                    HStack(spacing: Spacing.p8) {
-                        Text(verbatim: effective.program)
-                            .font(DesignFonts.dataRowMedium)
-                            .foregroundStyle(isEnabled ? theme.textPrimary : theme.textMuted)
-                        ruleBadge("Built-in", accent: false)
-                        if customOverride != nil {
-                            ruleBadge("Customized", accent: true)
-                        }
-                    }
-                    Text(verbatim: trustRuleSummary(effective))
-                        .font(DesignFonts.dataCaption)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: Spacing.p8)
-
-                if customOverride != nil {
-                    Button("Reset") {
-                        config.trustRules.removeAll { $0.program == builtIn.program }
-                        persistConfig()
-                    }
-                    .buttonStyle(.treemux(.ghost, size: .compact))
-                }
-
-                Button("Edit") {
-                    editorContext = EditorContext(kind: .editBuiltInOverride(effective))
-                }
-                .buttonStyle(.treemux(.secondary, size: .compact))
-
-                Toggle("", isOn: Binding(
-                    get: { isEnabled },
-                    set: { enabled in
-                        config.disabledPrograms.removeAll { $0 == builtIn.program }
-                        if !enabled {
-                            config.disabledPrograms.append(builtIn.program)
-                        }
-                        persistConfig()
-                    }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+        return ruleRowContainer(
+            program: effective.program,
+            summary: trustRuleSummary(effective),
+            isDimmed: !isEnabled,
+            showsDivider: showsDivider
+        ) {
+            ruleBadge("Built-in", accent: false)
+            if customOverride != nil {
+                ruleBadge("Customized", accent: true)
             }
-            .padding(.horizontal, Spacing.p16)
-            .padding(.vertical, Spacing.p12)
-
-            if showsDivider {
-                theme.hairlineColor
-                    .frame(height: 1)
-                    .padding(.horizontal, Spacing.p16)
+        } actions: {
+            if customOverride != nil {
+                Button("Reset") {
+                    config.trustRules.removeAll { $0.program == builtIn.program }
+                    persistConfig()
+                }
+                .buttonStyle(.treemux(.ghost, size: .compact))
             }
+
+            Button("Edit") {
+                editorContext = EditorContext(kind: .editBuiltInOverride(effective))
+            }
+            .buttonStyle(.treemux(.secondary, size: .compact))
+
+            TreemuxCompactSwitch(isOn: Binding(
+                get: { isEnabled },
+                set: { enabled in
+                    config.disabledPrograms.removeAll { $0 == builtIn.program }
+                    if !enabled {
+                        config.disabledPrograms.append(builtIn.program)
+                    }
+                    persistConfig()
+                }
+            ))
         }
     }
 
     private func customTrustRuleRow(_ rule: ResumeTrustRule, showsDivider: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Spacing.p12) {
-                VStack(alignment: .leading, spacing: Spacing.p2) {
-                    HStack(spacing: Spacing.p8) {
-                        Text(verbatim: rule.program)
-                            .font(DesignFonts.dataRowMedium)
-                            .foregroundStyle(theme.textPrimary)
-                        ruleBadge("OSC 7577", accent: true)
-                    }
-                    Text(verbatim: trustRuleSummary(rule))
-                        .font(DesignFonts.dataCaption)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: Spacing.p8)
-
-                Button("Edit") {
-                    editorContext = EditorContext(kind: .editTrust(rule, originalProgram: rule.program))
-                }
-                .buttonStyle(.treemux(.secondary, size: .compact))
-
-                Button("Remove") {
-                    config.trustRules.removeAll { $0.program == rule.program }
-                    persistConfig()
-                }
-                .buttonStyle(.treemux(.destructive, size: .compact))
+        ruleRowContainer(
+            program: rule.program,
+            summary: trustRuleSummary(rule),
+            isDimmed: false,
+            showsDivider: showsDivider
+        ) {
+            ruleBadge("OSC 7577", accent: true)
+        } actions: {
+            Button("Edit") {
+                editorContext = EditorContext(kind: .editTrust(rule, originalProgram: rule.program))
             }
-            .padding(.horizontal, Spacing.p16)
-            .padding(.vertical, Spacing.p12)
+            .buttonStyle(.treemux(.secondary, size: .compact))
 
-            if showsDivider {
-                theme.hairlineColor
-                    .frame(height: 1)
-                    .padding(.horizontal, Spacing.p16)
+            Button("Remove") {
+                config.trustRules.removeAll { $0.program == rule.program }
+                persistConfig()
             }
+            .buttonStyle(.treemux(.destructive, size: .compact))
         }
     }
 
     private func detectRuleRow(_ rule: ProcessDetectRule, showsDivider: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Spacing.p12) {
-                VStack(alignment: .leading, spacing: Spacing.p2) {
-                    HStack(spacing: Spacing.p8) {
-                        Text(verbatim: rule.program)
-                            .font(DesignFonts.dataRowMedium)
-                            .foregroundStyle(rule.enabled ? theme.textPrimary : theme.textMuted)
-                        ruleBadge("Detect", accent: true)
-                    }
-                    Text(verbatim: detectRuleSummary(rule))
-                        .font(DesignFonts.dataCaption)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: Spacing.p8)
-
-                Button("Edit") {
-                    editorContext = EditorContext(kind: .editDetect(rule))
-                }
-                .buttonStyle(.treemux(.secondary, size: .compact))
-
-                Button("Remove") {
-                    config.detectRules.removeAll { $0.id == rule.id }
-                    persistConfig()
-                }
-                .buttonStyle(.treemux(.destructive, size: .compact))
-
-                Toggle("", isOn: Binding(
-                    get: { rule.enabled },
-                    set: { enabled in
-                        if let idx = config.detectRules.firstIndex(where: { $0.id == rule.id }) {
-                            config.detectRules[idx].enabled = enabled
-                            persistConfig()
-                        }
-                    }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+        ruleRowContainer(
+            program: rule.program,
+            summary: detectRuleSummary(rule),
+            isDimmed: !rule.enabled,
+            showsDivider: showsDivider
+        ) {
+            ruleBadge("Detect", accent: true)
+        } actions: {
+            Button("Edit") {
+                editorContext = EditorContext(kind: .editDetect(rule))
             }
-            .padding(.horizontal, Spacing.p16)
-            .padding(.vertical, Spacing.p12)
+            .buttonStyle(.treemux(.secondary, size: .compact))
 
-            if showsDivider {
-                theme.hairlineColor
-                    .frame(height: 1)
-                    .padding(.horizontal, Spacing.p16)
+            Button("Remove") {
+                config.detectRules.removeAll { $0.id == rule.id }
+                persistConfig()
             }
+            .buttonStyle(.treemux(.destructive, size: .compact))
+
+            TreemuxCompactSwitch(isOn: Binding(
+                get: { rule.enabled },
+                set: { enabled in
+                    if let idx = config.detectRules.firstIndex(where: { $0.id == rule.id }) {
+                        config.detectRules[idx].enabled = enabled
+                        persistConfig()
+                    }
+                }
+            ))
         }
     }
 
@@ -428,27 +402,17 @@ private struct ResumeRuleEditorSheet: View {
         onSave: @escaping (Result) -> Void
     ) {
         self.onSave = onSave
-        switch context.kind {
-        case .newRule:
-            self.isEditing = false
-            self.lockRuleType = false
-            self.originalProgram = nil
-            self.editingDetectID = nil
-            _ruleType = State(initialValue: .detect)
-            _program = State(initialValue: "")
-            _allowedSubcommandsText = State(initialValue: "--resume")
-            _detectMode = State(initialValue: .customCommand)
-            _customCommandText = State(initialValue: "")
-            _requiredArgsText = State(initialValue: "")
-            _dropFlagsText = State(initialValue: "")
-            _refuseFlagsText = State(initialValue: "")
-            _allowedDirsText = State(initialValue: "")
-            _detectEnabled = State(initialValue: true)
+        let trustEdit: (rule: ResumeTrustRule, originalProgram: String?)? = switch context.kind {
+        case .editTrust(let rule, let originalProgram): (rule, originalProgram)
+        case .editBuiltInOverride(let rule): (rule, rule.program)
+        case .newRule, .editDetect: nil
+        }
 
-        case .editTrust(let rule, let originalProgram):
+        if let trustEdit {
+            let rule = trustEdit.rule
             self.isEditing = true
             self.lockRuleType = true
-            self.originalProgram = originalProgram
+            self.originalProgram = trustEdit.originalProgram
             self.editingDetectID = nil
             _ruleType = State(initialValue: .osc7577)
             _program = State(initialValue: rule.program)
@@ -460,24 +424,7 @@ private struct ResumeRuleEditorSheet: View {
             _refuseFlagsText = State(initialValue: rule.refuseFlags.joined(separator: ", "))
             _allowedDirsText = State(initialValue: (rule.allowedDirectories ?? []).joined(separator: ", "))
             _detectEnabled = State(initialValue: true)
-
-        case .editBuiltInOverride(let rule):
-            self.isEditing = true
-            self.lockRuleType = true
-            self.originalProgram = rule.program
-            self.editingDetectID = nil
-            _ruleType = State(initialValue: .osc7577)
-            _program = State(initialValue: rule.program)
-            _allowedSubcommandsText = State(initialValue: rule.allowedSubcommands.joined(separator: ", "))
-            _detectMode = State(initialValue: .observedArgv)
-            _customCommandText = State(initialValue: "")
-            _requiredArgsText = State(initialValue: "")
-            _dropFlagsText = State(initialValue: rule.dropFlags.joined(separator: ", "))
-            _refuseFlagsText = State(initialValue: rule.refuseFlags.joined(separator: ", "))
-            _allowedDirsText = State(initialValue: (rule.allowedDirectories ?? []).joined(separator: ", "))
-            _detectEnabled = State(initialValue: true)
-
-        case .editDetect(let rule):
+        } else if case .editDetect(let rule) = context.kind {
             self.isEditing = true
             self.lockRuleType = true
             self.originalProgram = nil
@@ -498,6 +445,21 @@ private struct ResumeRuleEditorSheet: View {
             _refuseFlagsText = State(initialValue: rule.refuseFlags.joined(separator: ", "))
             _allowedDirsText = State(initialValue: (rule.allowedDirectories ?? []).joined(separator: ", "))
             _detectEnabled = State(initialValue: rule.enabled)
+        } else {
+            self.isEditing = false
+            self.lockRuleType = false
+            self.originalProgram = nil
+            self.editingDetectID = nil
+            _ruleType = State(initialValue: .detect)
+            _program = State(initialValue: "")
+            _allowedSubcommandsText = State(initialValue: "--resume")
+            _detectMode = State(initialValue: .customCommand)
+            _customCommandText = State(initialValue: "")
+            _requiredArgsText = State(initialValue: "")
+            _dropFlagsText = State(initialValue: "")
+            _refuseFlagsText = State(initialValue: "")
+            _allowedDirsText = State(initialValue: "")
+            _detectEnabled = State(initialValue: true)
         }
     }
 

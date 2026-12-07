@@ -352,7 +352,24 @@ final class WorkspaceModel: Identifiable {
 
     // MARK: - Tab State
 
-    var tabs: [WorkspaceTabStateRecord] = []
+    /// Backing storage for `tabs`. Kept `@ObservationIgnored` and gated by
+    /// `tabsRevision` so silent persistence snapshot writes (pane focus switches,
+    /// split-ratio drags, file-browser state snapshots) never invalidate the
+    /// tab bar or detail container while keeping `workspace.tabs` immediately
+    /// consistent for callers and persistence.
+    @ObservationIgnored private var _tabsStorage: [WorkspaceTabStateRecord] = []
+    private var tabsRevision: Int = 0
+
+    var tabs: [WorkspaceTabStateRecord] {
+        get {
+            _ = tabsRevision
+            return _tabsStorage
+        }
+        set {
+            _tabsStorage = newValue
+            tabsRevision &+= 1
+        }
+    }
     var activeTabID: UUID?
 
     /// In-flight request for the batch unsaved-changes sheet (set when
@@ -749,7 +766,7 @@ final class WorkspaceModel: Identifiable {
         self.activeWorktreePath = workingDirectory
 
         let defaultTab = WorkspaceTabStateRecord.makeDefault(workingDirectory: workingDirectory, sshTarget: sshTarget)
-        self.tabs = [defaultTab]
+        self._tabsStorage = [defaultTab]
         self.activeTabID = defaultTab.id
     }
 
@@ -884,15 +901,20 @@ final class WorkspaceModel: Identifiable {
     }
 
     private func persistFileBrowserState(tabID: UUID, worktreePath path: String) {
-        var state = tabState(forWorktreePathReadOnly: path)
-        guard let index = state.tabs.firstIndex(where: { $0.id == tabID }),
-              let ctrl = fileBrowserControllers[path]?[tabID] else { return }
-        var record = state.tabs[index]
-        record.fileBrowserState = ctrl.snapshot()
-        state.tabs[index] = record
+        guard let ctrl = fileBrowserControllers[path]?[tabID] else { return }
+        let snapshot = ctrl.snapshot()
         if path == activeWorktreePath {
-            tabs = state.tabs
+            guard let index = _tabsStorage.firstIndex(where: { $0.id == tabID }),
+                  _tabsStorage[index].fileBrowserState != snapshot else { return }
+            // File-browser internal state (expanded dirs, selection, open sub-tabs)
+            // does not alter outer tab bar presentation; update silently without
+            // invalidating `WorkspaceTabBarView` or `WorkspaceTabContainerView`.
+            _tabsStorage[index].fileBrowserState = snapshot
         } else {
+            var state = tabState(forWorktreePathReadOnly: path)
+            guard let index = state.tabs.firstIndex(where: { $0.id == tabID }),
+                  state.tabs[index].fileBrowserState != snapshot else { return }
+            state.tabs[index].fileBrowserState = snapshot
             worktreeTabStates[path] = state
         }
     }
@@ -1317,18 +1339,37 @@ final class WorkspaceModel: Identifiable {
 
     /// Saves a terminal controller back to the worktree that owns it, even
     /// when that worktree is not the workspace's globally active path.
+    /// Only invalidates `tabsRevision` when tab-bar-visible fields (title,
+    /// manual-name flag, or pane count) actually changed — pane focus changes
+    /// and divider drags stay 0 ms with zero tab-bar redraws.
     private func saveTabState(tabID: UUID, worktreePath: String) {
+        if worktreePath == activeWorktreePath {
+            guard let index = _tabsStorage.firstIndex(where: { $0.id == tabID }) else { return }
+            let state = (tabs: _tabsStorage, activeTabID: activeTabID)
+            guard let record = currentTabRecord(at: index, worktreePath: worktreePath, state: state) else { return }
+            let previous = _tabsStorage[index]
+            guard previous != record else { return }
+            _tabsStorage[index] = record
+            if Self.tabBarSummaryChanged(from: previous, to: record) {
+                tabsRevision &+= 1
+            }
+            return
+        }
         var state = tabState(forWorktreePathReadOnly: worktreePath)
         guard let index = state.tabs.firstIndex(where: { $0.id == tabID }),
               let record = currentTabRecord(at: index, worktreePath: worktreePath, state: state) else { return }
         guard state.tabs[index] != record else { return }
         state.tabs[index] = record
+        worktreeTabStates[worktreePath] = state
+    }
 
-        if worktreePath == activeWorktreePath {
-            tabs = state.tabs
-        } else {
-            worktreeTabStates[worktreePath] = state
-        }
+    private static func tabBarSummaryChanged(
+        from lhs: WorkspaceTabStateRecord,
+        to rhs: WorkspaceTabStateRecord
+    ) -> Bool {
+        lhs.title != rhs.title
+            || lhs.isManuallyNamed != rhs.isManuallyNamed
+            || lhs.layout?.paneCount != rhs.layout?.paneCount
     }
 
     /// The tab as it is right now: the controller's layout and pane snapshots
@@ -1356,8 +1397,12 @@ final class WorkspaceModel: Identifiable {
     /// `@Observable var tabs` writes when nothing changed.
     private func saveAllTabStates() {
         for (worktreePath, controllers) in tabControllers where !controllers.isEmpty {
-            var state = tabState(forWorktreePathReadOnly: worktreePath)
+            let isActive = worktreePath == activeWorktreePath
+            var state = isActive
+                ? (tabs: _tabsStorage, activeTabID: activeTabID)
+                : tabState(forWorktreePathReadOnly: worktreePath)
             var mutated = false
+            var summaryChanged = false
             for index in state.tabs.indices {
                 let existingTab = state.tabs[index]
                 guard existingTab.kind == .terminal,
@@ -1374,13 +1419,19 @@ final class WorkspaceModel: Identifiable {
                     fileBrowserState: nil
                 )
                 if updated != existingTab {
+                    if Self.tabBarSummaryChanged(from: existingTab, to: updated) {
+                        summaryChanged = true
+                    }
                     state.tabs[index] = updated
                     mutated = true
                 }
             }
             guard mutated else { continue }
-            if worktreePath == activeWorktreePath {
-                tabs = state.tabs
+            if isActive {
+                _tabsStorage = state.tabs
+                if summaryChanged {
+                    tabsRevision &+= 1
+                }
             } else {
                 worktreeTabStates[worktreePath] = state
             }

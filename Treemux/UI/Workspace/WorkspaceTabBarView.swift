@@ -37,10 +37,17 @@ struct WorkspaceTabBarView: View {
     @State private var hoveredTabID: UUID?
     @State private var draggedTabID: UUID?
     @Namespace private var activeTabSliderNamespace
+    /// Non-observed holder for the horizontal scroll offset: `body` never reads
+    /// it, so updating it during trackpad/wheel scrolls must not invalidate the
+    /// tab bar view graph on every scroll frame.
+    private final class ScrollOffsetBox {
+        var x: CGFloat = 0
+    }
+
     @State private var viewportWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 0
     @State private var scrollPosition = ScrollPosition()
-    @State private var liveScrollX: CGFloat = 0
+    @State private var scrollOffsetBox = ScrollOffsetBox()
     /// Last overflow decision, so the pinned / inline "+" never flip-flops
     /// around the threshold (the inline button is part of the measured width).
     @State private var overflowing = false
@@ -212,7 +219,7 @@ struct WorkspaceTabBarView: View {
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
-            liveScrollX = x
+            scrollOffsetBox.x = x
         }
         .background(
             GeometryReader { g in
@@ -225,7 +232,7 @@ struct WorkspaceTabBarView: View {
             ScrollWheelHorizontalRedirect { deltaY in
                 // Wheel down scrolls toward the trailing edge. Sign/step
                 // calibrated during GUI smoke; flip the sign if inverted.
-                let target = min(max(liveScrollX - deltaY * 3, 0), maxScrollX)
+                let target = min(max(scrollOffsetBox.x - deltaY * 3, 0), maxScrollX)
                 scrollPosition.scrollTo(x: target)
             }
         )

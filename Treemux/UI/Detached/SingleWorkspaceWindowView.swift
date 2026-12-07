@@ -12,31 +12,8 @@ import SwiftUI
 struct SingleWorkspaceWindowView: View {
     @Bindable var workspace: WorkspaceModel
     let scopedWorktreeID: UUID?
-    @Environment(WorkspaceStore.self) private var store
-    @Environment(ThemeManager.self) private var theme
     @Environment(\.windowCommandContext) private var commandContext
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var detailMinX: CGFloat = 240
     @State private var localSelection: UUID?
-
-    private var leadingInset: CGFloat {
-        commandContext?.resolvedLeadingInset ?? WindowChromeMetrics.trafficLightLeadingInset
-    }
-
-    private var collapsedProgress: CGFloat {
-        WindowChromeLayoutMath.collapsedAccessoryProgress(
-            detailMinX: detailMinX,
-            leadingInset: leadingInset,
-            isSidebarCollapsed: columnVisibility == .detailOnly
-        )
-    }
-
-    private var detailTopBarLeadingInset: CGFloat {
-        WindowChromeLayoutMath.detailTopBarLeadingInset(
-            detailMinX: detailMinX,
-            leadingInset: leadingInset
-        )
-    }
 
     /// `initialSelection` lets a worktree tear-off reuse this complete project
     /// layout while opening directly on the worktree that was dragged out.
@@ -84,55 +61,18 @@ struct SingleWorkspaceWindowView: View {
     }
 
     var body: some View {
-        // Observed inputs for row values computed from unobserved state:
-        // session controllers (activity dots) and the sibling list that
-        // generated icons depend on.
-        let _ = workspace.sessionActivityRevision
-        let _ = AgentActivityCoordinator.shared.activityRevision
-        let _ = SessionDaemonController.shared.sessions
-        let _ = SessionDaemonController.shared.unattachedAttention
-        let _ = store.workspaces
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            // No `selection:` binding: rows draw their own hover and selection
-            // faces (see `SidebarRowHighlight`), so the system selection and
-            // the Tahoe row hover would only compete with them. A tap on a row
-            // sets `localSelection` directly. Row insets are zeroed so the
-            // row's own 8pt face + 8pt content inset put the icon at x = 16,
-            // like the outline view in the main window.
-            VStack(spacing: 0) {
-                SidebarTopChromeBar(title: workspace.name)
-
-                List {
-                    sidebarRow(
-                        SidebarNodeItem(kind: .workspace(workspace)),
-                        id: workspace.id,
-                        activitySummary: workspace.sidebarActivitySummary()
-                    )
-
-                    ForEach(visibleWorktrees) { worktree in
-                        // One outline level (16pt), mirroring NSOutlineView's
-                        // indentationPerLevel.
-                        sidebarRow(
-                            SidebarNodeItem(kind: .worktree(workspace, worktree)),
-                            id: worktree.id,
-                            activitySummary: workspace.sidebarActivitySummary(forWorktreePath: worktree.path.path),
-                            indent: Spacing.p16
-                        )
-                    }
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .environment(\.defaultMinListRowHeight, 0)
-                .scrollContentBackground(.hidden)
-            }
-            .background(theme.sidebarBackground)
-            .ignoresSafeArea(.container, edges: .top)
-            .environment(\.sidebarCollapsedProgress, collapsedProgress)
-            .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 400)
+        let worktrees = visibleWorktrees
+        let activeWorktree = localSelection.flatMap { id in worktrees.first { $0.id == id } }
+        TreemuxSplitWindowScaffold {
+            SingleWorkspaceSidebarContent(
+                workspace: workspace,
+                visibleWorktrees: worktrees,
+                currentWorktreePath: currentWorktreePath,
+                localSelection: $localSelection
+            )
         } detail: {
             Group {
-                if let worktree = selectedWorktree {
+                if let worktree = activeWorktree {
                     if scopedWorktreeID == nil {
                         // A detached workspace exclusively owns this model, so its
                         // local worktree selection can reuse the complete tab UI.
@@ -149,28 +89,6 @@ struct SingleWorkspaceWindowView: View {
                         .id(workspace.id)
                 }
             }
-            .ignoresSafeArea(.container, edges: .top)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .named(WindowChromeSpace.name)).minX
-            } action: { _, minX in
-                detailMinX = minX
-            }
-            .environment(\.isSidebarCollapsed, columnVisibility == .detailOnly)
-            .environment(\.detailTopBarLeadingInset, detailTopBarLeadingInset)
-        }
-        .coordinateSpace(name: WindowChromeSpace.name)
-        .navigationSplitViewStyle(.prominentDetail)
-        .treemuxWindowToolbar()
-        .overlay(alignment: .topLeading) {
-            WindowTopLeadingChromeOverlay(collapsedProgress: collapsedProgress)
-                .ignoresSafeArea(.container, edges: .top)
-        }
-        .overlay {
-            TreemuxToastOverlay()
-        }
-        .overlay(alignment: .topTrailing) {
-            AgentNotificationBannerOverlay()
-                .ignoresSafeArea(.container, edges: .top)
         }
         .onAppear {
             normalizeSelection()
@@ -178,7 +96,7 @@ struct SingleWorkspaceWindowView: View {
         .onChange(of: localSelection) { _, _ in
             updateCommandSelection()
         }
-        .onChange(of: visibleWorktrees.map(\.id)) { _, _ in
+        .onChange(of: worktrees.map(\.id)) { _, _ in
             normalizeSelection()
         }
     }
@@ -197,6 +115,54 @@ struct SingleWorkspaceWindowView: View {
             workspace: workspace,
             worktreePath: selectedWorktree?.path.path
         )
+    }
+}
+
+/// Isolated sidebar view for `SingleWorkspaceWindowView` so high-frequency
+/// activity / daemon status updates refresh only the sidebar rows without
+/// invalidating the window scaffold or detail terminal container.
+private struct SingleWorkspaceSidebarContent: View {
+    let workspace: WorkspaceModel
+    let visibleWorktrees: [WorktreeModel]
+    let currentWorktreePath: String
+    @Binding var localSelection: UUID?
+    @Environment(WorkspaceStore.self) private var store
+    @Environment(ThemeManager.self) private var theme
+
+    var body: some View {
+        let _ = workspace.sessionActivityRevision
+        let _ = AgentActivityCoordinator.shared.activityRevision
+        let _ = SessionDaemonController.shared.sessions
+        let _ = SessionDaemonController.shared.unattachedAttention
+        let _ = store.workspaces
+        VStack(spacing: 0) {
+            SidebarTopChromeBar(title: workspace.name)
+
+            List {
+                sidebarRow(
+                    SidebarNodeItem(kind: .workspace(workspace)),
+                    id: workspace.id,
+                    activitySummary: workspace.sidebarActivitySummary()
+                )
+
+                ForEach(visibleWorktrees) { worktree in
+                    // One outline level (16pt), mirroring NSOutlineView's
+                    // indentationPerLevel.
+                    sidebarRow(
+                        SidebarNodeItem(kind: .worktree(workspace, worktree)),
+                        id: worktree.id,
+                        activitySummary: workspace.sidebarActivitySummary(forWorktreePath: worktree.path.path),
+                        indent: Spacing.p16
+                    )
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+        }
+        .background(theme.sidebarBackground)
     }
 
     private func sidebarRow(

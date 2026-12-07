@@ -345,6 +345,34 @@ struct TreemuxSettingsRow<Control: View>: View {
     }
 }
 
+/// Compact switch toggle matching Treemux settings rows.
+struct TreemuxCompactSwitch: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("", isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+    }
+}
+
+/// Convenience `TreemuxSettingsRow` hosting a compact switch toggle.
+struct TreemuxSettingsToggleRow: View {
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey? = nil
+    var showsDivider: Bool = true
+    @Binding var isOn: Bool
+    var disabled: Bool = false
+
+    var body: some View {
+        TreemuxSettingsRow(title: title, subtitle: subtitle, showsDivider: showsDivider) {
+            TreemuxCompactSwitch(isOn: $isOn)
+                .disabled(disabled)
+        }
+    }
+}
+
 // MARK: - Keycap Badge
 
 /// Compact keycap pill (`⌘K`, `ESC`, `↵`) with continuous `Radius.xs` corners.

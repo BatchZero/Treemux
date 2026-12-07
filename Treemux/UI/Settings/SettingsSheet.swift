@@ -349,25 +349,17 @@ private struct GeneralSettingsView: View {
             }
 
             TreemuxSettingsSection(title: "Workspace & Editor") {
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Show default terminal (~)",
-                    subtitle: "Always shown when no other workspace exists."
-                ) {
-                    Toggle("", isOn: $settings.showDefaultTerminal)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                    subtitle: "Always shown when no other workspace exists.",
+                    isOn: $settings.showDefaultTerminal
+                )
 
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Enable code completion in the editor",
-                    subtitle: "Suggestions are drawn from words already present in the buffer. LSP-based completion is not yet supported."
-                ) {
-                    Toggle("", isOn: $settings.enableCodeCompletion)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                    subtitle: "Suggestions are drawn from words already present in the buffer. LSP-based completion is not yet supported.",
+                    isOn: $settings.enableCodeCompletion
+                )
 
                 TreemuxSettingsRow(
                     title: "File tree density",
@@ -506,29 +498,21 @@ private struct TerminalSettingsView: View {
             }
 
             TreemuxSettingsSection(title: "Splits") {
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Autobalance splits",
                     subtitle: "Evenly resize panes when opening or closing splits while preserving dividers you drag.",
-                    showsDivider: false
-                ) {
-                    Toggle("", isOn: $settings.autobalanceSplits)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                    showsDivider: false,
+                    isOn: $settings.autobalanceSplits
+                )
             }
 
             TreemuxSettingsSection(title: "Performance") {
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Pause rendering of hidden terminals",
                     subtitle: "Reduces memory and GPU usage for terminals not currently visible on screen.",
-                    showsDivider: false
-                ) {
-                    Toggle("", isOn: $settings.terminal.suspendHiddenSurfaces)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                    showsDivider: false,
+                    isOn: $settings.terminal.suspendHiddenSurfaces
+                )
             }
         }
     }
@@ -547,15 +531,11 @@ private struct SessionSettingsView: View {
                 title: "Persistence",
                 footer: "Terminal processes are owned by a small background service (treemux-server). Quitting, crashing or updating Treemux no longer interrupts them; panes re-attach on the next launch. Turn off to let Treemux own every process directly."
             ) {
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Keep terminals running when Treemux quits",
-                    showsDivider: false
-                ) {
-                    Toggle("", isOn: $settings.sessions.keepSessionsAlive)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                    showsDivider: false,
+                    isOn: $settings.sessions.keepSessionsAlive
+                )
             }
 
             Group {
@@ -563,15 +543,11 @@ private struct SessionSettingsView: View {
                     title: "Lifecycle & Remote",
                     footer: "SSH panes use Treemux Server when it is installed on the server (reconnect in place, screen replay, AI status). Servers with only tmux get a treemux-managed tmux session (-L treemux, your tmux configuration is ignored); servers with neither run plain ssh."
                 ) {
-                    TreemuxSettingsRow(
+                    TreemuxSettingsToggleRow(
                         title: "Reopen panes on next launch",
-                        subtitle: "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu."
-                    ) {
-                        Toggle("", isOn: $settings.sessions.keepRunningOnQuit)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
+                        subtitle: "Terminals keep running after Treemux quits and return to their panes on the next launch. Turn off to terminate every terminal when quitting. To end everything just once, hold Option and choose Quit and Terminate All from the app menu.",
+                        isOn: $settings.sessions.keepRunningOnQuit
+                    )
 
                     TreemuxSettingsRow(title: "Keep remote sessions alive", showsDivider: false) {
                         Picker("Keep remote sessions alive", selection: $settings.sessions.remotePersistence) {
@@ -679,36 +655,16 @@ private struct NotificationSettingsView: View {
                 title: "AI Agent Activity",
                 footer: "State comes from the OSC 7501 program status protocol (Claude Code, Codex, pi, Qwen Code, Goose, Kiro) and from terminal notifications. No hooks are installed in your tool configuration."
             ) {
-                TreemuxSettingsRow(title: "Notify when a task finishes") {
-                    Toggle("", isOn: $settings.notifications.notifyOnDone)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                TreemuxSettingsRow(title: "Notify when input or confirmation is required") {
-                    Toggle("", isOn: $settings.notifications.notifyOnBlocked)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                TreemuxSettingsRow(title: "Notify on errors", showsDivider: false) {
-                    Toggle("", isOn: $settings.notifications.notifyOnError)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                TreemuxSettingsToggleRow(title: "Notify when a task finishes", isOn: $settings.notifications.notifyOnDone)
+                TreemuxSettingsToggleRow(title: "Notify when input or confirmation is required", isOn: $settings.notifications.notifyOnBlocked)
+                TreemuxSettingsToggleRow(title: "Notify on errors", showsDivider: false, isOn: $settings.notifications.notifyOnError)
             }
 
             TreemuxSettingsSection(
                 title: "Shell Commands",
                 footer: "Applies to plain shell commands. AI tools that report their own state are not notified twice."
             ) {
-                TreemuxSettingsRow(title: "Notify when long commands finish") {
-                    Toggle("", isOn: $settings.notifications.notifyLongCommands)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                TreemuxSettingsToggleRow(title: "Notify when long commands finish", isOn: $settings.notifications.notifyLongCommands)
                 TreemuxSettingsRow(
                     title: "Minimum duration: \(Int(settings.notifications.longCommandThreshold)) s",
                     showsDivider: false
@@ -728,18 +684,8 @@ private struct NotificationSettingsView: View {
                 title: "Delivery",
                 footer: "Clicking a notification reveals the pane it came from."
             ) {
-                TreemuxSettingsRow(title: "Only when the pane is not visible") {
-                    Toggle("", isOn: $settings.notifications.onlyWhenNotVisible)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                TreemuxSettingsRow(title: "Play a sound") {
-                    Toggle("", isOn: $settings.notifications.playSound)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                TreemuxSettingsToggleRow(title: "Only when the pane is not visible", isOn: $settings.notifications.onlyWhenNotVisible)
+                TreemuxSettingsToggleRow(title: "Play a sound", isOn: $settings.notifications.playSound)
                 TreemuxSettingsRow(title: "Alert sound") {
                     HStack(spacing: Spacing.p8) {
                         Picker("Alert sound", selection: $settings.notifications.soundName) {
@@ -768,19 +714,12 @@ private struct NotificationSettingsView: View {
                         .accessibilityLabel(Text("Preview sound"))
                     }
                 }
-                TreemuxSettingsRow(title: "Play sound even when visible") {
-                    Toggle("", isOn: $settings.notifications.playSoundWhenVisible)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .disabled(!settings.notifications.playSound)
-                }
-                TreemuxSettingsRow(title: "Show unread count on the Dock icon") {
-                    Toggle("", isOn: $settings.notifications.dockBadge)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                TreemuxSettingsToggleRow(
+                    title: "Play sound even when visible",
+                    isOn: $settings.notifications.playSoundWhenVisible,
+                    disabled: !settings.notifications.playSound
+                )
+                TreemuxSettingsToggleRow(title: "Show unread count on the Dock icon", isOn: $settings.notifications.dockBadge)
                 TreemuxSettingsRow(title: "macOS Notification Permission") {
                     Text(permissionLabel)
                         .font(DesignFonts.callout)
@@ -882,25 +821,18 @@ private struct AppearanceSettingsView: View {
                     .frame(width: 180)
                 }
 
-                TreemuxSettingsRow(
+                TreemuxSettingsToggleRow(
                     title: "Dim unfocused split panes",
                     subtitle: "Softly lowers contrast on inactive panes so keyboard focus stays obvious without heavy borders.",
-                    showsDivider: false
-                ) {
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { settings.dimInactivePanes },
-                            set: { newValue in
-                                settings.dimInactivePanes = newValue
-                                themeManager.setDimInactivePanes(newValue)
-                            }
-                        )
+                    showsDivider: false,
+                    isOn: Binding(
+                        get: { settings.dimInactivePanes },
+                        set: { newValue in
+                            settings.dimInactivePanes = newValue
+                            themeManager.setDimInactivePanes(newValue)
+                        }
                     )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
+                )
             }
         }
     }
@@ -1451,20 +1383,17 @@ private struct UpdateSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.p16) {
             TreemuxSettingsSection(title: "Automatic Updates") {
-                TreemuxSettingsRow(title: "Automatically check for updates") {
-                    Toggle("", isOn: $settings.updates.automaticallyChecksForUpdates)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
+                TreemuxSettingsToggleRow(
+                    title: "Automatically check for updates",
+                    isOn: $settings.updates.automaticallyChecksForUpdates
+                )
 
-                TreemuxSettingsRow(title: "Automatically download updates", showsDivider: false) {
-                    Toggle("", isOn: $settings.updates.automaticallyDownloadsUpdates)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .disabled(!settings.updates.automaticallyChecksForUpdates)
-                }
+                TreemuxSettingsToggleRow(
+                    title: "Automatically download updates",
+                    showsDivider: false,
+                    isOn: $settings.updates.automaticallyDownloadsUpdates,
+                    disabled: !settings.updates.automaticallyChecksForUpdates
+                )
             }
 
             TreemuxSettingsSection(title: "About") {
@@ -1511,15 +1440,27 @@ private struct SidebarIconsSettingsView: View {
 
             ForEach(repositoryWorkspaces) { workspace in
                 TreemuxSettingsSection(title: LocalizedStringKey(workspace.name)) {
-                    WorkspaceIconRow(workspace: workspace)
-                        .padding(.horizontal, Spacing.p12)
-                        .padding(.vertical, Spacing.p4)
+                    SidebarIconSettingsRow(
+                        icon: store.sidebarIcon(for: workspace),
+                        label: workspace.name,
+                        iconSize: 22,
+                        usesCircularShape: false,
+                        leadingIndent: 0,
+                        font: DesignFonts.callout.weight(.medium),
+                        target: .workspace(workspace.id)
+                    )
 
                     ForEach(workspace.worktrees) { worktree in
                         theme.hairlineColor.frame(height: 1).padding(.leading, Spacing.p16)
-                        WorktreeIconRow(workspace: workspace, worktree: worktree)
-                            .padding(.horizontal, Spacing.p12)
-                            .padding(.vertical, Spacing.p4)
+                        SidebarIconSettingsRow(
+                            icon: store.sidebarIcon(for: worktree, in: workspace),
+                            label: worktree.branch ?? worktree.path.lastPathComponent,
+                            iconSize: 18,
+                            usesCircularShape: true,
+                            leadingIndent: Spacing.p12,
+                            font: DesignFonts.callout,
+                            target: .worktree(workspaceID: workspace.id, worktreePath: worktree.path.path)
+                        )
                     }
                 }
             }
@@ -1527,25 +1468,31 @@ private struct SidebarIconsSettingsView: View {
     }
 }
 
-private struct WorkspaceIconRow: View {
+private struct SidebarIconSettingsRow: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(ThemeManager.self) private var theme
-    let workspace: WorkspaceModel
+    let icon: SidebarItemIcon
+    let label: String
+    let iconSize: CGFloat
+    let usesCircularShape: Bool
+    let leadingIndent: CGFloat
+    let font: Font
+    let target: SidebarIconCustomizationTarget
 
     var body: some View {
         Button {
-            store.sidebarIconCustomizationRequest = SidebarIconCustomizationRequest(
-                target: .workspace(workspace.id)
-            )
+            store.sidebarIconCustomizationRequest = SidebarIconCustomizationRequest(target: target)
         } label: {
             HStack(spacing: Spacing.p8) {
                 SidebarItemIconView(
-                    icon: store.sidebarIcon(for: workspace),
-                    size: 22,
+                    icon: icon,
+                    size: iconSize,
+                    usesCircularShape: usesCircularShape,
                     appearance: theme.activeTheme.appearance
                 )
-                Text(workspace.name)
-                    .font(DesignFonts.callout.weight(.medium))
+                .padding(.leading, leadingIndent)
+                Text(label)
+                    .font(font)
                     .foregroundStyle(theme.textPrimary)
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -1558,43 +1505,8 @@ private struct WorkspaceIconRow: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .modifier(IconRowHover())
-    }
-}
-
-private struct WorktreeIconRow: View {
-    @Environment(WorkspaceStore.self) private var store
-    @Environment(ThemeManager.self) private var theme
-    let workspace: WorkspaceModel
-    let worktree: WorktreeModel
-
-    var body: some View {
-        Button {
-            store.sidebarIconCustomizationRequest = SidebarIconCustomizationRequest(
-                target: .worktree(workspaceID: workspace.id, worktreePath: worktree.path.path)
-            )
-        } label: {
-            HStack(spacing: Spacing.p8) {
-                SidebarItemIconView(
-                    icon: store.sidebarIcon(for: worktree, in: workspace),
-                    size: 18,
-                    usesCircularShape: true,
-                    appearance: theme.activeTheme.appearance
-                )
-                .padding(.leading, Spacing.p12)
-                Text(worktree.branch ?? worktree.path.lastPathComponent)
-                    .font(DesignFonts.callout)
-                    .foregroundStyle(theme.textPrimary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(DesignFonts.glyph(10, weight: .semibold))
-                    .foregroundStyle(theme.textMuted)
-            }
-            .padding(.horizontal, Spacing.p8)
-            .padding(.vertical, Spacing.p4)
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .modifier(IconRowHover())
+        .padding(.horizontal, Spacing.p12)
+        .padding(.vertical, Spacing.p4)
     }
 }
 

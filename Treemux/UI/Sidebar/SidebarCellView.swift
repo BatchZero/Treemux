@@ -39,11 +39,18 @@ final class SidebarCellView: NSTableCellView {
     }
 
     func apply(content: AnyView, renderKey: AnyHashable? = nil) {
+        apply(renderKey: renderKey) { content }
+    }
+
+    /// Evaluates `makeContent` lazily only when `renderKey` differs from the
+    /// last applied key (or no hosting view exists yet), avoiding wasted
+    /// `AnyView` / SwiftUI struct allocation on unchanged sidebar rows.
+    func apply(renderKey: AnyHashable?, content makeContent: () -> AnyView) {
         if let renderKey, renderKey == lastRenderKey, hostingView != nil {
             return
         }
         lastRenderKey = renderKey
-        let content = Self.hosted(content)
+        let content = Self.hosted(makeContent())
         if let hostingView {
             hostingView.rootView = content
         } else {

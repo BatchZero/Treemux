@@ -1085,17 +1085,35 @@ final class WorkspaceStore {
 
     /// Generated icons for all worktrees of `workspace`, rebuilt only when
     /// the inputs (repository name, worktree paths/branches, overrides) change.
+    /// Fast-path compares directly against the cached key without allocating a
+    /// temporary `[WorktreeIconInput]` array on every row lookup (O(W) -> O(1) allocs).
     private func worktreeIcons(in workspace: WorkspaceModel) -> [String: SidebarItemIcon] {
+        let repoName = workspace.repositoryRoot.map { $0.lastPathComponent } ?? workspace.name
+        if let cached = worktreeIconTables[workspace.id],
+           cached.key.repositoryName == repoName,
+           cached.key.worktrees.count == workspace.worktrees.count,
+           cached.key.overrides == workspace.worktreeIconOverrides {
+            var allMatch = true
+            for index in workspace.worktrees.indices {
+                let wt = workspace.worktrees[index]
+                let expected = cached.key.worktrees[index]
+                if expected.path != wt.path.path
+                    || expected.displayName != (wt.branch ?? wt.path.lastPathComponent) {
+                    allMatch = false
+                    break
+                }
+            }
+            if allMatch {
+                return cached.icons
+            }
+        }
         let key = WorktreeIconKey(
-            repositoryName: workspace.repositoryRoot.map { $0.lastPathComponent } ?? workspace.name,
+            repositoryName: repoName,
             worktrees: workspace.worktrees.map {
                 WorktreeIconInput(path: $0.path.path, displayName: $0.branch ?? $0.path.lastPathComponent)
             },
             overrides: workspace.worktreeIconOverrides
         )
-        if let cached = worktreeIconTables[workspace.id], cached.key == key {
-            return cached.icons
-        }
         let icons = SidebarItemIcon.generatedWorktreeIcons(
             seedSourcesByID: Dictionary(
                 uniqueKeysWithValues: workspace.worktrees.map { candidate in

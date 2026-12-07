@@ -542,40 +542,30 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 return
             }
             let isSelected = selectedRows.contains(row)
-            let (content, renderKey) = makeCellContentWithKey(
+            applyCell(
+                cell,
                 for: node,
                 isSelected: isSelected,
                 selectedParentWorkspaceID: selectedParentWorkspaceID
             )
-            cell.apply(content: content, renderKey: renderKey)
         }
     }
 
     // MARK: - Cell Content
 
-    private func makeCellContent(
+    /// Computes the lightweight render key first and constructs `AnyView(SidebarNodeRow)`
+    /// lazily only when the cell's visual inputs actually changed.
+    private func applyCell(
+        _ cell: SidebarCellView,
         for node: SidebarNodeItem,
         isSelected: Bool,
         selectedParentWorkspaceID: UUID? = nil
-    ) -> AnyView {
-        makeCellContentWithKey(
-            for: node,
-            isSelected: isSelected,
-            selectedParentWorkspaceID: selectedParentWorkspaceID
-        ).content
-    }
-
-    private func makeCellContentWithKey(
-        for node: SidebarNodeItem,
-        isSelected: Bool,
-        selectedParentWorkspaceID: UUID? = nil
-    ) -> (content: AnyView, renderKey: AnyHashable?) {
+    ) {
         guard let store, let theme else {
-            return (AnyView(EmptyView()), nil)
+            cell.apply(renderKey: nil) { AnyView(EmptyView()) }
+            return
         }
         let summary = activitySummary(for: node)
-        // activeWorktreePath is unobserved, so the "current" indicator arrives
-        // as plain values recomputed on every visible-row refresh.
         let isCurrentWorktree: Bool
         let isParentWorkspaceSelected: Bool
         if case .worktree(let ws, let wt) = node.kind {
@@ -588,10 +578,11 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             isParentWorkspaceSelected = false
         }
         let resolvedIcon = SidebarNodeRow.icon(for: node, store: store)
+        let themeID = theme.activeTheme.id
         let renderKey = CellRenderKey(
             structuralGeneration: structuralGeneration,
             nodeID: node.nodeID,
-            themeID: theme.activeTheme.id,
+            themeID: themeID,
             sidebarSurfaceStyle: theme.sidebarSurfaceStyle,
             isSelected: isSelected,
             activitySummary: summary,
@@ -599,24 +590,23 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             isCurrentWorktree: isCurrentWorktree,
             isParentWorkspaceSelected: isParentWorkspaceSelected
         )
-        // `SidebarNodeRow` takes `theme` as a plain value (not @ObservedObject),
-        // so SwiftUI cannot see that its body depends on `theme.activeTheme`.
-        // Tag the row with the active theme id so a theme switch changes its
-        // identity and forces a rebuild with the new colors.
-        let view = AnyView(
-            SidebarNodeRow(
-                node: node,
-                store: store,
-                theme: theme,
-                isSelected: isSelected,
-                activitySummary: summary,
-                icon: resolvedIcon,
-                isCurrentWorktree: isCurrentWorktree,
-                isParentWorkspaceSelected: isParentWorkspaceSelected
+        cell.apply(renderKey: renderKey) {
+            // `SidebarNodeRow` takes `theme` as a plain value (not @ObservedObject),
+            // so tag with `themeID` to force a rebuild when the theme switches.
+            AnyView(
+                SidebarNodeRow(
+                    node: node,
+                    store: store,
+                    theme: theme,
+                    isSelected: isSelected,
+                    activitySummary: summary,
+                    icon: resolvedIcon,
+                    isCurrentWorktree: isCurrentWorktree,
+                    isParentWorkspaceSelected: isParentWorkspaceSelected
+                )
+                .id(themeID)
             )
-            .id(theme.activeTheme.id)
-        )
-        return (view, renderKey)
+        }
     }
 
     /// Computes the activity summary for a sidebar node from opened terminal
@@ -1123,7 +1113,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         let row = outlineView.row(forItem: node)
         let isSelected = row >= 0 && outlineView.selectedRowIndexes.contains(row)
-        cell.apply(content: makeCellContent(for: node, isSelected: isSelected))
+        applyCell(cell, for: node, isSelected: isSelected)
         return cell
     }
 
