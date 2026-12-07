@@ -356,4 +356,141 @@ final class RemoteRelayTests: XCTestCase {
         XCTAssertEqual(offlineSummary.programStatus?.records.first(where: { $0.id.isEmpty })?.state, .blocked)
     }
 
+    /// End-to-end verification of three remote server fixes against a real
+    /// `treemux-helper server` process:
+    /// 1. Cross-OS SSH tunnel `HELLO` accepts a different `hello.uid` (e.g. macOS 501 -> Linux 1000)
+    ///    once the Unix socket peer passes kernel `peerUID` verification.
+    /// 2. Remote tunnel `SPAWN` with minimal terminal-only environment inherits
+    ///    the server host's `HOME`/`PATH` and spawns cleanly.
+    /// 3. `OSC 133;C` ... `OSC 133;D` emits `EVENT.commandFinished` with a real
+    ///    measured `duration` and `exitCode`.
+    @MainActor
+    func testRemoteServerAcceptsCrossOSHelloInheritsEnvAndMeasuresOSC133Duration() async throws {
+        let helperURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/treemux-helper")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: helperURL.path), "bundled treemux-helper not available")
+
+        // Keep path short so Unix socket path stays well under macOS's 104-byte sun_path limit.
+        let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("tm-tun-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let serverProc = Process()
+        serverProc.executableURL = helperURL
+        serverProc.arguments = ["server", "--state-dir", dir.path, "--idle-minutes", "1"]
+        var env = ProcessInfo.processInfo.environment
+        env["LLVM_PROFILE_FILE"] = "/dev/null"
+        serverProc.environment = env
+        serverProc.standardOutput = FileHandle.nullDevice
+        serverProc.standardError = FileHandle.nullDevice
+        try serverProc.run()
+        defer {
+            serverProc.terminate()
+            serverProc.waitUntilExit()
+        }
+
+        let sockPath = DaemonPaths.socketURL(stateDirectory: dir).path
+        let socketDeadline = Date().addingTimeInterval(5)
+        while Date() < socketDeadline {
+            if FileManager.default.fileExists(atPath: sockPath) { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard FileManager.default.fileExists(atPath: sockPath) else {
+            XCTFail("treemux-helper server socket did not appear at \(sockPath)")
+            return
+        }
+
+        // 1. Raw cross-OS HELLO with mismatched client uid (simulating macOS 501 -> Linux 1000).
+        let rawFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(rawFD, 0)
+        defer { Darwin.close(rawFD) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(sockPath.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(rawFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            }
+        }
+        XCTAssertTrue(connected, "must connect to server Unix socket")
+
+        let mismatchedUID: uid_t = getuid() == 1000 ? 501 : 1000
+        let helloPayload = try DaemonMessageCoding.encode(HelloMessage(
+            protocolVersion: DaemonProtocol.version,
+            clientVersion: "test",
+            pid: ProcessInfo.processInfo.processIdentifier,
+            uid: mismatchedUID,
+            client: "gui"
+        ))
+        let encodedHello = DaemonFrameCodec.encode(DaemonFrame(type: .hello, payload: helloPayload))
+        encodedHello.withUnsafeBytes { raw in
+            _ = Darwin.send(rawFD, raw.baseAddress!, raw.count, 0)
+        }
+        var pfd = pollfd(fd: rawFD, events: Int16(POLLIN), revents: 0)
+        XCTAssertGreaterThan(Darwin.poll(&pfd, 1, 3000), 0)
+        var recvBuf = [UInt8](repeating: 0, count: 4096)
+        let n = Darwin.recv(rawFD, &recvBuf, recvBuf.count, 0)
+        XCTAssertGreaterThan(n, 0)
+        var decoder = DaemonFrameCodec.Decoder()
+        let frames = try recvBuf.withUnsafeBytes { raw in
+            try decoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+        }
+        XCTAssertEqual(frames.first?.type, .helloAck, "cross-OS tunnel HELLO with different uid must succeed when kernel peerUID matches")
+
+        // 2 & 3. Control client: spawn with minimal terminal-only environment (no HOME/PATH)
+        //        and verify server inherits HOME/PATH + measures OSC 133;C -> 133;D duration.
+        let client = DaemonControlClient(socketPath: sockPath, clientVersion: "test")
+        var receivedEvents: [DaemonEventMessage] = []
+        client.onEvent = { event in
+            receivedEvents.append(event)
+        }
+        try await client.connect(timeout: 5)
+        defer { client.close() }
+
+        let sessionID = UUID()
+        let script = """
+        [ -n "$HOME" ] && [ -n "$PATH" ] && [ "$TERM_PROGRAM" = "Treemux" ] || exit 42
+        printf '\\033]133;C\\033\\\\'
+        sleep 0.25
+        printf '\\033]133;D;0\\033\\\\'
+        sleep 1
+        """
+        let spawn = SpawnMessage(
+            sessionID: sessionID,
+            backend: DaemonSpawnBackend(
+                executable: "/bin/sh",
+                arguments: ["-c", script],
+                environment: RemoteRelay.defaultRemoteEnvironment,
+                workingDirectory: "/tmp",
+                displayName: "remote-tunnel-test"
+            ),
+            binding: nil,
+            rows: 24,
+            cols: 80
+        )
+        let spawned: SpawnedMessage = try await client.request(
+            DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(spawn)),
+            expecting: .spawned,
+            as: SpawnedMessage.self
+        )
+        XCTAssertEqual(spawned.sessionID, sessionID)
+
+        let eventDeadline = Date().addingTimeInterval(5)
+        while Date() < eventDeadline {
+            if receivedEvents.contains(where: { $0.sessionID == sessionID && $0.type == .commandFinished }) {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        let cmdFinished = try XCTUnwrap(
+            receivedEvents.first(where: { $0.sessionID == sessionID && $0.type == .commandFinished }),
+            "expected commandFinished event from OSC 133;C/D; got \(receivedEvents.map(\.type))"
+        )
+        XCTAssertEqual(cmdFinished.exitCode, 0)
+        XCTAssertGreaterThanOrEqual(cmdFinished.duration ?? 0, 0.15, "OSC 133;C -> 133;D must measure elapsed command duration")
+    }
+
 }

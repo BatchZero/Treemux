@@ -48,12 +48,29 @@ final class RemoteTunnelManager {
     /// Snapshot per canonical host key, observed by the menu bar and status UI.
     private(set) var tunnels: [String: RemoteTunnelSnapshot] = [:]
 
-    /// Invoked whenever any tunnel's state or session count changes.
+    /// Aggregated remote sessions across all connected single-host tunnels,
+    /// observed by sidebar and detached window indicators.
+    private(set) var sessions: [UUID: SessionSummary] = [:]
+
+    /// Pending attention raised by unattached remote sessions (OSC 7501,
+    /// desktop notifications, BEL, or background long commands).
+    private(set) var unattachedAttention: [UUID: AgentAttentionKind] = [:]
+
+    /// Total alive sessions across all connected remote tunnels.
+    var totalAliveSessionCount: Int {
+        sessions.values.filter(\.alive).count
+    }
+
+    /// Invoked whenever any tunnel's state, session list, or attention changes.
     @ObservationIgnored var onStatusChanged: (() -> Void)?
     /// Invoked when a remote `treemux-helper open` arrives through a tunnel.
     @ObservationIgnored var onOpenRequest: ((OpenRequestMessage) -> Void)?
 
     @ObservationIgnored private var entries: [String: TunnelEntry] = [:]
+    @ObservationIgnored private var sessionsByHost: [String: [UUID: SessionSummary]] = [:]
+    @ObservationIgnored private var panesBySessionID: [UUID: WeakTunnelPaneBox] = [:]
+    @ObservationIgnored private var hostKeyBySessionID: [UUID: String] = [:]
+    @ObservationIgnored private var lastUnattachedNotificationAt: [UUID: Date] = [:]
     @ObservationIgnored private var inFlightConnects: [String: Task<TunnelEntry?, Never>] = [:]
     @ObservationIgnored private let stateDirectory: URL
     @ObservationIgnored private let clientVersion: String
@@ -156,6 +173,7 @@ final class RemoteTunnelManager {
         target: SSHTarget,
         identityArguments: [String],
         workingDirectory: String?,
+        binding: DaemonSessionBinding? = nil,
         rows: UInt16,
         cols: UInt16,
         existingSessionID: UUID?,
@@ -175,17 +193,14 @@ final class RemoteTunnelManager {
         let remoteBackend = DaemonSpawnBackend(
             executable: "/bin/sh",
             arguments: ["-c", "exec \"${SHELL:-/bin/sh}\" -l"],
-            environment: [
-                "TERM": "xterm-256color",
-                "COLORTERM": "truecolor",
-            ],
+            environment: RemoteRelay.defaultRemoteEnvironment,
             workingDirectory: workingDirectory,
             displayName: target.displayName
         )
         let msg = SpawnMessage(
             sessionID: existingSessionID,
             backend: remoteBackend,
-            binding: nil,
+            binding: binding,
             rows: max(1, rows),
             cols: max(1, cols),
             replacesSessionID: replacesSessionID
@@ -200,6 +215,248 @@ final class RemoteTunnelManager {
         } catch {
             Self.log.warning("remote tunnel spawn on \(target.displayName, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil
+        }
+    }
+
+    /// Registers a pane attached to a remote tunneled session so remote daemon
+    /// events (`programStatus`, `foregroundChanged`, `promptStarted`, pending
+    /// notifications/bells/commands) are routed to it.
+    func attachPane(_ session: ShellSession, to sessionID: UUID, hostKey: String) {
+        panesBySessionID[sessionID] = WeakTunnelPaneBox(session)
+        hostKeyBySessionID[sessionID] = hostKey
+        if unattachedAttention.removeValue(forKey: sessionID) != nil {
+            onStatusChanged?()
+        }
+    }
+
+    /// Unregisters a pane when it detaches or closes.
+    func detachPane(_ sessionID: UUID) {
+        panesBySessionID.removeValue(forKey: sessionID)
+        hostKeyBySessionID.removeValue(forKey: sessionID)
+    }
+
+    /// Whether the latest remote snapshot reports `sessionID` as alive.
+    func isSessionAlive(_ sessionID: UUID) -> Bool {
+        sessions[sessionID]?.alive ?? false
+    }
+
+    /// Queries the remote server over its tunnel to determine whether
+    /// `sessionID` is still alive. Returns `.unknown` when the tunnel is down.
+    func sessionLiveness(target: SSHTarget, sessionID: UUID) async -> SessionDaemonController.SessionLiveness {
+        let key = Self.hostKey(for: target)
+        guard let entry = entries[key],
+              let client = entry.controlClient,
+              client.isConnected else {
+            return .unknown
+        }
+        do {
+            let listMsg: SessionsMessage = try await client.request(
+                DaemonFrame(type: .list, payload: try DaemonMessageCoding.encode(ListMessage())),
+                expecting: .sessions,
+                as: SessionsMessage.self
+            )
+            applySessions(listMsg.sessions, forHostKey: key)
+            return listMsg.sessions.first(where: { $0.sessionID == sessionID })?.alive == true ? .alive : .exited
+        } catch {
+            return .unknown
+        }
+    }
+
+    /// Publishes updated title / cwd learned by libghostty to the remote server.
+    func publishMeta(target: SSHTarget, sessionID: UUID, title: String?, workingDirectory: String?) {
+        let key = Self.hostKey(for: target)
+        guard let client = entries[key]?.controlClient, client.isConnected else { return }
+        let payload = (try? DaemonMessageCoding.encode(
+            MetaMessage(sessionID: sessionID, title: title, workingDirectory: workingDirectory)
+        )) ?? Data()
+        client.send(DaemonFrame(type: .meta, payload: payload))
+    }
+
+    /// Applies a `SESSIONS` snapshot for `hostKey` and refreshes the aggregated
+    /// observable session and unattached-attention maps.
+    func applySessions(_ list: [SessionSummary], forHostKey hostKey: String) {
+        let map = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
+        if map.isEmpty {
+            sessionsByHost.removeValue(forKey: hostKey)
+        } else {
+            sessionsByHost[hostKey] = map
+        }
+        if let entry = entries[hostKey] {
+            entry.sessions = map
+            tunnels[entry.hostKey] = entry.snapshot
+        }
+        rebuildAggregatedSessions()
+        onStatusChanged?()
+    }
+
+    /// Routes one `EVENT` frame from the remote server for `hostKey` to its
+    /// attached pane (if any) and keeps remote summaries & unattached attention
+    /// in sync for sidebar indicators and background notifications.
+    func handleEvent(_ event: DaemonEventMessage, hostKey: String) {
+        guard let sessionID = event.sessionID else { return }
+        let attachedPane = panesBySessionID[sessionID]?.session
+        if let attachedPane {
+            attachedPane.applyDaemonEvent(event)
+        }
+        guard var hostMap = sessionsByHost[hostKey], var summary = hostMap[sessionID] else { return }
+        var changed = false
+        switch event.type {
+        case .exited:
+            if summary.alive || summary.exitCode != event.exitCode {
+                summary.alive = false
+                summary.exitCode = event.exitCode
+                changed = true
+            }
+            if unattachedAttention.removeValue(forKey: sessionID) != nil {
+                onStatusChanged?()
+            }
+        case .programStatus:
+            let previousState = summary.programStatus?.records.first(where: { $0.id.isEmpty })?.state
+            if summary.programStatus != event.programStatus {
+                summary.programStatus = event.programStatus
+                changed = true
+            }
+            let rootRecord = event.programStatus?.records.first(where: { $0.id.isEmpty })
+            let rootState = rootRecord?.state
+            if rootState == nil || rootState == .working || rootState == .idle {
+                if unattachedAttention.removeValue(forKey: sessionID) != nil {
+                    onStatusChanged?()
+                }
+            } else if attachedPane == nil, summary.alive, rootState != previousState, let rootRecord {
+                let kind: AgentAttentionKind
+                switch rootRecord.state {
+                case .blocked: kind = .blocked
+                case .error: kind = .error
+                case .done: kind = .done
+                default: kind = .done
+                }
+                recordUnattachedAttention(kind, for: sessionID)
+                postUnattachedNotification(
+                    sessionID: sessionID,
+                    summary: summary,
+                    title: rootRecord.app ?? summary.title ?? "Treemux",
+                    body: rootRecord.message
+                )
+            }
+        case .notify where attachedPane == nil && summary.alive:
+            let kind = SessionActivityState.classifyNotificationAttentionKind(
+                title: event.title ?? "",
+                body: event.body
+            )
+            recordUnattachedAttention(kind, for: sessionID)
+            postUnattachedNotification(
+                sessionID: sessionID,
+                summary: summary,
+                title: event.title ?? summary.title ?? "Treemux",
+                body: event.body
+            )
+        case .bell where attachedPane == nil && summary.alive:
+            recordUnattachedAttention(.done, for: sessionID)
+        case .commandFinished where attachedPane == nil && summary.alive:
+            let hasAgentProgramStatus = summary.programStatus?.records.first(where: { $0.id.isEmpty }) != nil
+            let threshold = AgentActivityCoordinator.shared.store?.settings.notifications.longCommandThreshold ?? 10
+            if !hasAgentProgramStatus, let duration = event.duration, duration >= threshold {
+                let kind: AgentAttentionKind = (event.exitCode ?? 0) == 0 ? .longCommand : .error
+                recordUnattachedAttention(kind, for: sessionID)
+                let body = event.exitCode.map {
+                    String.localizedStringWithFormat(
+                        String(localized: "Exit code %lld, duration %.1f s", bundle: L10n.bundle),
+                        Int($0),
+                        duration
+                    )
+                } ?? String.localizedStringWithFormat(
+                    String(localized: "Duration %.1f s", bundle: L10n.bundle),
+                    duration
+                )
+                postUnattachedNotification(
+                    sessionID: sessionID,
+                    summary: summary,
+                    title: String(localized: "Command finished", bundle: L10n.bundle),
+                    body: body
+                )
+            }
+        default:
+            break
+        }
+        if changed {
+            hostMap[sessionID] = summary
+            sessionsByHost[hostKey] = hostMap
+            if let entry = entries[hostKey] {
+                entry.sessions = hostMap
+                tunnels[entry.hostKey] = entry.snapshot
+            }
+            rebuildAggregatedSessions()
+        }
+    }
+
+    private func rebuildAggregatedSessions() {
+        var combined: [UUID: SessionSummary] = [:]
+        for hostMap in sessionsByHost.values {
+            for (id, summary) in hostMap {
+                combined[id] = summary
+            }
+        }
+        if combined != sessions {
+            sessions = combined
+        }
+        if !unattachedAttention.isEmpty {
+            let filtered = unattachedAttention.filter { sessionID, _ in
+                sessions[sessionID]?.alive == true && panesBySessionID[sessionID]?.session == nil
+            }
+            if filtered != unattachedAttention {
+                unattachedAttention = filtered
+            }
+        }
+    }
+
+    private func recordUnattachedAttention(_ kind: AgentAttentionKind, for sessionID: UUID) {
+        if let existing = unattachedAttention[sessionID], existing.priority >= kind.priority {
+            return
+        }
+        unattachedAttention[sessionID] = kind
+        onStatusChanged?()
+    }
+
+    private func postUnattachedNotification(
+        sessionID: UUID,
+        summary: SessionSummary,
+        title: String,
+        body: String?
+    ) {
+        guard !DaemonLauncher.isRunningUnderTests else { return }
+        let now = Date()
+        if let last = lastUnattachedNotificationAt[sessionID], now.timeIntervalSince(last) < 10 {
+            return
+        }
+        lastUnattachedNotificationAt[sessionID] = now
+        var userInfo: [String: String] = ["sessionID": sessionID.uuidString]
+        if let binding = summary.binding {
+            userInfo["paneID"] = binding.paneID.uuidString
+            userInfo["workspaceID"] = binding.workspaceID.uuidString
+        }
+        let threadID = summary.binding?.workspaceID.uuidString ?? "treemux.remote.background"
+        UserNotificationService.shared.post(
+            identifier: "treemux.remote.unattached.\(sessionID.uuidString)",
+            payload: UserNotificationService.Payload(
+                title: title,
+                body: body,
+                threadIdentifier: threadID,
+                userInfo: userInfo,
+                sound: true
+            )
+        )
+    }
+
+    private func notifyAttachedPanes(forHostKey hostKey: String, relayState: String) {
+        let now = Date()
+        for (sessionID, paneHostKey) in hostKeyBySessionID where paneHostKey == hostKey {
+            guard let pane = panesBySessionID[sessionID]?.session else { continue }
+            pane.applyDaemonEvent(DaemonEventMessage(
+                type: .relayStateChanged,
+                timestamp: now,
+                sessionID: sessionID,
+                state: relayState
+            ))
         }
     }
 
@@ -234,6 +491,9 @@ final class RemoteTunnelManager {
         entry.reconnectTask?.cancel()
         entry.reconnectTask = nil
         teardownProcessAndControl(entry)
+        entry.sessions.removeAll()
+        sessionsByHost.removeValue(forKey: hostKey)
+        rebuildAggregatedSessions()
         entry.state = .disconnected
         publish(entry)
     }
@@ -271,8 +531,14 @@ final class RemoteTunnelManager {
             entry.reconnectTask?.cancel()
             entry.reconnectTask = nil
             teardownProcessAndControl(entry)
+            entry.sessions.removeAll()
             entry.state = .disconnected
         }
+        sessionsByHost.removeAll()
+        sessions.removeAll()
+        unattachedAttention.removeAll()
+        panesBySessionID.removeAll()
+        hostKeyBySessionID.removeAll()
         tunnels.removeAll()
         onStatusChanged?()
     }
@@ -361,10 +627,11 @@ final class RemoteTunnelManager {
 
         // 4. Attach a single control client over the forwarded Unix socket.
         let client = DaemonControlClient(socketPath: localSock, clientVersion: clientVersion)
-        client.onSessions = { [weak self, weak entry] list in
-            guard let self, let entry else { return }
-            entry.sessions = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
-            self.publish(entry)
+        client.onEvent = { [weak self] event in
+            self?.handleEvent(event, hostKey: hostKey)
+        }
+        client.onSessions = { [weak self] list in
+            self?.applySessions(list, forHostKey: hostKey)
         }
         client.onOpenRequest = { [weak self] req in
             self?.onOpenRequest?(req)
@@ -382,10 +649,11 @@ final class RemoteTunnelManager {
                 expecting: .sessions,
                 as: SessionsMessage.self
             ) {
-                entry.sessions = Dictionary(listMsg.sessions.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
+                applySessions(listMsg.sessions, forHostKey: hostKey)
             }
             entry.state = .connected
             publish(entry)
+            notifyAttachedPanes(forHostKey: hostKey, relayState: "connected")
             Self.log.info("single-host tunnel connected to \(target.displayName, privacy: .public) at \(localSock, privacy: .public)")
             return entry
         } catch {
@@ -402,6 +670,7 @@ final class RemoteTunnelManager {
         teardownProcessAndControl(entry)
         entry.state = .reconnecting
         publish(entry)
+        notifyAttachedPanes(forHostKey: entry.hostKey, relayState: "disconnected")
         guard entry.reconnectTask == nil else { return }
         entry.reconnectTask = Task { [weak self, weak entry] in
             guard let self, let entry else { return }
@@ -557,4 +826,11 @@ final class RemoteTunnelManager {
         }
         return false
     }
+}
+
+/// Weak box so `RemoteTunnelManager` never retains a closed pane's session.
+@MainActor
+private final class WeakTunnelPaneBox {
+    weak var session: ShellSession?
+    init(_ session: ShellSession) { self.session = session }
 }

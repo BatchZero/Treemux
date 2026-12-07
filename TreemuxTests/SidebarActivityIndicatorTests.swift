@@ -613,4 +613,212 @@ final class SidebarActivityIndicatorTests: XCTestCase {
         ))
         XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .attention(.blocked))
     }
+
+    /// Verifies that single-host remote tunnel sessions (`RemoteTunnelManager`)
+    /// drive all 8 sidebar indicator states (0..7) for both unopened background
+    /// remote tabs and attached live remote panes without passing explicit
+    /// overrides to `sidebarActivitySummary()`.
+    func testRemoteTunnelManagerDrivesAllEightIndicatorStates() throws {
+        let tunnelManager = RemoteTunnelManager.shared
+        let localDaemon = SessionDaemonController.shared
+        let target = SSHTarget(
+            host: "tunnel-test.example.com",
+            port: 22,
+            user: "dev",
+            identityFile: nil,
+            displayName: "dev@tunnel-test.example.com",
+            remotePath: "/srv/tunnel-app"
+        )
+        let hostKey = RemoteTunnelManager.hostKey(for: target)
+        defer {
+            tunnelManager.applySessions([], forHostKey: hostKey)
+            localDaemon.applySessions([])
+        }
+        localDaemon.applySessions([])
+        tunnelManager.applySessions([], forHostKey: hostKey)
+
+        let bgID = UUID()
+        let paneID = UUID()
+        let tab = WorkspaceTabStateRecord(
+            title: "Remote Tunnel",
+            kind: .terminal,
+            layout: .pane(PaneLeaf(paneID: paneID)),
+            panes: [
+                PaneSnapshot(
+                    id: paneID,
+                    backend: .ssh(SSHSessionConfig(target: target, remoteCommand: nil)),
+                    workingDirectory: "/srv/tunnel-app",
+                    sessionID: bgID
+                ),
+            ],
+            focusedPaneID: paneID
+        )
+        let record = WorkspaceRecord(
+            id: UUID(),
+            kind: .repository,
+            name: "tunnel-app",
+            repositoryPath: nil,
+            isPinned: false,
+            isArchived: false,
+            sshTarget: target,
+            worktreeStates: [
+                WorktreeSessionStateRecord(
+                    worktreePath: "/srv/tunnel-app",
+                    branch: nil,
+                    tabs: [tab],
+                    selectedTabID: tab.id
+                ),
+            ],
+            worktreeOrder: nil,
+            workspaceIcon: nil,
+            worktreeIconOverrides: nil
+        )
+        let ws = WorkspaceModel(from: record, restoreTabs: true)
+        defer { ws.terminateAllSessions() }
+
+        // 0. No remote sessions -> .none.
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .none)
+
+        // 1. Unopened alive remote tunnel session -> .backgroundSession (hollow ring).
+        let remoteSummary = makeDaemonSummary(id: bgID, alive: true, worktreePath: "/srv/tunnel-app")
+        tunnelManager.applySessions([remoteSummary], forHostKey: hostKey)
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .backgroundSession)
+        XCTAssertEqual(ws.sidebarActivitySummary().backgroundSessionCount, 1)
+
+        // 3. Background remote agent working via tunnel EVENT -> .working (breathing dot).
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .programStatus,
+                timestamp: Date(),
+                sessionID: bgID,
+                programStatus: ProgramStatusSnapshot(records: [
+                    ProgramStatusRecord(state: .working, id: "", app: "antigravity", since: Date()),
+                ])
+            ),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .working)
+
+        // 4. Clear agent status, then background long command (exit 0, >=10s) -> .attention(.longCommand).
+        tunnelManager.handleEvent(
+            DaemonEventMessage(type: .programStatus, timestamp: Date(), sessionID: bgID, programStatus: nil),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .backgroundSession)
+        tunnelManager.handleEvent(
+            DaemonEventMessage(type: .commandFinished, timestamp: Date(), sessionID: bgID, exitCode: 0, duration: 15),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .attention(.longCommand))
+
+        // 5. Unattached bell escalates to .attention(.done).
+        tunnelManager.handleEvent(
+            DaemonEventMessage(type: .bell, timestamp: Date(), sessionID: bgID),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .attention(.done))
+
+        // 6. Background failed long command (exit 1, >=10s) escalates to .attention(.error).
+        tunnelManager.handleEvent(
+            DaemonEventMessage(type: .commandFinished, timestamp: Date(), sessionID: bgID, exitCode: 1, duration: 12),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .attention(.error))
+
+        // 7. Unattached blocked notification escalates to .attention(.blocked).
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .notify,
+                timestamp: Date(),
+                sessionID: bgID,
+                title: "Antigravity",
+                body: "Permission required"
+            ),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .attention(.blocked))
+
+        // Open and attach pane via adoptRemoteTunnelSession: clears unattached attention
+        // and hydrates any live remote programStatus.
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .programStatus,
+                timestamp: Date(),
+                sessionID: bgID,
+                programStatus: ProgramStatusSnapshot(records: [
+                    ProgramStatusRecord(state: .working, id: "", app: "antigravity", since: Date()),
+                ])
+            ),
+            hostKey: hostKey
+        )
+        let ctrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: "/srv/tunnel-app"))
+        let session = try XCTUnwrap(ctrl.sessions.values.first)
+        session.adoptRemoteTunnelSession(bgID, socketPath: "/tmp/test-tunnel.sock", target: target)
+        defer { tunnelManager.detachPane(bgID) }
+
+        // Hydrated working state immediately visible on live pane.
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .working)
+        XCTAssertEqual(session.activity.tool, .antigravity)
+
+        // Live tunnel events route straight into the attached ShellSession.
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .programStatus,
+                timestamp: Date(),
+                sessionID: bgID,
+                programStatus: ProgramStatusSnapshot(records: [
+                    ProgramStatusRecord(state: .done, id: "", app: "antigravity", since: Date()),
+                ])
+            ),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .attention(.done))
+
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .programStatus,
+                timestamp: Date(),
+                sessionID: bgID,
+                programStatus: ProgramStatusSnapshot(records: [
+                    ProgramStatusRecord(state: .blocked, id: "", kind: .permission, app: "antigravity", since: Date()),
+                ])
+            ),
+            hostKey: hostKey
+        )
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .attention(.blocked))
+
+        // 2. User input clears attention -> idle opened session (.sessionRunning).
+        session.applyActivity(.userInput)
+        XCTAssertEqual(ws.sidebarActivitySummary().indicator, .sessionRunning)
+
+        // Real Antigravity screen-heuristic fallback also drives .working without OSC 7501.
+        var fallback = SessionActivityState()
+        let t0 = Date(timeIntervalSince1970: 5_000)
+        fallback.apply(.titleChanged("Antigravity"), at: t0)
+        fallback.apply(.screenText(["╭ working | Gemini 4 Neon (High) | auto", "╰ quota gemini-5h:37%"]), at: t0)
+        fallback.apply(.screenText(["╭ working | Gemini 4 Neon (High) | auto", "╰ quota gemini-5h:37%"]), at: t0.addingTimeInterval(0.7))
+        XCTAssertEqual(fallback.status?.state, .working)
+        fallback.apply(.screenText(["Thinking (stale)", "╭ idle | Gemini 4 Neon (High) | auto"]), at: t0.addingTimeInterval(1.4))
+        XCTAssertNil(fallback.status)
+    }
+
+    func testLocalDaemonUnattachedLongCommandSetsLongCommandAndErrorAttention() {
+        let daemon = SessionDaemonController.shared
+        defer { daemon.applySessions([]) }
+
+        let sessionID = UUID()
+        daemon.applySessions([makeDaemonSummary(id: sessionID, alive: true)])
+
+        // Below threshold -> ignored.
+        daemon.handleEvent(DaemonEventMessage(type: .commandFinished, timestamp: Date(), sessionID: sessionID, exitCode: 0, duration: 3))
+        XCTAssertNil(daemon.unattachedAttention[sessionID])
+
+        // Long command exit 0 -> .longCommand.
+        daemon.handleEvent(DaemonEventMessage(type: .commandFinished, timestamp: Date(), sessionID: sessionID, exitCode: 0, duration: 15))
+        XCTAssertEqual(daemon.unattachedAttention[sessionID], .longCommand)
+
+        // Long command non-zero exit -> escalates to .error.
+        daemon.handleEvent(DaemonEventMessage(type: .commandFinished, timestamp: Date(), sessionID: sessionID, exitCode: 2, duration: 15))
+        XCTAssertEqual(daemon.unattachedAttention[sessionID], .error)
+    }
 }

@@ -794,4 +794,150 @@ final class SidebarLiveRefreshTests: XCTestCase {
             "static indicators must never attach pulse animations"
         )
     }
+
+    /// Verifies that `WorkspaceOutlineSidebar` observes `RemoteTunnelManager.shared`
+    /// live and refreshes remote workspace rows in place across background,
+    /// working, blocked, done, and exited states.
+    func testRemoteTunnelBackgroundSessionsRefreshSidebarInPlace() throws {
+        let tunnelManager = RemoteTunnelManager.shared
+        let target = SSHTarget(
+            host: "live-sidebar-tunnel.example.com",
+            port: 22,
+            user: "dev",
+            identityFile: nil,
+            displayName: "dev@live-sidebar-tunnel.example.com",
+            remotePath: "/srv/remote-live"
+        )
+        let hostKey = RemoteTunnelManager.hostKey(for: target)
+        defer { tunnelManager.applySessions([], forHostKey: hostKey) }
+        tunnelManager.applySessions([], forHostKey: hostKey)
+
+        let bgID = UUID()
+        let paneID = UUID()
+        let tab = WorkspaceTabStateRecord(
+            title: "Remote",
+            kind: .terminal,
+            layout: .pane(PaneLeaf(paneID: paneID)),
+            panes: [
+                PaneSnapshot(
+                    id: paneID,
+                    backend: .ssh(SSHSessionConfig(target: target, remoteCommand: nil)),
+                    workingDirectory: "/srv/remote-live",
+                    sessionID: bgID
+                ),
+            ],
+            focusedPaneID: paneID
+        )
+        let record = WorkspaceRecord(
+            id: UUID(),
+            kind: .repository,
+            name: "remote-live",
+            repositoryPath: nil,
+            isPinned: false,
+            isArchived: false,
+            sshTarget: target,
+            worktreeStates: [
+                WorktreeSessionStateRecord(
+                    worktreePath: "/srv/remote-live",
+                    branch: nil,
+                    tabs: [tab],
+                    selectedTabID: tab.id
+                ),
+            ],
+            worktreeOrder: nil,
+            workspaceIcon: nil,
+            worktreeIconOverrides: nil
+        )
+        let remoteWS = WorkspaceModel(from: record, restoreTabs: true)
+
+        let store = WorkspaceStore()
+        store.workspaces = [remoteWS]
+        store.selectedWorkspaceID = remoteWS.id
+
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let rootView = WorkspaceSidebarView()
+            .environment(store)
+            .environment(theme)
+            .environment(LanguageManager(languageCode: "en"))
+            .environment(WindowManager(store: store))
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 280, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.orderFrontRegardless()
+        self.window = window
+        spin()
+
+        let outline = try XCTUnwrap(findOutlineView(in: hostingView))
+        func remoteRow() -> SidebarNodeRow? {
+            guard let idx = (0..<outline.numberOfRows).first(where: {
+                (outline.item(atRow: $0) as? SidebarNodeItem)?.nodeID == remoteWS.id.uuidString
+            }),
+            let cell = outline.view(atColumn: 0, row: idx, makeIfNecessary: false),
+            let hosting = cell.subviews.lazy.compactMap({ $0 as? NSHostingView<AnyView> }).first else {
+                return nil
+            }
+            return firstValue(ofType: SidebarNodeRow.self, in: hosting.rootView, depth: 10)
+        }
+
+        XCTAssertEqual(remoteRow()?.activityIndicator, SidebarIconActivityIndicator.none)
+
+        let summary = SessionSummary(
+            sessionID: bgID,
+            alive: true,
+            exitCode: nil,
+            title: "zsh",
+            workingDirectory: "/srv/remote-live",
+            backend: DaemonSpawnBackend(executable: "/bin/sh", arguments: [], environment: [:], workingDirectory: "/srv/remote-live", displayName: "remote"),
+            binding: nil,
+            attachedClients: 0,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            pendingEventCount: 0,
+            programStatus: nil,
+            resume: nil
+        )
+        tunnelManager.applySessions([summary], forHostKey: hostKey)
+        spin()
+        XCTAssertEqual(remoteRow()?.activityIndicator, .backgroundSession)
+
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .programStatus,
+                timestamp: Date(),
+                sessionID: bgID,
+                programStatus: ProgramStatusSnapshot(records: [
+                    ProgramStatusRecord(state: .working, id: "", app: "antigravity", since: Date()),
+                ])
+            ),
+            hostKey: hostKey
+        )
+        spin()
+        XCTAssertEqual(remoteRow()?.activityIndicator, .working)
+
+        tunnelManager.handleEvent(
+            DaemonEventMessage(
+                type: .notify,
+                timestamp: Date(),
+                sessionID: bgID,
+                title: "Antigravity",
+                body: "Permission required"
+            ),
+            hostKey: hostKey
+        )
+        spin()
+        XCTAssertEqual(remoteRow()?.activityIndicator, .attention(.blocked))
+
+        tunnelManager.handleEvent(
+            DaemonEventMessage(type: .exited, timestamp: Date(), sessionID: bgID, exitCode: 0),
+            hostKey: hostKey
+        )
+        spin()
+        XCTAssertEqual(remoteRow()?.activityIndicator, SidebarIconActivityIndicator.none)
+    }
 }

@@ -1016,6 +1016,29 @@ final class SessionDaemonController {
                 )
             case .bell where attachedPane == nil && summary.alive:
                 recordUnattachedAttention(.done, for: sessionID)
+            case .commandFinished where attachedPane == nil && summary.alive:
+                let hasAgentProgramStatus = summary.programStatus?.records.first(where: { $0.id.isEmpty }) != nil
+                let threshold = AgentActivityCoordinator.shared.store?.settings.notifications.longCommandThreshold ?? 10
+                if !hasAgentProgramStatus, let duration = event.duration, duration >= threshold {
+                    let kind: AgentAttentionKind = (event.exitCode ?? 0) == 0 ? .longCommand : .error
+                    recordUnattachedAttention(kind, for: sessionID)
+                    let body = event.exitCode.map {
+                        String.localizedStringWithFormat(
+                            String(localized: "Exit code %lld, duration %.1f s", bundle: L10n.bundle),
+                            Int($0),
+                            duration
+                        )
+                    } ?? String.localizedStringWithFormat(
+                        String(localized: "Duration %.1f s", bundle: L10n.bundle),
+                        duration
+                    )
+                    postUnattachedNotification(
+                        sessionID: sessionID,
+                        summary: summary,
+                        title: String(localized: "Command finished", bundle: L10n.bundle),
+                        body: body
+                    )
+                }
             default:
                 break
             }

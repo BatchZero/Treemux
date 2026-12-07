@@ -366,13 +366,16 @@ final class ShellSession: Identifiable {
             applyActivity(.contextChanged(isPaneVisible: visible, isAppActive: active))
         }
 
+        let canInspectScreenWithoutIdentity = isRemoteBackend || detectedTmuxSession != nil
+        let initialHasIdentity = activity.tool != nil || activity.titleTool != nil
         let plan = ActivityPollPlan.evaluate(
             tick: tick,
             isVisible: visible,
             isDaemonManaged: daemonSessionID != nil,
-            hasAgentIdentity: activity.tool != nil || activity.titleTool != nil,
+            hasAgentIdentity: initialHasIdentity,
             usesProgramStatus: activity.usesProgramStatus,
-            isStatusProtected: activity.isStatusProtectedFromHeuristics
+            isStatusProtected: activity.isStatusProtectedFromHeuristics,
+            canInspectScreenWithoutIdentity: canInspectScreenWithoutIdentity
         )
 
         if plan.pollForegroundProcess {
@@ -387,11 +390,27 @@ final class ShellSession: Identifiable {
             }
         }
 
-        // Re-check agent identity after refreshing the foreground process so an
-        // agent that just exited back to a plain shell skips viewport reads.
+        // Re-check agent identity after refreshing the foreground process so a
+        // freshly started local agent can be sampled immediately, and an agent
+        // that exited back to a plain local shell skips viewport reads.
+        let postPollHasIdentity = activity.tool != nil || activity.titleTool != nil
+        let effectivePollScreenText: Bool
+        if postPollHasIdentity != initialHasIdentity {
+            effectivePollScreenText = ActivityPollPlan.evaluate(
+                tick: tick,
+                isVisible: visible,
+                isDaemonManaged: daemonSessionID != nil,
+                hasAgentIdentity: postPollHasIdentity,
+                usesProgramStatus: activity.usesProgramStatus,
+                isStatusProtected: activity.isStatusProtectedFromHeuristics,
+                canInspectScreenWithoutIdentity: canInspectScreenWithoutIdentity
+            ).pollScreenText
+        } else {
+            effectivePollScreenText = plan.pollScreenText
+        }
+
         if allowScreenText,
-           plan.pollScreenText,
-           activity.tool != nil || activity.titleTool != nil,
+           effectivePollScreenText,
            !activity.usesProgramStatus,
            !activity.isStatusProtectedFromHeuristics {
             applyActivity(.screenText(ghostty.readViewportText(maxLines: 30)))
@@ -483,6 +502,7 @@ final class ShellSession: Identifiable {
                             target: sshConfig.target,
                             identityArguments: sshConfig.sshIdentityArguments,
                             workingDirectory: remoteDir,
+                            binding: self.daemonBindingProvider?(),
                             rows: UInt16(clamping: self.rows),
                             cols: UInt16(clamping: self.cols),
                             existingSessionID: sessionID,
@@ -624,11 +644,14 @@ final class ShellSession: Identifiable {
         remoteTunnelTarget = nil
         pendingDaemonSessionID = nil
         if let sessionID {
-            SessionDaemonController.shared.detachPane(sessionID)
-            if killProcess {
-                if let tunnelTarget {
+            if let tunnelTarget {
+                RemoteTunnelManager.shared.detachPane(sessionID)
+                if killProcess {
                     Task { await RemoteTunnelManager.shared.killRemoteSession(target: tunnelTarget, sessionID: sessionID) }
-                } else {
+                }
+            } else {
+                SessionDaemonController.shared.detachPane(sessionID)
+                if killProcess {
                     Task { await SessionDaemonController.shared.kill(sessionID) }
                 }
             }
@@ -653,11 +676,12 @@ final class ShellSession: Identifiable {
         remoteTunnelTarget = nil
         pendingDaemonSessionID = nil
         guard let sessionID = daemonSessionID else { return }
-        SessionDaemonController.shared.detachPane(sessionID)
         daemonSessionID = nil
         if let tunnelTarget {
+            RemoteTunnelManager.shared.detachPane(sessionID)
             Task { await RemoteTunnelManager.shared.killRemoteSession(target: tunnelTarget, sessionID: sessionID) }
         } else {
+            SessionDaemonController.shared.detachPane(sessionID)
             Task { await SessionDaemonController.shared.kill(sessionID) }
         }
     }
@@ -857,13 +881,28 @@ final class ShellSession: Identifiable {
             baseEnvironment: baseEnvironment,
             workingDirectory: preferredWorkingDirectory
         ) else { return false }
-        remoteTunnelSocketPath = socketPath
-        remoteTunnelTarget = target
-        pendingDaemonSessionID = nil
-        daemonSessionID = sessionID
+        adoptRemoteTunnelSession(sessionID, socketPath: socketPath, target: target)
         beginSurface(with: launch)
         onDaemonSessionChanged?()
         return true
+    }
+
+    /// Registers this pane on `RemoteTunnelManager` so remote daemon events
+    /// (`programStatus`, `foregroundChanged`, `promptStarted`, pending events)
+    /// are routed here, and hydrates any live OSC 7501 status already recorded
+    /// by the remote server without re-firing historical OS notifications.
+    func adoptRemoteTunnelSession(_ sessionID: UUID, socketPath: String, target: SSHTarget) {
+        pendingDaemonSessionID = nil
+        remoteTunnelSocketPath = socketPath
+        remoteTunnelTarget = target
+        daemonSessionID = sessionID
+        let hostKey = RemoteTunnelManager.hostKey(for: target)
+        RemoteTunnelManager.shared.attachPane(self, to: sessionID, hostKey: hostKey)
+        if activity.status == nil,
+           let root = RemoteTunnelManager.shared.sessions[sessionID]?.programStatus?.records.first(where: { $0.id.isEmpty }) {
+            _ = activity.apply(.programStatus(ProgramStatusReport(root: root)))
+            AgentActivityCoordinator.shared.sessionActivityDidChange()
+        }
     }
 
     /// Marks the pane as attached to `sessionID` (events routed here, LIST
@@ -919,11 +958,20 @@ final class ShellSession: Identifiable {
         lastPublishedDaemonSessionID = sessionID
         lastPublishedDaemonTitle = normalizedTitle
         lastPublishedDaemonCWD = cwd
-        SessionDaemonController.shared.publishMeta(
-            sessionID: sessionID,
-            title: normalizedTitle,
-            workingDirectory: cwd
-        )
+        if let tunnelTarget = remoteTunnelTarget {
+            RemoteTunnelManager.shared.publishMeta(
+                target: tunnelTarget,
+                sessionID: sessionID,
+                title: normalizedTitle,
+                workingDirectory: cwd
+            )
+        } else {
+            SessionDaemonController.shared.publishMeta(
+                sessionID: sessionID,
+                title: normalizedTitle,
+                workingDirectory: cwd
+            )
+        }
     }
 
     // MARK: - Focus
@@ -960,6 +1008,7 @@ final class ShellSession: Identifiable {
     /// True when this pane connects to a remote host (SSH or Treemux Server relay).
     /// Remote PIDs belong to the remote kernel and must never be inspected locally.
     private var isRemoteBackend: Bool {
+        if remoteTunnelTarget != nil { return true }
         if case .ssh = backendConfiguration { return true }
         if let daemonSessionID,
            SessionDaemonController.shared.sessions[daemonSessionID]?.backend.isRelay == true {
@@ -1087,12 +1136,20 @@ final class ShellSession: Identifiable {
         reconnectBackend = backend
         activeLaunchBackend = backend
         let wasDaemonManaged = daemonSessionID != nil
+        let previousTunnelTarget = remoteTunnelTarget
+        remoteTunnelSocketPath = nil
+        remoteTunnelTarget = nil
         if let sessionID = daemonSessionID {
             // A daemon session is a real process: reconnecting means killing
             // it and spawning the resolved backend again (see report §6.9).
-            SessionDaemonController.shared.detachPane(sessionID)
             daemonSessionID = nil
-            Task { await SessionDaemonController.shared.kill(sessionID) }
+            if let previousTunnelTarget {
+                RemoteTunnelManager.shared.detachPane(sessionID)
+                Task { await RemoteTunnelManager.shared.killRemoteSession(target: previousTunnelTarget, sessionID: sessionID) }
+            } else {
+                SessionDaemonController.shared.detachPane(sessionID)
+                Task { await SessionDaemonController.shared.kill(sessionID) }
+            }
         }
 
         var baseEnvironment = Self.defaultEnvironment()
@@ -1120,6 +1177,26 @@ final class ShellSession: Identifiable {
                 let ready = await daemon.ensureConnected()
                 if ready {
                     let spec = self.daemonBackend(for: direct, launchBackend: backend)
+                    if spec.isRelay, case .ssh(let sshConfig) = backend {
+                        let remoteDir = sshConfig.target.remotePath ?? self.preferredWorkingDirectory
+                        if let tunneled = await RemoteTunnelManager.shared.spawnOrReuseRemoteSession(
+                            target: sshConfig.target,
+                            identityArguments: sshConfig.sshIdentityArguments,
+                            workingDirectory: remoteDir,
+                            binding: self.daemonBindingProvider?(),
+                            rows: UInt16(clamping: self.rows),
+                            cols: UInt16(clamping: self.cols),
+                            existingSessionID: nil,
+                            replacesSessionID: nil
+                        ), self.attachToRemoteTunnelSession(
+                            tunneled.sessionID,
+                            socketPath: tunneled.socketPath,
+                            target: sshConfig.target,
+                            baseEnvironment: Self.baseEnvironment(paneID: self.id)
+                        ) {
+                            return
+                        }
+                    }
                     if let id = try? await daemon.spawn(
                         backend: spec,
                         binding: self.daemonBindingProvider?(),
@@ -1223,7 +1300,13 @@ final class ShellSession: Identifiable {
             guard !Task.isCancelled, self.daemonSessionID == sessionID else { return }
             self.lastAttachExitReason = reason
             SessionDaemonController.log.info("pane \(self.id): attach client of session \(sessionID) went away (code \(attachExitCode.map(String.init) ?? "nil"), reason \(reason ?? "unknown")); attempt \(self.reattachAttempt + 1)")
-            let liveness = await SessionDaemonController.shared.sessionLiveness(sessionID)
+            let tunnelTarget = self.remoteTunnelTarget
+            let liveness: SessionDaemonController.SessionLiveness
+            if let tunnelTarget {
+                liveness = await RemoteTunnelManager.shared.sessionLiveness(target: tunnelTarget, sessionID: sessionID)
+            } else {
+                liveness = await SessionDaemonController.shared.sessionLiveness(sessionID)
+            }
             guard !Task.isCancelled, self.daemonSessionID == sessionID else { return }
             let daemonReachable = liveness != .unknown
             // Unknown (daemon unreachable): the last snapshot decides. The
@@ -1234,7 +1317,10 @@ final class ShellSession: Identifiable {
             switch liveness {
             case .alive: alive = true
             case .exited: alive = false
-            case .unknown: alive = SessionDaemonController.shared.isSessionAlive(sessionID)
+            case .unknown:
+                alive = tunnelTarget != nil
+                    ? RemoteTunnelManager.shared.isSessionAlive(sessionID)
+                    : SessionDaemonController.shared.isSessionAlive(sessionID)
             }
             guard alive else {
                 // The session ended: a real exit.
@@ -1259,6 +1345,21 @@ final class ShellSession: Identifiable {
     /// Recreates the surface so libghostty spawns a fresh attach client; the
     /// daemon replays the screen.
     private func reattach(to sessionID: UUID) {
+        if let socketPath = remoteTunnelSocketPath, let target = remoteTunnelTarget {
+            guard let launch = SessionDaemonController.shared.attachLaunchConfiguration(
+                sessionID: sessionID,
+                socketPath: socketPath,
+                baseEnvironment: Self.baseEnvironment(paneID: id),
+                workingDirectory: preferredWorkingDirectory
+            ) else {
+                giveUpReattach(retryReattachs: RemoteTunnelManager.shared.isSessionAlive(sessionID))
+                return
+            }
+            adoptRemoteTunnelSession(sessionID, socketPath: socketPath, target: target)
+            shouldRecreateSurface = true
+            beginSurface(with: launch)
+            return
+        }
         guard let launch = SessionDaemonController.shared.attachLaunchConfiguration(
             sessionID: sessionID,
             baseEnvironment: Self.baseEnvironment(paneID: id),
@@ -1485,23 +1586,25 @@ struct ActivityPollPlan: Equatable, Sendable {
         isDaemonManaged: Bool,
         hasAgentIdentity: Bool,
         usesProgramStatus: Bool,
-        isStatusProtected: Bool
+        isStatusProtected: Bool,
+        canInspectScreenWithoutIdentity: Bool = false
     ) -> ActivityPollPlan {
+        let canReadScreen = (hasAgentIdentity || canInspectScreenWithoutIdentity)
+            && !usesProgramStatus
+            && !isStatusProtected
         if isVisible {
             return ActivityPollPlan(
                 pollForegroundProcess: !isDaemonManaged,
-                pollScreenText: tick % visibleScreenInterval == 0
-                    && hasAgentIdentity
-                    && !usesProgramStatus
-                    && !isStatusProtected
+                pollScreenText: tick % visibleScreenInterval == 0 && canReadScreen
             )
         }
-        guard hasAgentIdentity, tick % hiddenAgentInterval == 0 else {
+        guard hasAgentIdentity || canInspectScreenWithoutIdentity,
+              tick % hiddenAgentInterval == 0 else {
             return ActivityPollPlan(pollForegroundProcess: false, pollScreenText: false)
         }
         return ActivityPollPlan(
-            pollForegroundProcess: !isDaemonManaged,
-            pollScreenText: !usesProgramStatus && !isStatusProtected
+            pollForegroundProcess: !isDaemonManaged && hasAgentIdentity,
+            pollScreenText: canReadScreen
         )
     }
 }

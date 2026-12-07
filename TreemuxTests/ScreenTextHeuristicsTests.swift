@@ -68,4 +68,61 @@ final class ScreenTextHeuristicsTests: XCTestCase {
         XCTAssertNil(ScreenTextHeuristics.classify(lines: []))
         XCTAssertNil(ScreenTextHeuristics.classify(lines: ["", "  "]))
     }
+
+    func testAntigravityStatusBarFooterWorkingIdleAndBlocked() {
+        // Real Antigravity CLI footer while working (including box-drawing chrome).
+        let workingViewport = [
+            "○ Thought for 15.2s",
+            "• Ran 2 commands",
+            "⣿ 2/5 steps · Fixing activity indicators... 10s",
+            "╭ working | Gemini 4 Neon (High) | auto | Google AI Ultra",
+            "│ [          ] 19%/1M · ↓199.6k/↑5.7k (cache 158.4k)",
+            "╰ quota gemini-5h:37%(52m) gemini-weekly:82%(6d6h)",
+        ]
+        XCTAssertEqual(ScreenTextHeuristics.classify(lines: workingViewport), .working)
+
+        // Plain footer without box-drawing glyph.
+        XCTAssertEqual(
+            ScreenTextHeuristics.classify(lines: [
+                "working | Gemini 4 Neon (High) | auto",
+                "quota gemini-5h:37%",
+            ]),
+            .working
+        )
+
+        // Explicit idle/ready footer suppresses stale "Thinking" / "Working (" in chat history above.
+        let idleWithStaleHistory = [
+            "Thinking about the architecture...",
+            "Working (stale line from earlier output)",
+            "All tests passed.",
+            "╭ idle | Gemini 4 Neon (High) | auto",
+            "│ [          ] 19%/1M",
+        ]
+        XCTAssertNil(ScreenTextHeuristics.classify(lines: idleWithStaleHistory))
+
+        let readyWithStaleHistory = [
+            "Thinking",
+            "│ ready | Gemini 4 Neon (High) | auto",
+        ]
+        XCTAssertNil(ScreenTextHeuristics.classify(lines: readyWithStaleHistory))
+
+        // Blocked status bar or approval prompt beats working footer.
+        XCTAssertEqual(
+            ScreenTextHeuristics.classify(lines: ["│ waiting | Gemini 4 Neon (High) | auto"]),
+            .blocked
+        )
+        XCTAssertEqual(
+            ScreenTextHeuristics.classify(lines: [
+                "Do you want to proceed?",
+                "working | Gemini 4 Neon (High) | auto",
+            ]),
+            .blocked
+        )
+
+        // A "working |" line quoted high up in chat history (outside the bottom
+        // status bar window) must not keep a plain shell falsely stuck in working.
+        let quotedOldFooter = ["working | Gemini 4 Neon (High) | auto"]
+            + Array(repeating: "plain shell line", count: ScreenTextHeuristics.statusBarLineCount)
+        XCTAssertNil(ScreenTextHeuristics.classify(lines: quotedOldFooter))
+    }
 }

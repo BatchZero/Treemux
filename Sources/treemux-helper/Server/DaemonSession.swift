@@ -148,6 +148,9 @@ final class DaemonSession {
     private var outputBuffer = Data()
     private var attached: [ClientConnection] = []
     private var pendingEvents: [DaemonEventMessage] = []
+    /// Timestamp of the last `OSC 133;C` command-start marker (guarded by `lock`),
+    /// used to compute `duration` when `OSC 133;D` reports command completion.
+    private var commandStartedAt: Date?
     private var lastResumeTimeByPID: [Int32: Date] = [:]
     private var foregroundProbeScheduled = false
     private var hooks: Hooks?
@@ -1509,13 +1512,26 @@ final class DaemonSession {
             guard let marker = ReplayFilter.osc133Marker(in: body) else { return false }
             switch marker.command {
             case "A":
+                commandStartedAt = nil
                 if programStatusTracker.promptStarted(at: now) {
                     appendProgramStatusEvent(report: nil, at: now, to: &broadcasts)
                 }
                 queueOfflineEvent(type: .promptStarted, title: nil, body: nil, exitCode: nil, at: now, broadcasts: &broadcasts)
+            case "C":
+                commandStartedAt = now
             case "D":
                 let exitCode = marker.params.first.flatMap { Int32($0) }
-                queueOfflineEvent(type: .commandFinished, title: nil, body: nil, exitCode: exitCode, at: now, broadcasts: &broadcasts)
+                let duration = commandStartedAt.map { max(0, now.timeIntervalSince($0)) }
+                commandStartedAt = nil
+                queueOfflineEvent(
+                    type: .commandFinished,
+                    title: nil,
+                    body: nil,
+                    exitCode: exitCode,
+                    duration: duration,
+                    at: now,
+                    broadcasts: &broadcasts
+                )
             default:
                 break
             }
@@ -1535,10 +1551,19 @@ final class DaemonSession {
         title: String?,
         body: String?,
         exitCode: Int32?,
+        duration: TimeInterval? = nil,
         at now: Date,
         broadcasts: inout [DaemonEventMessage]
     ) {
-        let event = DaemonEventMessage(type: type, timestamp: now, sessionID: id, title: title, body: body, exitCode: exitCode)
+        let event = DaemonEventMessage(
+            type: type,
+            timestamp: now,
+            sessionID: id,
+            title: title,
+            body: body,
+            exitCode: exitCode,
+            duration: duration
+        )
         if attached.isEmpty {
             pendingEvents.append(event)
             if pendingEvents.count > Self.pendingEventsCap {

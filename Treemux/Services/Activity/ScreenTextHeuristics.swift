@@ -14,6 +14,10 @@ enum ScreenTextHeuristics {
     /// Number of trailing non-empty lines taken into account.
     static let inspectedLineCount = 30
 
+    /// Number of bottom-most non-empty lines inspected for structured CLI
+    /// footer status bars (e.g. Antigravity CLI's `working | <model> | ...`).
+    static let statusBarLineCount = 6
+
     /// Case-insensitive substrings meaning "waiting for the user".
     static let blockedPatterns: [String] = [
         "Do you want to proceed?",
@@ -41,6 +45,24 @@ enum ScreenTextHeuristics {
         "Compacting context",
     ]
 
+    /// Structured footer status-bar prefixes (lowercase, after stripping
+    /// leading whitespace and TUI box-drawing frame characters).
+    private static let statusBarBlockedPrefixes: [String] = [
+        "blocked |",
+        "waiting |",
+        "approval |",
+        "permission |",
+    ]
+    private static let statusBarWorkingPrefixes: [String] = [
+        "working |",
+        "running |",
+        "thinking |",
+    ]
+    private static let statusBarIdlePrefixes: [String] = [
+        "idle |",
+        "ready |",
+    ]
+
     /// Same patterns, pre-encoded as lowercase ASCII UTF-8 bytes for zero-allocation search.
     private static let blockedPatternBytes: [[UInt8]] = blockedPatterns.map { Array($0.lowercased().utf8) }
     private static let workingPatternBytes: [[UInt8]] = workingPatterns.map { Array($0.lowercased().utf8) }
@@ -48,9 +70,16 @@ enum ScreenTextHeuristics {
     /// Classifies the last lines of the viewport. Returns `nil` when nothing matches.
     /// `blocked` wins over `working` when both appear. Only the last
     /// `inspectedLineCount` non-empty lines are inspected; matching is case-insensitive.
+    ///
+    /// Bottom status-bar lines (`working |`, `idle |`, `ready |`, `waiting |`,
+    /// `blocked |`) take precedence over older conversation text for working vs.
+    /// idle so stale words like "Thinking" in scrolled chat history do not keep
+    /// an idle agent stuck in `.working`.
     static func classify(lines: [String]) -> AgentState? {
         var nonEmptySeen = 0
         var sawWorking = false
+        var sawStatusBarWorking = false
+        var sawStatusBarIdle = false
 
         // Scan in reverse so we only inspect up to `inspectedLineCount` non-empty
         // lines and can return `.blocked` immediately without scanning earlier lines.
@@ -58,6 +87,19 @@ enum ScreenTextHeuristics {
             let line = lines[index]
             guard hasNonWhitespace(line) else { continue }
             nonEmptySeen += 1
+
+            if nonEmptySeen <= statusBarLineCount, let footerState = classifyStatusBarLine(line) {
+                switch footerState {
+                case .blocked:
+                    return .blocked
+                case .working:
+                    sawStatusBarWorking = true
+                case .idle:
+                    sawStatusBarIdle = true
+                case .done, .error:
+                    break
+                }
+            }
 
             if containsAnyASCIICaseInsensitive(line, patterns: blockedPatternBytes) {
                 return .blocked
@@ -69,7 +111,44 @@ enum ScreenTextHeuristics {
                 break
             }
         }
+        if sawStatusBarWorking {
+            return .working
+        }
+        if sawStatusBarIdle {
+            return nil
+        }
         return sawWorking ? .working : nil
+    }
+
+    /// Inspects a bottom footer status-bar line such as Antigravity CLI's
+    /// `working | Gemini 4 Neon (High) | auto | ...` after stripping leading
+    /// whitespace and TUI border/spinner glyphs.
+    private static func classifyStatusBarLine(_ line: String) -> AgentState? {
+        let stripped = line.drop(while: isLeadingStatusBarChrome)
+        guard !stripped.isEmpty else { return nil }
+        // Only inspect the leading status token (max 16 chars) to keep this cheap.
+        let prefix = String(stripped.prefix(16)).lowercased()
+        if statusBarBlockedPrefixes.contains(where: { prefix.hasPrefix($0) }) {
+            return .blocked
+        }
+        if statusBarWorkingPrefixes.contains(where: { prefix.hasPrefix($0) }) {
+            return .working
+        }
+        if statusBarIdlePrefixes.contains(where: { prefix.hasPrefix($0) }) {
+            return .idle
+        }
+        return nil
+    }
+
+    private static func isLeadingStatusBarChrome(_ ch: Character) -> Bool {
+        if ch.isWhitespace { return true }
+        switch ch {
+        case "╭", "┌", "│", "├", "╰", "└", "┃", "▏", "▎", "▍", "▌", "║", "╠", "╔", "╚", "┏", "┗", "┣",
+             "|", "•", "·", "❯", "›", "▸", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏":
+            return true
+        default:
+            return false
+        }
     }
 
     private static func hasNonWhitespace(_ line: String) -> Bool {

@@ -542,9 +542,11 @@ final class ClientConnection {
         guard let kind = Kind(rawValue: hello.client) else {
             return fail(code: "bad_frame", message: "unknown client kind \(hello.client)")
         }
-        guard hello.uid == getuid() else {
-            return fail(code: "forbidden", message: "uid mismatch")
-        }
+        // Socket peer authentication is already enforced by the kernel via
+        // `Platform.peerUID(fd:)` in `DaemonServer.acceptLoop()`. `hello.uid`
+        // is self-reported by the client process and legitimately differs
+        // across OS boundaries on SSH Unix-socket tunnels (e.g. macOS 501 ->
+        // Linux 1000), so it must not reject authenticated tunnel peers.
         state.lock()
         storedKind = kind
         peerPID = hello.pid
@@ -572,9 +574,28 @@ final class ClientConnection {
         guard let message = try? DaemonMessageCoding.decode(SpawnMessage.self, from: frame.payload) else {
             return badFrame("undecodable SPAWN")
         }
+        var backend = message.backend
+        if !backend.isRelay {
+            // Remote tunnel SPAWN requests only supply terminal capability
+            // overrides (`TERM`, `COLORTERM`, `TERM_PROGRAM`); inherit the
+            // server host's own environment so the remote shell gets its
+            // real `HOME`, `PATH`, `SHELL`, `USER`, and `LANG`.
+            if backend.environment["HOME"] == nil || backend.environment["PATH"] == nil {
+                var merged = ProcessSpawner.hygienicEnvironment(ProcessInfo.processInfo.environment, extra: [:])
+                for (key, value) in backend.environment where !value.isEmpty {
+                    merged[key] = value
+                }
+                backend.environment = merged
+            }
+            if backend.executable.isEmpty {
+                let shell = backend.environment["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/sh"
+                backend.executable = shell
+                backend.arguments = ["-l"]
+            }
+        }
         do {
             let session = try server.registry.create(
-                backend: message.backend,
+                backend: backend,
                 binding: message.binding,
                 rows: message.rows,
                 cols: message.cols,

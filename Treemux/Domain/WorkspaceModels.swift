@@ -562,13 +562,29 @@ final class WorkspaceModel: Identifiable {
         return nil
     }
 
+    private static func mergedDaemonSessions() -> [UUID: SessionSummary] {
+        let local = SessionDaemonController.shared.sessions
+        let remote = RemoteTunnelManager.shared.sessions
+        if remote.isEmpty { return local }
+        if local.isEmpty { return remote }
+        return local.merging(remote) { _, remoteSummary in remoteSummary }
+    }
+
+    private static func mergedUnattachedAttention() -> [UUID: AgentAttentionKind] {
+        let local = SessionDaemonController.shared.unattachedAttention
+        let remote = RemoteTunnelManager.shared.unattachedAttention
+        if remote.isEmpty { return local }
+        if local.isEmpty { return remote }
+        return local.merging(remote) { lhs, rhs in rhs.priority > lhs.priority ? rhs : lhs }
+    }
+
     /// Aggregated sidebar activity summary across every worktree in this workspace.
     func sidebarActivitySummary(
         daemonSessions: [UUID: SessionSummary]? = nil,
         unattachedAttention: [UUID: AgentAttentionKind]? = nil
     ) -> SidebarActivitySummary {
-        let resolvedDaemonSessions = daemonSessions ?? SessionDaemonController.shared.sessions
-        let resolvedAttention = unattachedAttention ?? SessionDaemonController.shared.unattachedAttention
+        let resolvedDaemonSessions = daemonSessions ?? Self.mergedDaemonSessions()
+        let resolvedAttention = unattachedAttention ?? Self.mergedUnattachedAttention()
         var paths: [String] = []
         var seenPaths = Set<String>()
         func appendPath(_ path: String) {
@@ -609,8 +625,8 @@ final class WorkspaceModel: Identifiable {
         daemonSessions: [UUID: SessionSummary]? = nil,
         unattachedAttention: [UUID: AgentAttentionKind]? = nil
     ) -> SidebarActivitySummary {
-        let resolvedDaemonSessions = daemonSessions ?? SessionDaemonController.shared.sessions
-        let resolvedAttention = unattachedAttention ?? SessionDaemonController.shared.unattachedAttention
+        let resolvedDaemonSessions = daemonSessions ?? Self.mergedDaemonSessions()
+        let resolvedAttention = unattachedAttention ?? Self.mergedUnattachedAttention()
         var seenDaemonIDs = Set<UUID>()
         return computeActivitySummary(
             forWorktreePath: path,

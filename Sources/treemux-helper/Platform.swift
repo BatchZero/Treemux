@@ -109,21 +109,90 @@ enum Platform {
         guard proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return String(cString: buffer)
         #else
-        // `/proc/<pid>/exe` names the real binary (a script's interpreter);
-        // `comm` (15 chars) is the fallback when the link is not readable.
+        var exeBasename: String?
         var buffer = [CChar](repeating: 0, count: 4096)
         let length = readlink("/proc/\(pid)/exe", &buffer, buffer.count - 1)
         if length > 0 {
             buffer[length] = 0
             let path = String(cString: buffer)
             if let name = path.split(separator: "/").last, !name.isEmpty {
-                return String(name)
+                exeBasename = String(name)
             }
         }
-        guard let name = try? String(contentsOfFile: "/proc/\(pid)/comm", encoding: .utf8) else { return nil }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let comm = (try? String(contentsOfFile: "/proc/\(pid)/comm", encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cmdline = Self.isRuntimeInterpreter(exeBasename) ? processArguments(pid: pid) : nil
+        return Self.resolveLinuxProcessName(exeBasename: exeBasename, comm: comm, cmdline: cmdline)
         #endif
+    }
+
+    /// Resolves a meaningful Linux program name for `foregroundChanged` events.
+    ///
+    /// AI coding CLIs on Linux often execute under a script runtime (`node`,
+    /// `bun`, `deno`, `python3`), where `/proc/<pid>/exe` returns the runtime
+    /// binary instead of the tool. When `exeBasename` is a runtime interpreter,
+    /// prefer a non-interpreter `/proc/<pid>/comm` (e.g. `prctl(PR_SET_NAME)`
+    /// set to `claude` / `agy`) or inspect `/proc/<pid>/cmdline` for a known
+    /// script/package name before falling back to `exeBasename`.
+    static func resolveLinuxProcessName(
+        exeBasename: String?,
+        comm: String?,
+        cmdline: [String]?
+    ) -> String? {
+        let trimmedComm = comm?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isRuntimeInterpreter(exeBasename) {
+            if let trimmedComm, !trimmedComm.isEmpty, !isRuntimeInterpreter(trimmedComm) {
+                return trimmedComm
+            }
+            if let cmdline, let scriptTool = inferToolNameFromLinuxCmdline(cmdline) {
+                return scriptTool
+            }
+        }
+        if let exeBasename, !exeBasename.isEmpty {
+            return exeBasename
+        }
+        if let trimmedComm, !trimmedComm.isEmpty {
+            return trimmedComm
+        }
+        return nil
+    }
+
+    private static func isRuntimeInterpreter(_ name: String?) -> Bool {
+        guard let raw = name?.lowercased(), !raw.isEmpty else { return false }
+        if ["node", "nodejs", "bun", "deno", "ruby", "perl", "env"].contains(raw) {
+            return true
+        }
+        return raw == "python" || raw.hasPrefix("python3") || raw.hasPrefix("python2")
+    }
+
+    private static func inferToolNameFromLinuxCmdline(_ cmdline: [String]) -> String? {
+        let needleToName: [(needle: String, name: String)] = [
+            ("@anthropic-ai/claude-code", "claude"),
+            ("@openai/codex", "codex"),
+            ("opencode-ai", "opencode"),
+            ("antigravity", "antigravity"),
+            ("cursor-agent", "cursor-agent"),
+            ("/gemini", "gemini"),
+            ("/aider", "aider"),
+            ("/claude", "claude"),
+            ("/codex", "codex"),
+            ("/opencode", "opencode"),
+            ("/qwen", "qwen"),
+            ("/kiro", "kiro-cli"),
+            ("/goose", "goose"),
+            ("/copilot", "copilot"),
+            ("/amp", "amp"),
+            ("/agy", "agy"),
+            ("/pi", "pi"),
+        ]
+        for arg in cmdline.dropFirst().prefix(6) {
+            let lowered = arg.lowercased()
+            if lowered == "aider" { return "aider" }
+            for entry in needleToName where lowered.contains(entry.needle) {
+                return entry.name
+            }
+        }
+        return nil
     }
 
     /// Returns whether `pid` belongs to the current user (real and effective UID match),

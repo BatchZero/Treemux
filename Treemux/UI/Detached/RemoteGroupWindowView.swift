@@ -97,6 +97,8 @@ private struct RemoteGroupSidebarContent: View {
         let _ = AgentActivityCoordinator.shared.activityRevision
         let _ = SessionDaemonController.shared.sessions
         let _ = SessionDaemonController.shared.unattachedAttention
+        let _ = RemoteTunnelManager.shared.sessions
+        let _ = RemoteTunnelManager.shared.unattachedAttention
         VStack(spacing: 0) {
             SidebarTopChromeBar(title: title)
 

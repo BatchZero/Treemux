@@ -161,7 +161,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 serverHasIssue: serverHasIssue
             )
             menuBar?.updateBadgeState(badge)
-            let hasActiveWork = activity.hasActiveSessions || daemon.aliveSessionCount > 0
+            let hasActiveWork = activity.hasActiveSessions
+                || daemon.aliveSessionCount > 0
+                || RemoteTunnelManager.shared.totalAliveSessionCount > 0
             monitor?.setHasActiveWork(hasActiveWork)
         }
         AgentActivityCoordinator.shared.onAttentionSummaryChanged = { _, _, _ in

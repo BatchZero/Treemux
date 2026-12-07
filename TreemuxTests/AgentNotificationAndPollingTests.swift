@@ -176,6 +176,54 @@ final class AgentNotificationAndPollingTests: XCTestCase {
         )
     }
 
+    func testRemoteAndTmuxPanesPollScreenWithoutForegroundIdentity() {
+        // Visible remote/tmux pane without agent identity still samples screen
+        // heuristics on even ticks when OSC 7501 is absent.
+        XCTAssertEqual(
+            ActivityPollPlan.evaluate(
+                tick: 2, isVisible: true, isDaemonManaged: true,
+                hasAgentIdentity: false, usesProgramStatus: false, isStatusProtected: false,
+                canInspectScreenWithoutIdentity: true
+            ),
+            ActivityPollPlan(pollForegroundProcess: false, pollScreenText: true)
+        )
+        XCTAssertEqual(
+            ActivityPollPlan.evaluate(
+                tick: 1, isVisible: true, isDaemonManaged: true,
+                hasAgentIdentity: false, usesProgramStatus: false, isStatusProtected: false,
+                canInspectScreenWithoutIdentity: true
+            ),
+            ActivityPollPlan(pollForegroundProcess: false, pollScreenText: false)
+        )
+        // Once OSC 7501 is active, remote/tmux screen reads stop.
+        XCTAssertEqual(
+            ActivityPollPlan.evaluate(
+                tick: 2, isVisible: true, isDaemonManaged: true,
+                hasAgentIdentity: false, usesProgramStatus: true, isStatusProtected: false,
+                canInspectScreenWithoutIdentity: true
+            ),
+            ActivityPollPlan(pollForegroundProcess: false, pollScreenText: false)
+        )
+        // Hidden remote/tmux pane polls screen on the 3-second cadence so
+        // background remote agents can enter working / blocked or return to idle.
+        XCTAssertEqual(
+            ActivityPollPlan.evaluate(
+                tick: 3, isVisible: false, isDaemonManaged: false,
+                hasAgentIdentity: false, usesProgramStatus: false, isStatusProtected: false,
+                canInspectScreenWithoutIdentity: true
+            ),
+            ActivityPollPlan(pollForegroundProcess: false, pollScreenText: true)
+        )
+        XCTAssertEqual(
+            ActivityPollPlan.evaluate(
+                tick: 2, isVisible: false, isDaemonManaged: false,
+                hasAgentIdentity: false, usesProgramStatus: false, isStatusProtected: false,
+                canInspectScreenWithoutIdentity: true
+            ),
+            ActivityPollPlan(pollForegroundProcess: false, pollScreenText: false)
+        )
+    }
+
     // MARK: - Daemon cold-start retry
 
     @MainActor

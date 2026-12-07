@@ -62,10 +62,13 @@ struct WorkspaceOutlineSidebar: NSViewRepresentable {
         // Agent status and lifecycle changes arrive through the coordinator
         // rather than the session revision counter.
         _ = AgentActivityCoordinator.shared.activityRevision
-        // Background daemon server sessions (including unvisited workspaces at
-        // launch and live OSC 7501 / notify updates while detached).
+        // Background daemon server sessions (local daemon and single-host
+        // remote tunnels, including unvisited workspaces and live OSC 7501 /
+        // notify updates while detached).
         _ = SessionDaemonController.shared.sessions
         _ = SessionDaemonController.shared.unattachedAttention
+        _ = RemoteTunnelManager.shared.sessions
+        _ = RemoteTunnelManager.shared.unattachedAttention
 
         let coordinator = context.coordinator
         coordinator.store = store
