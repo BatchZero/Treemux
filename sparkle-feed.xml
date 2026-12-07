@@ -3,6 +3,35 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.35</title>
+            <pubDate>Mon, 07 Dec 2026 13:37:19 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.35/Treemux-0.0.35.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.35</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>35</sparkle:version>
+            <sparkle:shortVersionString>0.0.35</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.35
+
+- DMG: `Treemux-0.0.35.dmg`
+- Previous release: `v0.0.34`
+
+## Included Commits
+
+- `cc3a048` merge: feat/p2-server-vt-layout-tunnel — P2-1 VT & snapshots, P2-2 layout SSOT, and P2-4 single-host tunnel, askpass & cross-host tooling
+- `442650f` feat(server): implement P2-1 VT emulator & snapshots, P2-2 layout SSOT, and P2-4 single-host SSH tunnel/askpass/tooling
+- `bc0cf70` fix(sidebar): keep disclosure triangle visible on selected light rows
+- `5aad779` merge: feat/daemon-background-hardening — P0/P1 daemon resilience, launchd server bundle, and Rex P2 gap doc
+- `1f73a11` feat(daemon): complete P0/P1 background lifecycle hardening and document Rex P2 gaps
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.34...v0.0.35
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.35/Treemux-0.0.35.app.zip" length="35970191" type="application/octet-stream" sparkle:edSignature="qhVQN42YPv3CSTtvE62DOuI4fFFc8yBFnS5nfsn8HlSf1A7Q7qN8h2vQPQSiFHfcNz+Gb/R1T46R/zpQCo0aCA=="/>
+        </item>
+        <item>
             <title>0.0.34</title>
             <pubDate>Mon, 07 Dec 2026 12:37:40 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.34/Treemux-0.0.34.dmg</link>
