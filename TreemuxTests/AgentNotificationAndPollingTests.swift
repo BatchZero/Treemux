@@ -467,4 +467,61 @@ final class AgentNotificationAndPollingTests: XCTestCase {
         }
         window.close()
     }
+
+    @MainActor
+    func testActivatingNotificationBannerAndSystemNotificationExitsZoomAndRevealsTargetPane() {
+        let store = WorkspaceStore()
+        let coordinator = AgentActivityCoordinator.shared
+        let previousStore = coordinator.store
+        coordinator.store = store
+        defer {
+            for workspace in store.workspaces {
+                workspace.terminateAllSessions()
+            }
+            for existing in coordinator.activeBanners {
+                coordinator.dismissBanner(existing.id)
+            }
+            coordinator.store = previousStore
+        }
+
+        guard let workspace = store.selectedWorkspace,
+              let controller = workspace.sessionController else {
+            return XCTFail("Expected a selected workspace with a terminal session controller")
+        }
+        let firstPaneID = controller.layout.paneIDs[0]
+        controller.splitPane(firstPaneID, axis: .horizontal)
+        let secondPaneID = controller.layout.paneIDs[1]
+
+        // Zoom the first pane so the second pane is hidden behind the zoomed view.
+        controller.toggleZoom(for: firstPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, firstPaneID)
+        XCTAssertEqual(controller.focusedPaneID, firstPaneID)
+
+        // Clicking an in-app banner for the hidden pane must unzoom and jump to it.
+        let banner = AgentActivityCoordinator.AgentBannerItem(
+            paneID: secondPaneID,
+            kind: .done,
+            tool: .codex,
+            title: "Codex finished",
+            body: nil,
+            workspaceName: workspace.name
+        )
+        coordinator.presentBanner(banner)
+        coordinator.activateBanner(banner)
+
+        XCTAssertNil(controller.zoomedPaneID)
+        XCTAssertEqual(controller.focusedPaneID, secondPaneID)
+        XCTAssertTrue(controller.session(for: secondPaneID)?.isFocusedInWorkspace == true)
+        XCTAssertFalse(controller.session(for: firstPaneID)?.isFocusedInWorkspace == true)
+        XCTAssertFalse(coordinator.activeBanners.contains(where: { $0.id == banner.id }))
+
+        // Tapping a system notification while the second pane is zoomed must also unzoom and reveal the first pane.
+        controller.toggleZoom(for: secondPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, secondPaneID)
+        coordinator.handleActivation(userInfo: [NotificationRoutingKey.paneID: firstPaneID.uuidString])
+
+        XCTAssertNil(controller.zoomedPaneID)
+        XCTAssertEqual(controller.focusedPaneID, firstPaneID)
+        XCTAssertTrue(controller.session(for: firstPaneID)?.isFocusedInWorkspace == true)
+    }
 }

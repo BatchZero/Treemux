@@ -11,8 +11,11 @@ enum PaneHeaderIcon: Equatable, Sendable {
     case symbol(String)
 }
 
-/// Enablement and visibility state for the five trailing pane-header actions.
+/// Enablement and visibility state for the trailing pane-header actions.
 struct PaneHeaderActionsState: Equatable, Sendable {
+    /// Shows the split right, split down, and move-to-new-tab buttons.
+    /// Hidden while the pane is zoomed (matching Rex) and restored on unzoom.
+    let showsSplitAndMoveActions: Bool
     let canSplitRight: Bool
     let canSplitDown: Bool
     let canMoveToNewTab: Bool
@@ -32,10 +35,12 @@ struct PaneHeaderActionsState: Equatable, Sendable {
         hasToggleZoom: Bool
     ) -> PaneHeaderActionsState {
         let multiOrZoomed = isMultiPane || isZoomed
+        let showsSplitAndMove = !isZoomed
         return PaneHeaderActionsState(
-            canSplitRight: hasSplitRight,
-            canSplitDown: hasSplitDown,
-            canMoveToNewTab: isMultiPane && hasMoveToNewTab,
+            showsSplitAndMoveActions: showsSplitAndMove,
+            canSplitRight: showsSplitAndMove && hasSplitRight,
+            canSplitDown: showsSplitAndMove && hasSplitDown,
+            canMoveToNewTab: showsSplitAndMove && isMultiPane && hasMoveToNewTab,
             canToggleZoom: multiOrZoomed && hasToggleZoom,
             canClose: multiOrZoomed,
             isZoomed: isZoomed,

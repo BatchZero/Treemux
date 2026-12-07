@@ -287,37 +287,57 @@ final class WorkspaceSessionController {
 
     // MARK: - Focus navigation
 
-    /// Moves focus to the next pane in traversal order.
+    /// Moves focus to the next pane in traversal order, exiting zoom if
+    /// another pane is currently zoomed.
     func focusNext() {
         guard let current = focusedPaneID else { return }
-        focusedPaneID = layout.paneID(in: .next, from: current)
+        let target = layout.paneID(in: .next, from: current)
+        if zoomedPaneID != nil, zoomedPaneID != target {
+            zoomedPaneID = nil
+        }
+        focusedPaneID = target
         onPaneStateChanged?()
     }
 
-    /// Moves focus to the previous pane in traversal order.
+    /// Moves focus to the previous pane in traversal order, exiting zoom if
+    /// another pane is currently zoomed.
     func focusPrevious() {
         guard let current = focusedPaneID else { return }
-        focusedPaneID = layout.paneID(in: .previous, from: current)
+        let target = layout.paneID(in: .previous, from: current)
+        if zoomedPaneID != nil, zoomedPaneID != target {
+            zoomedPaneID = nil
+        }
+        focusedPaneID = target
         onPaneStateChanged?()
     }
 
-    /// Moves focus in a directional manner (left/right/up/down).
+    /// Moves focus in a directional manner (left/right/up/down), exiting zoom
+    /// if another pane is currently zoomed.
     func focusDirection(_ direction: PaneFocusDirection) {
         guard let current = focusedPaneID else { return }
         if let target = layout.paneID(in: direction, from: current) {
+            if zoomedPaneID != nil, zoomedPaneID != target {
+                zoomedPaneID = nil
+            }
             focusedPaneID = target
         }
         onPaneStateChanged?()
     }
 
-    /// Focuses the given pane directly.
+    /// Focuses the given pane directly, exiting zoom if another pane is zoomed
+    /// so the target pane becomes visible and can receive keyboard focus.
     func focus(_ paneID: UUID) {
+        guard layout.paneIDs.contains(paneID) else { return }
+        let unzoomed = zoomedPaneID != nil && zoomedPaneID != paneID
+        if unzoomed {
+            zoomedPaneID = nil
+        }
         let changed = focusedPaneID != paneID
         if changed {
             focusedPaneID = paneID
         }
         sessions[paneID]?.focus()
-        if changed {
+        if changed || unzoomed {
             onPaneStateChanged?()
         }
     }

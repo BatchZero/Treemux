@@ -114,6 +114,7 @@ final class PaneHeaderPresentationTests: XCTestCase {
             hasToggleZoom: true
         )
 
+        XCTAssertTrue(state.showsSplitAndMoveActions)
         XCTAssertTrue(state.canSplitRight)
         XCTAssertTrue(state.canSplitDown)
         XCTAssertFalse(state.canMoveToNewTab)
@@ -134,6 +135,7 @@ final class PaneHeaderPresentationTests: XCTestCase {
             hasToggleZoom: true
         )
 
+        XCTAssertTrue(state.showsSplitAndMoveActions)
         XCTAssertTrue(state.canSplitRight)
         XCTAssertTrue(state.canSplitDown)
         XCTAssertTrue(state.canMoveToNewTab)
@@ -168,7 +170,7 @@ final class PaneHeaderPresentationTests: XCTestCase {
         XCTAssertTrue(hovered.showsActions)
     }
 
-    func testZoomedPaneKeepsRestoreAndCloseEnabled() {
+    func testZoomedPaneHidesSplitAndMoveActionsAndKeepsRestoreAndCloseEnabled() {
         let state = PaneHeaderActionsState.resolve(
             isMultiPane: true,
             isZoomed: true,
@@ -181,6 +183,10 @@ final class PaneHeaderPresentationTests: XCTestCase {
         )
 
         XCTAssertTrue(state.isZoomed)
+        XCTAssertFalse(state.showsSplitAndMoveActions)
+        XCTAssertFalse(state.canSplitRight)
+        XCTAssertFalse(state.canSplitDown)
+        XCTAssertFalse(state.canMoveToNewTab)
         XCTAssertTrue(state.canToggleZoom)
         XCTAssertTrue(state.canClose)
         XCTAssertTrue(state.showsActions)
@@ -293,6 +299,53 @@ final class PaneHeaderPresentationTests: XCTestCase {
 
         controller.toggleZoom(for: firstPaneID)
         XCTAssertNil(controller.zoomedPaneID)
+    }
+
+    @MainActor
+    func testFocusingAnotherPaneExitsZoomWhileFocusingZoomedPanePreservesZoom() {
+        let controller = WorkspaceSessionController(workingDirectory: "/tmp")
+        defer { controller.terminateAll() }
+
+        let firstPaneID = controller.layout.paneIDs[0]
+        controller.splitPane(firstPaneID, axis: .horizontal)
+        let secondPaneID = controller.layout.paneIDs[1]
+
+        controller.toggleZoom(for: firstPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, firstPaneID)
+        XCTAssertEqual(controller.focusedPaneID, firstPaneID)
+
+        // Re-focusing the already-zoomed pane preserves zoom.
+        var stateChanges = 0
+        controller.onPaneStateChanged = { stateChanges += 1 }
+        controller.focus(firstPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, firstPaneID)
+        XCTAssertEqual(controller.focusedPaneID, firstPaneID)
+        XCTAssertEqual(stateChanges, 0)
+
+        // Focusing a different pane exits zoom and moves focus to that pane.
+        controller.focus(secondPaneID)
+        XCTAssertNil(controller.zoomedPaneID)
+        XCTAssertEqual(controller.focusedPaneID, secondPaneID)
+        XCTAssertEqual(stateChanges, 1)
+
+        // Focus navigation shortcuts also exit zoom when leaving the zoomed pane.
+        controller.toggleZoom(for: firstPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, firstPaneID)
+        controller.focusNext()
+        XCTAssertNil(controller.zoomedPaneID)
+        XCTAssertEqual(controller.focusedPaneID, secondPaneID)
+
+        controller.toggleZoom(for: secondPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, secondPaneID)
+        controller.focusPrevious()
+        XCTAssertNil(controller.zoomedPaneID)
+        XCTAssertEqual(controller.focusedPaneID, firstPaneID)
+
+        controller.toggleZoom(for: firstPaneID)
+        XCTAssertEqual(controller.zoomedPaneID, firstPaneID)
+        controller.focusDirection(.right)
+        XCTAssertNil(controller.zoomedPaneID)
+        XCTAssertEqual(controller.focusedPaneID, secondPaneID)
     }
 
     // MARK: - Surface Size Guard

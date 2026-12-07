@@ -230,38 +230,40 @@ struct TerminalPaneView: View {
 
     @ViewBuilder
     private func paneActionButtons(state: PaneHeaderActionsState) -> some View {
-        Button {
-            contextActions?.onSplitRight?()
-        } label: {
-            Image(systemName: "rectangle.split.2x1")
-                .font(DesignFonts.glyph(11))
-        }
-        .buttonStyle(.iconSmall)
-        .disabled(!state.canSplitRight)
-        .help(shortcutHelp(String(localized: "Split Right", bundle: L10n.bundle), action: .splitVertical))
-        .accessibilityLabel(Text("Split Right"))
+        if state.showsSplitAndMoveActions {
+            Button {
+                contextActions?.onSplitRight?()
+            } label: {
+                Image(systemName: "rectangle.split.2x1")
+                    .font(DesignFonts.glyph(11))
+            }
+            .buttonStyle(.iconSmall)
+            .disabled(!state.canSplitRight)
+            .help(shortcutHelp(String(localized: "Split Right", bundle: L10n.bundle), action: .splitVertical))
+            .accessibilityLabel(Text("Split Right"))
 
-        Button {
-            contextActions?.onSplitDown?()
-        } label: {
-            Image(systemName: "rectangle.split.1x2")
-                .font(DesignFonts.glyph(11))
-        }
-        .buttonStyle(.iconSmall)
-        .disabled(!state.canSplitDown)
-        .help(shortcutHelp(String(localized: "Split Down", bundle: L10n.bundle), action: .splitHorizontal))
-        .accessibilityLabel(Text("Split Down"))
+            Button {
+                contextActions?.onSplitDown?()
+            } label: {
+                Image(systemName: "rectangle.split.1x2")
+                    .font(DesignFonts.glyph(11))
+            }
+            .buttonStyle(.iconSmall)
+            .disabled(!state.canSplitDown)
+            .help(shortcutHelp(String(localized: "Split Down", bundle: L10n.bundle), action: .splitHorizontal))
+            .accessibilityLabel(Text("Split Down"))
 
-        Button {
-            contextActions?.onMoveToNewTab?()
-        } label: {
-            Image(systemName: "rectangle.on.rectangle")
-                .font(DesignFonts.glyph(11))
+            Button {
+                contextActions?.onMoveToNewTab?()
+            } label: {
+                Image(systemName: "rectangle.on.rectangle")
+                    .font(DesignFonts.glyph(11))
+            }
+            .buttonStyle(.iconSmall)
+            .disabled(!state.canMoveToNewTab)
+            .help(shortcutHelp(String(localized: "Move Pane to New Tab", bundle: L10n.bundle), action: .movePaneToNewTab))
+            .accessibilityLabel(Text("Move Pane to New Tab"))
         }
-        .buttonStyle(.iconSmall)
-        .disabled(!state.canMoveToNewTab)
-        .help(shortcutHelp(String(localized: "Move Pane to New Tab", bundle: L10n.bundle), action: .movePaneToNewTab))
-        .accessibilityLabel(Text("Move Pane to New Tab"))
 
         Button {
             contextActions?.onToggleZoom?()

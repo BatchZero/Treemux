@@ -315,10 +315,15 @@ final class WorkspaceStore {
         }
         selectedWorkspaceID = workspace.id
         workspace.selectTab(location.tabID)
+        let controller = workspace.controller(forTabID: location.tabID, worktreePath: location.worktreePath)
+        // Update focus and exit any conflicting pane zoom synchronously so
+        // SwiftUI mounts the target pane immediately on this update pass.
+        controller.focus(paneID)
         // The session controller may need a run-loop turn to attach its view
-        // after the tab switch; focus on the next pass so it lands.
+        // after a tab switch or unzoom; focus again on the next pass so AppKit
+        // first responder lands on the terminal surface.
         DispatchQueue.main.async {
-            workspace.controller(forTabID: location.tabID, worktreePath: location.worktreePath).focus(paneID)
+            controller.focus(paneID)
         }
     }
 
