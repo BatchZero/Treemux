@@ -1664,6 +1664,55 @@ final class WorkspaceModel: Identifiable {
         return true
     }
 
+    /// Incrementally reconciles this workspace's tabs and live split controllers
+    /// against an updated `WorkspaceRecord` broadcast from the server.
+    func applyServerWorkspaceUpdate(_ record: WorkspaceRecord) {
+        if name != record.name { name = record.name }
+        if isPinned != record.isPinned { isPinned = record.isPinned }
+        if isArchived != record.isArchived { isArchived = record.isArchived }
+
+        for wtState in record.worktreeStates {
+            let path = wtState.worktreePath
+            if path == activeWorktreePath {
+                if tabs != wtState.tabs {
+                    tabs = wtState.tabs
+                }
+                if activeTabID != wtState.selectedTabID {
+                    activeTabID = wtState.selectedTabID
+                }
+            } else {
+                worktreeTabStates[path] = (tabs: wtState.tabs, activeTabID: wtState.selectedTabID)
+            }
+
+            if var liveControllers = tabControllers[path] {
+                let validTabIDs = Set(wtState.tabs.map(\.id))
+                var removedAny = false
+                for (tabID, ctrl) in liveControllers where !validTabIDs.contains(tabID) {
+                    ctrl.terminateAll(keepingAlive: Set(ctrl.sessions.values.compactMap(\.daemonSessionID)))
+                    liveControllers.removeValue(forKey: tabID)
+                    removedAny = true
+                }
+                for tab in wtState.tabs where tab.kind == .terminal {
+                    if let ctrl = liveControllers[tab.id] {
+                        ctrl.applyServerTabUpdate(tab)
+                    }
+                }
+                tabControllers[path] = liveControllers
+                if removedAny { sessionActivityRevision += 1 }
+            }
+        }
+    }
+
+    /// Suspends local libghostty surfaces and `attach` child processes across
+    /// all live tabs when the app enters windowless menu-bar residency.
+    func suspendDaemonSurfacesForBackground() {
+        for (_, controllers) in tabControllers {
+            for (_, ctrl) in controllers {
+                ctrl.suspendDaemonSurfacesForBackground()
+            }
+        }
+    }
+
     // MARK: - Termination
 
     /// Terminates all sessions managed by this workspace across all tabs and worktrees.

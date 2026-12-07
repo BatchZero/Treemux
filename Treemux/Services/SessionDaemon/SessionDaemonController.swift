@@ -86,6 +86,25 @@ final class SessionDaemonController {
     @ObservationIgnored private var intentionalDisconnect = false
     /// Prevents repeated upgrade loops against the same daemon PID.
     @ObservationIgnored private var lastUpgradeAttemptedPID: Int32?
+    /// Stable identifier of this GUI control client for layout broadcast deduplication.
+    let clientID = UUID().uuidString
+
+    /// Last layout snapshot fetched from or broadcast by the local daemon.
+    private(set) var latestServerLayout: ServerLayoutSnapshot?
+
+    /// True when the connected daemon supports server-authoritative layout (P2-2).
+    var supportsServerLayout: Bool {
+        isAvailable && (client?.supports(feature: "server-layout") ?? false)
+    }
+
+    /// Invoked whenever another client (another window, CLI, remote) mutates
+    /// the server-authoritative layout.
+    @ObservationIgnored var onServerLayoutChanged: ((ServerLayoutSnapshot) -> Void)?
+    /// Invoked when a remote `treemux-helper open` command asks this Mac to open a URL/file.
+    @ObservationIgnored var onOpenRequest: ((OpenRequestMessage) -> Void)?
+    /// Per-session rate limiting for notifications raised by unattached lazy tabs.
+    @ObservationIgnored private var lastUnattachedNotificationAt: [UUID: Date] = [:]
+
     /// Invoked whenever daemon availability or error state changes so the menu
     /// bar icon can refresh its status badge.
     @ObservationIgnored var onStatusChanged: (() -> Void)?
@@ -272,6 +291,12 @@ final class SessionDaemonController {
         client.onSessions = { [weak self] sessions in
             self?.lastRefreshAt = Date()
             self?.applySessions(sessions)
+        }
+        client.onLayoutState = { [weak self] snapshot in
+            self?.handleServerLayoutBroadcast(snapshot)
+        }
+        client.onOpenRequest = { [weak self] request in
+            self?.onOpenRequest?(request)
         }
         self.client = client
 
@@ -600,20 +625,98 @@ final class SessionDaemonController {
         }
     }
 
-    /// Terminates alive, GUI-bound daemon sessions that no pane snapshot
-    /// references (`referenced`), were created before this GUI launched and
-    /// are not attached to a pane of this GUI either. Such sessions are the
-    /// residue of a crash or a lost KILL and would otherwise be invisible and
-    /// immortal. Does nothing when no daemon is running.
+    /// Terminates alive, GUI-bound daemon sessions that neither local pane
+    /// snapshots nor the server-authoritative layout reference, were created
+    /// before this GUI launched and are not attached to a pane of this GUI.
     func terminateLeakedSessions(referenced: Set<UUID>) async {
         guard await ensureConnected(launchIfNeeded: false, refreshIfStale: false) else { return }
         guard let list = await listSessions() else { return }
-        let leaked = Self.leakedSessions(in: list, referenced: referenced, attached: attachedSessionIDs, launchedAt: Self.launchedAt)
+        var effectiveReferenced = referenced
+        if supportsServerLayout, let serverLayout = await fetchServerLayout() {
+            effectiveReferenced.formUnion(serverLayout.referencedSessionIDs)
+        }
+        let leaked = Self.leakedSessions(in: list, referenced: effectiveReferenced, attached: attachedSessionIDs, launchedAt: Self.launchedAt)
         guard !leaked.isEmpty else { return }
         Self.log.info("terminating \(leaked.count) leaked daemon session(s): \(leaked.map { $0.sessionID.uuidString }.joined(separator: ", "))")
         for summary in leaked {
             await kill(summary.sessionID)
         }
+    }
+
+    // MARK: - Server Layout Single Source of Truth (P2-2)
+
+    /// Fetches the authoritative layout snapshot from the daemon.
+    @discardableResult
+    func fetchServerLayout() async -> ServerLayoutSnapshot? {
+        guard let client, client.isConnected, client.supports(feature: "server-layout") else { return nil }
+        do {
+            let snapshot: ServerLayoutSnapshot = try await client.request(
+                DaemonFrame(type: .layoutGet, payload: try DaemonMessageCoding.encode(LayoutGetMessage())),
+                expecting: .layoutState,
+                as: ServerLayoutSnapshot.self
+            )
+            latestServerLayout = snapshot
+            return snapshot
+        } catch {
+            return nil
+        }
+    }
+
+    /// Pushes a full layout snapshot to the server (fire-and-forget safe for debounced saves).
+    func pushServerLayout(_ snapshot: ServerLayoutSnapshot) {
+        guard let client, client.isConnected, client.supports(feature: "server-layout") else { return }
+        let message = LayoutMutateMessage(
+            clientID: clientID,
+            expectedRevision: nil,
+            mutation: .replaceSnapshot(snapshot)
+        )
+        guard let payload = try? DaemonMessageCoding.encode(message) else { return }
+        client.send(DaemonFrame(type: .layoutMutate, payload: payload))
+    }
+
+    /// Applies an atomic layout mutation on the server and returns the resulting snapshot.
+    @discardableResult
+    func mutateServerLayout(
+        _ mutation: ServerLayoutMutation,
+        expectedRevision: UInt64? = nil
+    ) async -> ServerLayoutSnapshot? {
+        guard let client, client.isConnected, client.supports(feature: "server-layout") else { return nil }
+        do {
+            let msg = LayoutMutateMessage(clientID: clientID, expectedRevision: expectedRevision, mutation: mutation)
+            let snapshot: ServerLayoutSnapshot = try await client.request(
+                DaemonFrame(type: .layoutMutate, payload: try DaemonMessageCoding.encode(msg)),
+                expecting: .layoutState,
+                as: ServerLayoutSnapshot.self
+            )
+            latestServerLayout = snapshot
+            return snapshot
+        } catch {
+            return nil
+        }
+    }
+
+    /// Captures plain text directly from the daemon's headless VT emulator.
+    func captureScreen(sessionID: UUID, includeScrollback: Bool = false, maxLines: Int? = nil) async -> CapturedMessage? {
+        guard let client, client.isConnected, client.supports(feature: "vt-capture") else { return nil }
+        do {
+            let msg = CaptureMessage(sessionID: sessionID, includeScrollback: includeScrollback, maxLines: maxLines)
+            return try await client.request(
+                DaemonFrame(type: .capture, payload: try DaemonMessageCoding.encode(msg)),
+                expecting: .captured,
+                as: CapturedMessage.self
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private func handleServerLayoutBroadcast(_ snapshot: ServerLayoutSnapshot) {
+        if let current = latestServerLayout, snapshot.revision <= current.revision {
+            return
+        }
+        latestServerLayout = snapshot
+        guard snapshot.updatedByClientID != clientID else { return }
+        onServerLayoutChanged?(snapshot)
     }
 
     @discardableResult
@@ -700,7 +803,8 @@ final class SessionDaemonController {
             guard let since = attachedAt[sessionID], now.timeIntervalSince(since) >= Self.attachReconcileGrace,
                   let summary = sessions[sessionID], summary.alive, summary.attachedClients == 0,
                   !attachLossReported.contains(sessionID),
-                  let pane = panesByDaemonID[sessionID]?.session else { continue }
+                  let pane = panesByDaemonID[sessionID]?.session,
+                  !pane.isSurfaceSuspended else { continue }
             attachLossReported.insert(sessionID)
             Self.log.info("attach client of session \(sessionID) is gone while the session is alive; re-attaching pane \(pane.id)")
             pane.daemonAttachLost()
@@ -722,18 +826,25 @@ final class SessionDaemonController {
     /// inside PTY #1. The daemon owns PTY #2; libghostty only renders.
     func attachLaunchConfiguration(
         sessionID: UUID,
+        socketPath: String? = nil,
         baseEnvironment: [String: String],
         workingDirectory: String
     ) -> TerminalLaunchConfiguration? {
         guard let helper = helperPathProvider() else { return nil }
+        var args = [DaemonLauncher.attachArgument, sessionID.uuidString]
+        if let socketPath, !socketPath.isEmpty {
+            args += ["--socket", socketPath]
+        } else {
+            // The helper must resolve the same state directory as the GUI
+            // (debug builds use ~/.treemux-debug), so pass it explicitly.
+            args += ["--state-dir", stateDirectory.path]
+        }
         return TerminalLaunchConfiguration(
             workingDirectory: workingDirectory,
             environment: DaemonLauncher.helperEnvironment(baseEnvironment),
             command: TerminalCommandDefinition(
                 executablePath: helper,
-                // The helper must resolve the same state directory as the GUI
-                // (debug builds use ~/.treemux-debug), so pass it explicitly.
-                arguments: [DaemonLauncher.attachArgument, sessionID.uuidString, "--state-dir", stateDirectory.path],
+                arguments: args,
                 displayName: "attach"
             ),
             backendConfiguration: .localShell(LocalShellConfig(shellPath: helper, arguments: []))
@@ -762,13 +873,30 @@ final class SessionDaemonController {
                 }
                 unattachedAttention.removeValue(forKey: sessionID)
             case .programStatus:
+                let previousState = summary.programStatus?.records.first(where: { $0.id.isEmpty })?.state
                 if summary.programStatus != event.programStatus {
                     summary.programStatus = event.programStatus
                     changed = true
                 }
-                let rootState = event.programStatus?.records.first(where: { $0.id.isEmpty })?.state
+                let rootRecord = event.programStatus?.records.first(where: { $0.id.isEmpty })
+                let rootState = rootRecord?.state
                 if rootState == nil || rootState == .working || rootState == .idle {
                     unattachedAttention.removeValue(forKey: sessionID)
+                } else if attachedPane == nil, summary.alive, rootState != previousState, let rootRecord {
+                    let kind: AgentAttentionKind
+                    switch rootRecord.state {
+                    case .blocked: kind = .blocked
+                    case .error: kind = .error
+                    case .done: kind = .done
+                    default: kind = .done
+                    }
+                    recordUnattachedAttention(kind, for: sessionID)
+                    postUnattachedNotification(
+                        sessionID: sessionID,
+                        summary: summary,
+                        title: rootRecord.app ?? summary.title ?? "Treemux",
+                        body: rootRecord.message
+                    )
                 }
             case .notify where attachedPane == nil && summary.alive:
                 let kind = SessionActivityState.classifyNotificationAttentionKind(
@@ -776,6 +904,12 @@ final class SessionDaemonController {
                     body: event.body
                 )
                 recordUnattachedAttention(kind, for: sessionID)
+                postUnattachedNotification(
+                    sessionID: sessionID,
+                    summary: summary,
+                    title: event.title ?? summary.title ?? "Treemux",
+                    body: event.body
+                )
             case .bell where attachedPane == nil && summary.alive:
                 recordUnattachedAttention(.done, for: sessionID)
             default:
@@ -792,6 +926,39 @@ final class SessionDaemonController {
             return
         }
         unattachedAttention[sessionID] = kind
+        onStatusChanged?()
+    }
+
+    /// Delivers a macOS desktop notification for an unattached lazy tab whose
+    /// daemon session raised an attention event while the GUI is running.
+    private func postUnattachedNotification(
+        sessionID: UUID,
+        summary: SessionSummary,
+        title: String,
+        body: String?
+    ) {
+        guard !DaemonLauncher.isRunningUnderTests else { return }
+        let now = Date()
+        if let last = lastUnattachedNotificationAt[sessionID], now.timeIntervalSince(last) < 10 {
+            return
+        }
+        lastUnattachedNotificationAt[sessionID] = now
+        var userInfo: [String: String] = ["sessionID": sessionID.uuidString]
+        if let binding = summary.binding {
+            userInfo["paneID"] = binding.paneID.uuidString
+            userInfo["workspaceID"] = binding.workspaceID.uuidString
+        }
+        let threadID = summary.binding?.workspaceID.uuidString ?? "treemux.background"
+        UserNotificationService.shared.post(
+            identifier: "treemux.unattached.\(sessionID.uuidString)",
+            payload: UserNotificationService.Payload(
+                title: title,
+                body: body,
+                threadIdentifier: threadID,
+                userInfo: userInfo,
+                sound: true
+            )
+        )
     }
 }
 

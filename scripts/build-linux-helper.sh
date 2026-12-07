@@ -28,8 +28,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAGE="$ROOT/.linux-helper"
 IMAGE="${SWIFT_DOCKER_IMAGE:-treemux-linux-helper}"
-ARCH="$(uname -m)"
-ARCH="aarch64"
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+  arm64|aarch64) ARCH="aarch64" ;;
+  x86_64|amd64) ARCH="x86_64" ;;
+  *) ARCH="$HOST_ARCH" ;;
+esac
 STATIC=0
 USE_DOCKER=1
 RUN_TESTS=0
@@ -56,7 +60,7 @@ echo "== staging daemon sources into $STAGE"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/Sources/treemux-helper/Shared"
 cp -R "$ROOT/Sources/treemux-helper/." "$STAGE/Sources/treemux-helper/"
-for d in Protocol Replay ProgramStatus; do
+for d in Protocol Replay ProgramStatus VT; do
   cp -R "$ROOT/Treemux/Services/SessionDaemon/$d" "$STAGE/Sources/treemux-helper/Shared/$d"
 done
 cp "$ROOT/scripts/linux-helper/Package.swift" "$STAGE/Package.swift"

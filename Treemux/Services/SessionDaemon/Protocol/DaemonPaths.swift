@@ -15,6 +15,13 @@ enum DaemonPaths {
     static let socketFileName = "treemux.sock"
     static let lockFileName = "treemux.lock"
     static let registryFileName = "sessions.json"
+    static let layoutFileName = "layout.json"
+    static let snapshotsDirectoryName = "snapshots"
+    static let snapshotDBFileName = "snapshot.db"
+    static let snapshotIndexFallbackFileName = "snapshot-index.json"
+    static let tunnelsDirectoryName = "tunnels"
+    static let askpassSocketFileName = "askpass.sock"
+    static let askpassWrapperFileName = "treemux-askpass"
     static let resumeRulesFileName = "resume-rules.json"
     static let logFileName = "server.log"
     /// Exit reasons of `treemux-helper attach` processes (one line per start /
@@ -47,6 +54,54 @@ enum DaemonPaths {
 
     static func registryURL(stateDirectory: URL) -> URL {
         serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(registryFileName)
+    }
+
+    static func layoutURL(stateDirectory: URL) -> URL {
+        serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(layoutFileName)
+    }
+
+    static func snapshotsDirectory(stateDirectory: URL) -> URL {
+        serverDirectory(stateDirectory: stateDirectory).appendingPathComponent(snapshotsDirectoryName, isDirectory: true)
+    }
+
+    static func snapshotDBURL(stateDirectory: URL) -> URL {
+        snapshotsDirectory(stateDirectory: stateDirectory).appendingPathComponent(snapshotDBFileName)
+    }
+
+    static func snapshotFileURL(stateDirectory: URL, sessionID: UUID) -> URL {
+        snapshotsDirectory(stateDirectory: stateDirectory)
+            .appendingPathComponent("\(sessionID.uuidString.lowercased()).snap")
+    }
+
+    static func tunnelsDirectory(stateDirectory: URL) -> URL {
+        stateDirectory.appendingPathComponent(tunnelsDirectoryName, isDirectory: true)
+    }
+
+    /// Deterministic local Unix socket path for a single-host SSH tunnel.
+    /// Kept short to stay well within Unix `sun_path` 104-byte limits.
+    static func tunnelSocketURL(stateDirectory: URL, hostKey: String) -> URL {
+        let hash = fnv1a64Hex(hostKey)
+        return tunnelsDirectory(stateDirectory: stateDirectory).appendingPathComponent("\(hash).sock")
+    }
+
+    static func askpassSocketURL(stateDirectory: URL) -> URL {
+        stateDirectory.appendingPathComponent(askpassSocketFileName)
+    }
+
+    static func askpassWrapperURL(stateDirectory: URL) -> URL {
+        stateDirectory
+            .appendingPathComponent(stagedBinDirectoryName, isDirectory: true)
+            .appendingPathComponent(askpassWrapperFileName)
+    }
+
+    /// FNV-1a 64-bit hex digest shared by launchd labels and tunnel socket names.
+    static func fnv1a64Hex(_ input: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in input.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x100000001b3
+        }
+        return String(format: "%016llx", hash)
     }
 
     /// User-configurable program-resume rules shared by the GUI and the daemon

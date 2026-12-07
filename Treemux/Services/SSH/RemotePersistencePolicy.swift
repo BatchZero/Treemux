@@ -394,8 +394,8 @@ final class RemoteServerInstaller {
             return
         }
         var arguments = [helper, "server", "install", target.displayName]
+        // `identityArguments` already contains `-p <port>` and `-i <identity>` when set.
         arguments.append(contentsOf: identityArguments)
-        if target.port != 22 { arguments += ["--port", String(target.port)] }
         if let binaries = Self.linuxBinariesDirectory { arguments += ["--binaries-dir", binaries.path] }
 
         let process = Process()
@@ -405,11 +405,15 @@ final class RemoteServerInstaller {
         process.standardOutput = output
         process.standardError = output
         process.standardInput = FileHandle.nullDevice
-        // Both streams share one pipe and the alert shows the text verbatim: a
-        // coverage-instrumented helper must not prefix "LLVM Profile Error".
-        process.environment = DaemonLauncher.helperEnvironment(ProcessInfo.processInfo.environment)
+        // Route interactive SSH prompts (password / passphrase / 2FA / host key)
+        // through the GUI askpass broker and silence LLVM profile noise.
+        process.environment = SSHAskpassBroker.shared.sshEnvironment(
+            base: ProcessInfo.processInfo.environment,
+            hostHint: target.displayName
+        )
         isInstalling = true
         running = process
+        let installedHost = target.host
         process.terminationHandler = { [weak self] process in
             let text = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -418,6 +422,14 @@ final class RemoteServerInstaller {
                 guard let self else { return }
                 self.isInstalling = false
                 self.running = nil
+                if result.succeeded {
+                    // Refresh RemoteHostStore immediately so freshly opened panes
+                    // use the newly installed Treemux Server without waiting 24 h.
+                    RemoteHostStore().update(host: installedHost) { record in
+                        record.server.present = true
+                        record.checkedAt = Date()
+                    }
+                }
                 self.present(result)
                 completion?(result)
             }

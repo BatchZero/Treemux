@@ -78,21 +78,87 @@ final class WorkspaceStore {
     /// keeps its debounce but drops `.dropFirst()`.
     var settingsPublisher: AnyPublisher<AppSettings, Never> { settingsSubject.eraseToAnyPublisher() }
 
+    /// Reentry guard while applying an authoritative layout broadcast from the server.
+    @ObservationIgnored private var isApplyingServerLayout = false
+
     /// Daemon session IDs referenced by any pane snapshot of any workspace.
     var referencedDaemonSessionIDs: Set<UUID> {
         workspaces.reduce(into: Set<UUID>()) { $0.formUnion($1.referencedDaemonSessionIDs()) }
     }
 
-    /// Sessions a previous GUI run left alive without any snapshot pointing at
-    /// them are invisible (there is no "background sessions" UI) and would
-    /// keep the daemon alive forever: terminate them once at launch. Only a
-    /// daemon that is already running is consulted; CLI-created sessions (no
-    /// binding) and sessions created after this launch are left alone.
+    /// Connects to the local session daemon on launch, reconciles the server-
+    /// authoritative layout tree (P2-2), subscribes to live cross-client layout
+    /// broadcasts, and sweeps truly orphaned sessions not referenced locally or
+    /// on the server.
     private func terminateLeakedDaemonSessions() {
-        let referenced = referencedDaemonSessionIDs
-        Task {
-            await SessionDaemonController.shared.terminateLeakedSessions(referenced: referenced)
+        let localReferenced = referencedDaemonSessionIDs
+        let shouldRestore = settings.startup.restoreLastSession
+        let initialLocalState = buildPersistedWorkspaceState()
+        let daemon = SessionDaemonController.shared
+        daemon.onServerLayoutChanged = { [weak self] snapshot in
+            self?.applyServerLayoutSnapshot(snapshot)
         }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let connected = await daemon.ensureConnected(launchIfNeeded: false, refreshIfStale: false)
+            if connected, daemon.supportsServerLayout {
+                if let remote = await daemon.fetchServerLayout() {
+                    if remote.revision > 0 && !remote.workspaces.isEmpty {
+                        if shouldRestore {
+                            self.applyServerLayoutSnapshot(remote)
+                        }
+                    } else if !initialLocalState.workspaces.isEmpty {
+                        // First-time upgrade migration: seed server layout from local state.
+                        let seeded = LayoutBridge.toServerSnapshot(
+                            initialLocalState,
+                            updatedByClientID: daemon.clientID
+                        )
+                        daemon.pushServerLayout(seeded)
+                    }
+                }
+            }
+            var combinedReferenced = localReferenced
+            combinedReferenced.formUnion(self.referencedDaemonSessionIDs)
+            await daemon.terminateLeakedSessions(referenced: combinedReferenced)
+        }
+    }
+
+    /// Applies an authoritative layout snapshot received from the session daemon
+    /// without echoing it back to the server.
+    func applyServerLayoutSnapshot(_ snapshot: ServerLayoutSnapshot) {
+        guard !isApplyingServerLayout else { return }
+        isApplyingServerLayout = true
+        defer { isApplyingServerLayout = false }
+
+        let persisted = LayoutBridge.toPersistedWorkspaceState(snapshot)
+        var existingByID = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
+        var structureMutated = false
+
+        for record in persisted.workspaces {
+            if let existing = existingByID.removeValue(forKey: record.id) {
+                existing.applyServerWorkspaceUpdate(record)
+            } else {
+                let model = WorkspaceModel(from: record, restoreTabs: true)
+                model.persistRequest = { [weak self] in self?.saveWorkspaceState(structureChanged: false) }
+                model.autobalanceSplitsProvider = { [weak self] in self?.settings.autobalanceSplits ?? true }
+                workspaces.append(model)
+                structureMutated = true
+            }
+        }
+        if let selected = persisted.selectedWorkspaceID,
+           workspaces.contains(where: { $0.id == selected }),
+           selectedWorkspaceID != selected {
+            selectedWorkspaceID = selected
+        }
+        if structureMutated {
+            workspaceIconTable = nil
+            worktreeIconTables.removeAll()
+            remoteGroupsCache = nil
+            workspaceStructureDidChange?()
+        }
+        // Keep local fallback file updated asynchronously without re-pushing to server.
+        let persistence = workspaceStatePersistence
+        Self.persistenceQueue.async { try? persistence.save(persisted) }
     }
 
     /// Wires every workspace model's state-persistence and layout preference hooks.
@@ -933,6 +999,14 @@ final class WorkspaceStore {
         }
     }
 
+    /// Releases all daemon-backed libghostty surfaces and `treemux-helper attach`
+    /// processes when the user closes all windows into background residency.
+    func suspendDaemonSurfacesForBackground() {
+        for workspace in workspaces {
+            workspace.suspendDaemonSurfacesForBackground()
+        }
+    }
+
     /// Cache invalidation MUST stay synchronous here when `structureChanged == true` —
     /// this is the single invalidation point for the sidebarIcon/remoteWorkspaceGroups memos.
     /// Non-structural saves (selection switches, tab/pane snapshots) pass `structureChanged: false`
@@ -1005,6 +1079,16 @@ final class WorkspaceStore {
         guard let self else { return }
         let state = self.buildPersistedWorkspaceState()
         let persistence = self.workspaceStatePersistence
+        if !self.isApplyingServerLayout {
+            let daemon = SessionDaemonController.shared
+            if daemon.supportsServerLayout {
+                let serverSnapshot = LayoutBridge.toServerSnapshot(
+                    state,
+                    updatedByClientID: daemon.clientID
+                )
+                daemon.pushServerLayout(serverSnapshot)
+            }
+        }
         switch mode {
         case .debounced:
             Self.persistenceQueue.async { try? persistence.save(state) }

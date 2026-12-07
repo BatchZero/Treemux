@@ -46,9 +46,23 @@ final class DaemonServer {
         var idleMinutes: Int = 10
         var logMiB: Int = 16
         var appVersion: String = "dev"
+        var restoreSnapshots: Bool = true
     }
 
-    static let features = ["program-status", "program-resume", "custom-resume-rules", "replay-v1", "stop-if-idle", "wake-reconnect", "ssh-auth-sock-sync"]
+    static let features = [
+        "program-status",
+        "program-resume",
+        "custom-resume-rules",
+        "replay-v1",
+        "stop-if-idle",
+        "wake-reconnect",
+        "ssh-auth-sock-sync",
+        "vt-emulator",
+        "disk-snapshots",
+        "vt-capture",
+        "server-layout",
+        "cross-host-tooling",
+    ]
     static let tickInterval: TimeInterval = 30
     /// SESSIONS broadcasts are coalesced and slightly deferred so a request's
     /// reply frame (SPAWNED / SESSIONS / PONG) is always enqueued first.
@@ -57,6 +71,8 @@ final class DaemonServer {
 
     let configuration: Configuration
     let registry: SessionRegistry
+    let layoutStore: LayoutStore
+    let notifier = ServerNotifier()
 
     // Client bookkeeping. Not `private` because `DaemonServer+Broadcast.swift`
     // (a separate file) implements the broadcast side of the same class.
@@ -86,6 +102,7 @@ final class DaemonServer {
         let registry = SessionRegistry(
             stateDirectory: configuration.stateDirectory,
             logMiB: configuration.logMiB,
+            restoreSnapshots: configuration.restoreSnapshots,
             onSessionsChanged: { [bridge] in bridge.server?.sessionsDidChange() },
             sshAuthSockProvider: { [bridge] in bridge.server?.currentSSHAuthSock() }
         )
@@ -93,6 +110,7 @@ final class DaemonServer {
             bridge.server?.broadcastEvent(event, toAttachClientsOf: sessionID)
         }
         self.registry = registry
+        self.layoutStore = LayoutStore(stateDirectory: configuration.stateDirectory)
         bridge.server = self
     }
 
@@ -172,6 +190,13 @@ final class DaemonServer {
     // MARK: - Socket
 
     private func openSocket() -> Bool {
+        // Check for systemd / launchd socket activation (LISTEN_FDS / LISTEN_PID).
+        if let activatedFD = adoptActivatedSocketFD() {
+            listenFD = activatedFD
+            DaemonLog.info("adopted socket-activated listener fd \(activatedFD)")
+            return true
+        }
+
         let url = DaemonPaths.socketURL(stateDirectory: configuration.stateDirectory)
         // Only reached while holding the lock: a leftover socket belongs to a
         // dead generation.
@@ -213,6 +238,23 @@ final class DaemonServer {
         }
         listenFD = fd
         return true
+    }
+
+    /// Adopts fd 3 (`SD_LISTEN_FDS_START`) when started under systemd socket
+    /// activation (`LISTEN_PID == getpid()` and `LISTEN_FDS >= 1`).
+    private func adoptActivatedSocketFD() -> Int32? {
+        let env = ProcessInfo.processInfo.environment
+        guard let pidStr = env["LISTEN_PID"], let listenPID = Int32(pidStr), listenPID == getpid(),
+              let fdsStr = env["LISTEN_FDS"], let count = Int(fdsStr), count >= 1 else {
+            return nil
+        }
+        let fd: Int32 = 3 // SD_LISTEN_FDS_START
+        guard fcntl(fd, F_GETFD) >= 0 else { return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        unsetenv("LISTEN_PID")
+        unsetenv("LISTEN_FDS")
+        unsetenv("LISTEN_FDNAMES")
+        return fd
     }
 
     private func startAcceptThread() {
@@ -263,6 +305,8 @@ final class DaemonServer {
     private func maintenanceTick() {
         registry.detachExpiredDeadSessions(now: Date())
         registry.persistIfDirty()
+        registry.persistSnapshots(force: false)
+        layoutStore.persistIfDirty()
         performLogMaintenance()
         checkIdleExit()
     }
@@ -366,10 +410,17 @@ final class DaemonServer {
     /// server is idle when the wait ends; never waits past `timeout`.
     func awaitIdle(excluding client: ClientConnection, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
+        // Brief grace window for a just-exited one-shot CLI client (e.g. `kill`
+        // right before `stop --if-idle`) whose EOF hasn't been drained yet.
+        let transientClientGrace = Date().addingTimeInterval(0.35)
         while true {
             if isIdle(excluding: client) { return true }
-            guard registry.allAliveAreTerminating, !hasControlClient(otherThan: client) else { return false }
-            guard Date() < deadline else { return false }
+            guard registry.allAliveAreTerminating else { return false }
+            let now = Date()
+            if hasControlClient(otherThan: client), now >= transientClientGrace {
+                return false
+            }
+            guard now < deadline else { return false }
             usleep(50_000)
         }
     }
@@ -435,6 +486,8 @@ final class DaemonServer {
         stateLock.unlock()
         DaemonLog.info("server exiting: \(reason)")
         registry.refreshDetectedResumeBeforeShutdown()
+        registry.persistSnapshots(force: true)
+        layoutStore.persistNow()
         registry.persistNow()
         registry.terminateAll()
         if listenFD >= 0 {

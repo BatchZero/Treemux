@@ -55,8 +55,17 @@ extension DaemonServer {
             DaemonFrame(type: .event, payload: (try? DaemonMessageCoding.encode(event)) ?? Data())
         )
         let allClients = snapshotClients()
+        var guiClientCount = 0
         for client in allClients where client.handshakeCompleted && client.kind != .attach {
+            if client.kind == .gui { guiClientCount += 1 }
             client.sendEncoded(encoded)
+        }
+        // When no GUI client is attached (e.g. user quit Treemux with Cmd+Q
+        // while keeping sessions running), deliver macOS desktop notifications
+        // directly from Treemux Server.app.
+        if guiClientCount == 0, sessionID == nil {
+            let title = event.sessionID.flatMap { registry.session(id: $0)?.title }
+            notifier.deliverIfNeeded(event: event, sessionTitle: title)
         }
         if let sessionID {
             for client in allClients where client.kind == .attach && client.sessionID == sessionID {
@@ -79,6 +88,25 @@ extension DaemonServer {
         let encoded = DaemonFrameCodec.encode(
             DaemonFrame(type: .sessions, payload: (try? DaemonMessageCoding.encode(SessionsMessage(sessions: registry.summaries()))) ?? Data())
         )
+        for client in targets { client.sendEncoded(encoded) }
+    }
+
+    /// Broadcasts an updated server-authoritative layout snapshot to all control
+    /// clients other than the mutating `origin` client.
+    func broadcastLayout(_ snapshot: ServerLayoutSnapshot, excluding origin: ClientConnection?) {
+        let targets = controlClients().filter { $0 !== origin }
+        guard !targets.isEmpty else { return }
+        guard let payload = try? DaemonMessageCoding.encode(snapshot) else { return }
+        let encoded = DaemonFrameCodec.encode(DaemonFrame(type: .layoutState, payload: payload))
+        for client in targets { client.sendEncoded(encoded) }
+    }
+
+    /// Broadcasts a remote `treemux-helper open` request to every connected GUI
+    /// control client so the local Mac opens the URL or file.
+    func broadcastOpenRequest(_ request: OpenRequestMessage) {
+        let targets = snapshotClients().filter { $0.handshakeCompleted && $0.kind == .gui }
+        guard !targets.isEmpty, let payload = try? DaemonMessageCoding.encode(request) else { return }
+        let encoded = DaemonFrameCodec.encode(DaemonFrame(type: .openRequest, payload: payload))
         for client in targets { client.sendEncoded(encoded) }
     }
 

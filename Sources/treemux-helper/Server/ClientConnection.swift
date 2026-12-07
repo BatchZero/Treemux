@@ -86,6 +86,7 @@ final class ClientConnection {
         return forwardsEvents
     }
     weak var session: DaemonSession?
+    private lazy var crossHost = ClientCrossHostHandler(client: self)
 
     /// `true` once the socket is being torn down (nothing more will be sent).
     var isClosed: Bool {
@@ -272,6 +273,7 @@ final class ClientConnection {
         }
         state.unlock()
         server.clientDidDisconnect(self, from: attached)
+        crossHost.closeAll()
         ioThreadDidExit()
     }
 
@@ -435,6 +437,95 @@ final class ClientConnection {
             send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
             return .continue
 
+        case .capture:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot capture") }
+            guard let message = try? DaemonMessageCoding.decode(CaptureMessage.self, from: frame.payload) else {
+                return badFrame("undecodable CAPTURE")
+            }
+            return handleCapture(message)
+
+        case .sendInput:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot send input via control frame") }
+            guard let message = try? DaemonMessageCoding.decode(SendInputMessage.self, from: frame.payload) else {
+                return badFrame("undecodable SEND_INPUT")
+            }
+            return handleSendInput(message)
+
+        case .layoutGet:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot read layout") }
+            send(DaemonFrame(type: .layoutState, payload: encoded(server.layoutStore.currentSnapshot())))
+            return .continue
+
+        case .layoutMutate:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot mutate layout") }
+            guard let message = try? DaemonMessageCoding.decode(LayoutMutateMessage.self, from: frame.payload) else {
+                return badFrame("undecodable LAYOUT_MUTATE")
+            }
+            return handleLayoutMutate(message)
+
+        case .forwardOpen:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot open forwards") }
+            guard let message = try? DaemonMessageCoding.decode(ForwardOpenMessage.self, from: frame.payload) else {
+                return badFrame("undecodable FORWARD_OPEN")
+            }
+            crossHost.handleForwardOpen(message)
+            return .continue
+
+        case .forwardData:
+            guard requireHandshake() else { return .stop }
+            guard let message = try? DaemonMessageCoding.decode(ForwardDataMessage.self, from: frame.payload) else {
+                return badFrame("undecodable FORWARD_DATA")
+            }
+            crossHost.handleForwardData(message)
+            return .continue
+
+        case .forwardClose:
+            guard requireHandshake() else { return .stop }
+            guard let message = try? DaemonMessageCoding.decode(ForwardCloseMessage.self, from: frame.payload) else {
+                return badFrame("undecodable FORWARD_CLOSE")
+            }
+            crossHost.handleForwardClose(message)
+            return .continue
+
+        case .openRequest:
+            guard requireHandshake() else { return .stop }
+            guard let message = try? DaemonMessageCoding.decode(OpenRequestMessage.self, from: frame.payload) else {
+                return badFrame("undecodable OPEN_REQUEST")
+            }
+            server.broadcastOpenRequest(message)
+            send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+            return .continue
+
+        case .fileTransferBegin:
+            guard requireHandshake() else { return .stop }
+            guard kind != .attach else { return forbidden("attach clients cannot transfer files") }
+            guard let message = try? DaemonMessageCoding.decode(FileTransferBeginMessage.self, from: frame.payload) else {
+                return badFrame("undecodable FILE_TRANSFER_BEGIN")
+            }
+            crossHost.handleFileTransferBegin(message)
+            return .continue
+
+        case .fileTransferChunk:
+            guard requireHandshake() else { return .stop }
+            guard let message = try? DaemonMessageCoding.decode(FileTransferChunkMessage.self, from: frame.payload) else {
+                return badFrame("undecodable FILE_TRANSFER_CHUNK")
+            }
+            crossHost.handleFileTransferChunk(message)
+            return .continue
+
+        case .fileTransferEnd:
+            guard requireHandshake() else { return .stop }
+            guard let message = try? DaemonMessageCoding.decode(FileTransferEndMessage.self, from: frame.payload) else {
+                return badFrame("undecodable FILE_TRANSFER_END")
+            }
+            crossHost.handleFileTransferEnd(message)
+            return .continue
+
         default:
             return badFrame("unexpected frame \(frame.type)")
         }
@@ -506,6 +597,19 @@ final class ClientConnection {
             return fail(code: "bad_frame", message: "undecodable ATTACH")
         }
         guard let session = server.registry.session(id: message.sessionID) else {
+            // Relay clients rely on `session_gone` after a remote reboot to
+            // trigger ghost auto-resume (which then seeds the restored `.snap`
+            // history into the newly spawned session via `replacesSessionID`).
+            let isRelayAttach = (message.forwardEvents == true)
+            if !isRelayAttach, let ghost = server.registry.ghostSnapshot(id: message.sessionID) {
+                DaemonSession.replayGhostSnapshot(
+                    sessionID: message.sessionID,
+                    emulator: ghost.emulator,
+                    meta: ghost.meta,
+                    to: self
+                )
+                return .continue
+            }
             return fail(code: "session_gone", message: "no session \(message.sessionID)")
         }
         state.lock()
@@ -538,6 +642,65 @@ final class ClientConnection {
     /// `STOP`: the reply goes out first, then the server exits. With `ifIdle`
     /// the server only goes when nothing uses it; sessions that are merely
     /// finishing (the GUI kills its sessions, then asks) get a moment to do so.
+    private func handleCapture(_ message: CaptureMessage) -> Outcome {
+        if let session = server.registry.session(id: message.sessionID) {
+            let text = session.captureText(
+                includeScrollback: message.includeScrollback,
+                maxLines: message.maxLines
+            )
+            let reply = CapturedMessage(
+                sessionID: session.id,
+                text: text,
+                rows: session.rows,
+                cols: session.cols,
+                inAlternateScreen: false
+            )
+            send(DaemonFrame(type: .captured, payload: encoded(reply)))
+            return .continue
+        }
+        if let ghost = server.registry.ghostSnapshot(id: message.sessionID) {
+            let text = ghost.emulator.captureText(
+                includeScrollback: message.includeScrollback,
+                maxLines: message.maxLines
+            )
+            let reply = CapturedMessage(
+                sessionID: message.sessionID,
+                text: text,
+                rows: UInt16(clamping: ghost.emulator.rows),
+                cols: UInt16(clamping: ghost.emulator.cols),
+                inAlternateScreen: ghost.emulator.inAlternateScreen
+            )
+            send(DaemonFrame(type: .captured, payload: encoded(reply)))
+            return .continue
+        }
+        sendError(code: "unknown_session", message: "no session \(message.sessionID)")
+        return .continue
+    }
+
+    private func handleSendInput(_ message: SendInputMessage) -> Outcome {
+        guard let data = Data(base64Encoded: message.dataBase64) else {
+            return badFrame("invalid base64 in SEND_INPUT")
+        }
+        guard let session = server.registry.session(id: message.sessionID), session.isAlive else {
+            sendError(code: "unknown_session", message: "no alive session \(message.sessionID)")
+            return .continue
+        }
+        session.input(data)
+        send(DaemonFrame(type: .pong, payload: encoded(PongMessage())))
+        return .continue
+    }
+
+    private func handleLayoutMutate(_ message: LayoutMutateMessage) -> Outcome {
+        switch server.layoutStore.apply(message) {
+        case .success(let snapshot):
+            send(DaemonFrame(type: .layoutState, payload: encoded(snapshot)))
+            server.broadcastLayout(snapshot, excluding: self)
+        case .failure(let error):
+            sendError(code: error.code, message: error.message)
+        }
+        return .continue
+    }
+
     private func handleStop(_ message: StopMessage) -> Outcome {
         if message.ifIdle, !server.awaitIdle(excluding: self, timeout: DaemonServer.terminatingGrace) {
             sendError(code: "in_use", message: server.describeInUse(excluding: self))

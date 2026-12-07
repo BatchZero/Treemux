@@ -301,6 +301,7 @@ enum DaemonLauncher {
             "--idle-minutes", String(max(0, idleMinutes)),
             "--log-mib", String(max(1, logMiB)),
             "--app-version", clientVersion,
+            "--restore",
         ]
 
         let environment = ProcessInfo.processInfo.environment

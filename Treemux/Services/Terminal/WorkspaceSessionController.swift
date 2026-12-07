@@ -536,6 +536,53 @@ final class WorkspaceSessionController {
         }
     }
 
+    /// Applies an authoritative layout update pushed from the server (e.g. from
+    /// another window, CLI, or remote client) without recreating existing panes.
+    func applyServerTabUpdate(_ record: WorkspaceTabStateRecord) {
+        if let newLayout = record.layout, newLayout != layout {
+            let newPaneIDs = Set(newLayout.paneIDs)
+            let oldPaneIDs = Set(sessions.keys)
+            // Release panes removed remotely (do not kill — the remote mutator owns termination).
+            for removedID in oldPaneIDs.subtracting(newPaneIDs) {
+                if let session = sessions.removeValue(forKey: removedID) {
+                    session.release()
+                }
+            }
+            // Instantiate panes added remotely.
+            let snapshotsByID = Dictionary(uniqueKeysWithValues: record.panes.map { ($0.id, $0) })
+            let fallbackBackend: SessionBackendConfiguration = sshTarget.map {
+                .ssh(SSHSessionConfig(target: $0, remoteCommand: nil))
+            } ?? .localShell(.defaultShell())
+            for addedID in newPaneIDs.subtracting(oldPaneIDs) {
+                let snap = snapshotsByID[addedID] ?? PaneSnapshot(
+                    id: addedID,
+                    backend: fallbackBackend,
+                    workingDirectory: workingDirectory
+                )
+                let session = makeRestoredSession(snap, paneID: addedID)
+                configure(session, paneID: addedID)
+                session.startIfNeeded()
+                sessions[addedID] = session
+            }
+            layout = newLayout
+        }
+        if let focus = record.focusedPaneID, layout.paneIDs.contains(focus), focusedPaneID != focus {
+            focusedPaneID = focus
+            updateSessionFocusStates()
+        }
+        if zoomedPaneID != record.zoomedPaneID {
+            zoomedPaneID = record.zoomedPaneID
+        }
+    }
+
+    /// Releases local libghostty surfaces and attach child processes for all
+    /// daemon-backed panes while all GUI windows are closed.
+    func suspendDaemonSurfacesForBackground() {
+        for session in sessions.values {
+            session.suspendSurfaceForBackground()
+        }
+    }
+
     // MARK: - Termination
 
     /// Terminates every session of this tab. Sessions whose daemon session is

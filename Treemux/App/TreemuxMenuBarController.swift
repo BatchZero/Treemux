@@ -318,6 +318,43 @@ final class TreemuxMenuBarController: NSObject, NSMenuDelegate {
         statusItem.submenu = buildServerSubmenu(snapshot: snapshot)
         menu.addItem(statusItem)
 
+        // 1b. Active remote Treemux Server tunnels (P2-4).
+        let remoteTunnels = RemoteTunnelManager.shared.sortedSnapshots
+        if !remoteTunnels.isEmpty {
+            menu.addItem(.separator())
+            let header = NSMenuItem(
+                title: String(localized: "Remote Servers", bundle: L10n.bundle),
+                action: nil,
+                keyEquivalent: ""
+            )
+            header.isEnabled = false
+            menu.addItem(header)
+
+            for tunnel in remoteTunnels {
+                let stateLabel: String
+                switch tunnel.state {
+                case .connected:
+                    let format = String(localized: "%@ — Connected (%lld)", bundle: L10n.bundle)
+                    stateLabel = String(format: format, tunnel.displayName, Int64(tunnel.aliveSessionCount))
+                case .connecting:
+                    let format = String(localized: "%@ — Connecting…", bundle: L10n.bundle)
+                    stateLabel = String(format: format, tunnel.displayName)
+                case .reconnecting:
+                    let format = String(localized: "%@ — Reconnecting…", bundle: L10n.bundle)
+                    stateLabel = String(format: format, tunnel.displayName)
+                case .disconnected:
+                    let format = String(localized: "%@ — Disconnected", bundle: L10n.bundle)
+                    stateLabel = String(format: format, tunnel.displayName)
+                case .failed:
+                    let format = String(localized: "%@ — Error", bundle: L10n.bundle)
+                    stateLabel = String(format: format, tunnel.displayName)
+                }
+                let item = NSMenuItem(title: stateLabel, action: nil, keyEquivalent: "")
+                item.submenu = buildRemoteTunnelSubmenu(tunnel: tunnel)
+                menu.addItem(item)
+            }
+        }
+
         menu.addItem(.separator())
 
         // 2. Version info row with copy button.
@@ -462,6 +499,59 @@ final class TreemuxMenuBarController: NSObject, NSMenuDelegate {
         submenu.addItem(logItem)
 
         return submenu
+    }
+
+    private func buildRemoteTunnelSubmenu(tunnel: RemoteTunnelSnapshot) -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+
+        if let version = tunnel.serverVersion {
+            let verFormat = String(localized: "Server Version: %@", bundle: L10n.bundle)
+            let verItem = NSMenuItem(title: String(format: verFormat, version), action: nil, keyEquivalent: "")
+            verItem.isEnabled = false
+            submenu.addItem(verItem)
+        }
+        let sessionsFormat = String(localized: "Active sessions: %lld", bundle: L10n.bundle)
+        let sessionsInfo = NSMenuItem(
+            title: String(format: sessionsFormat, Int64(tunnel.aliveSessionCount)),
+            action: nil,
+            keyEquivalent: ""
+        )
+        sessionsInfo.isEnabled = false
+        submenu.addItem(sessionsInfo)
+
+        submenu.addItem(.separator())
+
+        let reconnectItem = NSMenuItem(
+            title: String(localized: "Reconnect Tunnel", bundle: L10n.bundle),
+            action: #selector(handleReconnectRemoteTunnel(_:)),
+            keyEquivalent: ""
+        )
+        reconnectItem.target = self
+        reconnectItem.representedObject = tunnel.hostKey
+        submenu.addItem(reconnectItem)
+
+        let disconnectItem = NSMenuItem(
+            title: String(localized: "Disconnect Tunnel", bundle: L10n.bundle),
+            action: #selector(handleDisconnectRemoteTunnel(_:)),
+            keyEquivalent: ""
+        )
+        disconnectItem.target = self
+        disconnectItem.representedObject = tunnel.hostKey
+        disconnectItem.isEnabled = (tunnel.state != .disconnected)
+        submenu.addItem(disconnectItem)
+
+        return submenu
+    }
+
+    @objc private func handleReconnectRemoteTunnel(_ sender: NSMenuItem) {
+        guard let hostKey = sender.representedObject as? String else { return }
+        RemoteTunnelManager.shared.reconnect(hostKey: hostKey)
+    }
+
+    @objc private func handleDisconnectRemoteTunnel(_ sender: NSMenuItem) {
+        guard let hostKey = sender.representedObject as? String else { return }
+        RemoteTunnelManager.shared.disconnect(hostKey: hostKey)
     }
 
     // MARK: - Actions
