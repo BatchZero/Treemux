@@ -39,6 +39,7 @@ final class WorkspaceStore {
     }
 
     var collapsedSections: Set<String> = []
+    var collapsedWorkspaces: Set<UUID> = []
     var remoteGroupOrder: [String]?
 
     /// Sidebar nodes currently torn off into their own windows. Persisted
@@ -643,6 +644,7 @@ final class WorkspaceStore {
                 return true
             }
         }
+        collapsedWorkspaces.remove(id)
         saveWorkspaceState()
     }
 
@@ -898,6 +900,8 @@ final class WorkspaceStore {
         let state = workspaceStatePersistence.load()
         selectedWorkspaceID = state.selectedWorkspaceID
         collapsedSections = Set(state.collapsedSections ?? [])
+        let validWorkspaceIDs = Set(state.workspaces.map(\.id))
+        collapsedWorkspaces = Set((state.collapsedWorkspaces ?? []).filter { validWorkspaceIDs.contains($0) })
         remoteGroupOrder = state.remoteGroupOrder
         detachedNodes = Set(state.detachedNodes ?? [])
         workspaces = state.workspaces.map {
@@ -971,11 +975,17 @@ final class WorkspaceStore {
         }()
         let persistedSelectedID = resolvedID
         let persistedRemoteOrder = resolvedRemoteGroupOrderForCurrentWorkspaces()
+        let persistedCollapsedSections = collapsedSections.sorted()
+        let validWorkspaceIDs = Set(workspaces.map(\.id))
+        let persistedCollapsedWorkspaces = collapsedWorkspaces
+            .filter { validWorkspaceIDs.contains($0) }
+            .sorted { $0.uuidString < $1.uuidString }
         return PersistedWorkspaceState(
             version: 1,
             selectedWorkspaceID: persistedSelectedID,
             workspaces: workspaces.map { $0.toRecord() },
-            collapsedSections: collapsedSections.isEmpty ? nil : Array(collapsedSections),
+            collapsedSections: persistedCollapsedSections.isEmpty ? nil : persistedCollapsedSections,
+            collapsedWorkspaces: persistedCollapsedWorkspaces.isEmpty ? nil : persistedCollapsedWorkspaces,
             remoteGroupOrder: persistedRemoteOrder.isEmpty ? nil : persistedRemoteOrder,
             // Omit the key entirely when empty so the persisted file stays
             // close to the legacy shape for users with no detached windows.

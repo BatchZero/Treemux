@@ -335,6 +335,41 @@ final class WorkspaceStoreDetachTests: XCTestCase {
         XCTAssertTrue(store.isDetached(groupRef), "remote-group ref must survive (group may have other members)")
     }
 
+    // MARK: - collapsedWorkspaces persistence & cleanup
+
+    func testCollapsedWorkspacesPersistsAcrossStoreRelaunchAndDropsStaleIDs() throws {
+        try clearState()
+        defer { try? clearState() }
+
+        let wsA = WorkspaceModel(
+            name: "repo-a",
+            kind: .repository,
+            repositoryRoot: URL(fileURLWithPath: "/tmp/repo-a")
+        )
+        let wsB = WorkspaceModel(
+            name: "repo-b",
+            kind: .repository,
+            repositoryRoot: URL(fileURLWithPath: "/tmp/repo-b")
+        )
+        let staleID = UUID()
+
+        let store = WorkspaceStore()
+        store.workspaces.append(contentsOf: [wsA, wsB])
+        store.collapsedWorkspaces = [wsA.id, staleID]
+        store.saveWorkspaceState(structureChanged: false)
+        store.flushPendingPersistence()
+
+        // Relaunch: simulate a fresh WorkspaceStore reading workspace-state.json.
+        let reloaded = WorkspaceStore()
+        XCTAssertEqual(reloaded.collapsedWorkspaces, [wsA.id])
+        XCTAssertFalse(reloaded.collapsedWorkspaces.contains(staleID))
+        XCTAssertFalse(reloaded.collapsedWorkspaces.contains(wsB.id))
+
+        // Removing a collapsed workspace drops its ID from collapsedWorkspaces.
+        reloaded.removeWorkspace(wsA.id)
+        XCTAssertTrue(reloaded.collapsedWorkspaces.isEmpty)
+    }
+
     // MARK: - Helpers
 
     /// Constructs a `WorkspaceStore` with no on-disk state so tests start clean.

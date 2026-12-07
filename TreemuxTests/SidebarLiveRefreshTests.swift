@@ -393,4 +393,176 @@ final class SidebarLiveRefreshTests: XCTestCase {
         let section = SidebarNodeItem(kind: .section(.local))
         XCTAssertEqual(coordinator.outlineView(harness.outline, heightOfRowByItem: section), 28)
     }
+
+    /// Collapsing a workspace records its ID in `store.collapsedWorkspaces`,
+    /// survives a structural reload (e.g. worktree refresh or sibling add),
+    /// and clears when expanded again.
+    func testCollapsedWorkspacePersistsAcrossStructuralReload() throws {
+        let harness = try makeHarness(worktreeCount: 3, height: 600)
+        let wsNode = try XCTUnwrap(harness.outline.item(atRow: 0) as? SidebarNodeItem)
+        XCTAssertTrue(harness.outline.isItemExpanded(wsNode))
+
+        // Collapse the workspace row.
+        harness.outline.collapseItem(wsNode)
+        spin()
+        XCTAssertTrue(harness.store.collapsedWorkspaces.contains(harness.workspace.id))
+        XCTAssertEqual(harness.outline.numberOfRows, 1)
+
+        // Trigger a structural sidebar reload by adding a new worktree.
+        harness.workspace.worktrees.append(
+            makeWorktree("/srv/repo/.worktrees/wt-extra", branch: "feat/extra", isMain: false)
+        )
+        harness.store.renameWorkspace(harness.workspace.id, to: "repo-renamed")
+        spin()
+
+        let reloadedNode = try XCTUnwrap(harness.outline.item(atRow: 0) as? SidebarNodeItem)
+        XCTAssertFalse(
+            harness.outline.isItemExpanded(reloadedNode),
+            "collapsed workspace must remain collapsed after structural reload"
+        )
+        XCTAssertEqual(harness.outline.numberOfRows, 1)
+
+        // Expanding it again removes its ID from `collapsedWorkspaces`.
+        harness.outline.expandItem(reloadedNode)
+        spin()
+        XCTAssertFalse(harness.store.collapsedWorkspaces.contains(harness.workspace.id))
+        XCTAssertEqual(harness.outline.numberOfRows, 5)
+    }
+
+    /// On cold launch, worktrees load asynchronously after `collapsedWorkspaces`
+    /// is restored from disk. Once git metadata populates the worktrees, a
+    /// previously collapsed workspace must stay collapsed instead of auto-expanding.
+    func testCollapsedWorkspaceStaysCollapsedWhenWorktreesArriveLater() throws {
+        let store = WorkspaceStore()
+        let workspace = WorkspaceModel(
+            name: "cold-repo",
+            kind: .repository,
+            repositoryRoot: URL(fileURLWithPath: "/srv/cold-repo")
+        )
+        store.workspaces = [workspace]
+        store.selectedWorkspaceID = workspace.id
+        store.collapsedWorkspaces = [workspace.id]
+
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let rootView = WorkspaceSidebarView()
+            .environment(store)
+            .environment(theme)
+            .environment(LanguageManager(languageCode: "en"))
+            .environment(WindowManager(store: store))
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 280, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.orderFrontRegardless()
+        self.window = window
+        spin()
+
+        let outline = try XCTUnwrap(findOutlineView(in: hostingView))
+        XCTAssertEqual(outline.numberOfRows, 1)
+
+        // Simulate async git worktree discovery after launch.
+        let snapshot = RepositorySnapshot(
+            currentBranch: "main",
+            headCommit: "abc123",
+            worktrees: [
+                makeWorktree("/srv/cold-repo", branch: "main", isMain: true),
+                makeWorktree("/srv/cold-repo/.worktrees/wt1", branch: "feat/1", isMain: false),
+                makeWorktree("/srv/cold-repo/.worktrees/wt2", branch: "feat/2", isMain: false),
+            ],
+            status: nil
+        )
+        store.applyRepositorySnapshot(snapshot, to: workspace)
+        // Trigger the sidebar update via store mutation just like refreshWorkspace does.
+        store.renameWorkspace(workspace.id, to: "cold-repo-loaded")
+        spin()
+
+        let wsNode = try XCTUnwrap(outline.item(atRow: 0) as? SidebarNodeItem)
+        XCTAssertTrue(wsNode.isExpandable)
+        XCTAssertFalse(
+            outline.isItemExpanded(wsNode),
+            "workspace marked collapsed before worktrees loaded must remain collapsed"
+        )
+        XCTAssertEqual(outline.numberOfRows, 1)
+    }
+
+    /// In sectioned mode (local + remote), expanding a previously collapsed
+    /// section restores each child workspace's individual collapse state:
+    /// collapsed projects stay collapsed while non-collapsed ones expand.
+    func testExpandingCollapsedSectionRestoresChildWorkspaceCollapseState() throws {
+        let store = WorkspaceStore()
+        let collapsedWS = WorkspaceModel(
+            name: "collapsed-repo",
+            kind: .repository,
+            repositoryRoot: URL(fileURLWithPath: "/srv/collapsed-repo")
+        )
+        collapsedWS.worktrees = [
+            makeWorktree("/srv/collapsed-repo", branch: "main", isMain: true),
+            makeWorktree("/srv/collapsed-repo/.worktrees/wt1", branch: "feat/1", isMain: false),
+        ]
+        let expandedWS = WorkspaceModel(
+            name: "expanded-repo",
+            kind: .repository,
+            repositoryRoot: URL(fileURLWithPath: "/srv/expanded-repo")
+        )
+        expandedWS.worktrees = [
+            makeWorktree("/srv/expanded-repo", branch: "main", isMain: true),
+            makeWorktree("/srv/expanded-repo/.worktrees/wt1", branch: "feat/1", isMain: false),
+        ]
+        let remoteWS = WorkspaceModel(
+            name: "remote-repo",
+            kind: .repository,
+            sshTarget: SSHTarget(
+                host: "10.0.0.1",
+                port: 22,
+                user: "dev",
+                identityFile: nil,
+                displayName: "prod",
+                remotePath: "/srv/remote-repo"
+            )
+        )
+        store.workspaces = [collapsedWS, expandedWS, remoteWS]
+        store.selectedWorkspaceID = collapsedWS.id
+        store.collapsedSections = ["local"]
+        store.collapsedWorkspaces = [collapsedWS.id]
+
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let rootView = WorkspaceSidebarView()
+            .environment(store)
+            .environment(theme)
+            .environment(LanguageManager(languageCode: "en"))
+            .environment(WindowManager(store: store))
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 280, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.orderFrontRegardless()
+        self.window = window
+        spin()
+
+        let outline = try XCTUnwrap(findOutlineView(in: hostingView))
+        let localSection = try XCTUnwrap(outline.item(atRow: 0) as? SidebarNodeItem)
+        XCTAssertFalse(outline.isItemExpanded(localSection))
+
+        // User expands the Local section.
+        outline.expandItem(localSection)
+        spin()
+
+        XCTAssertFalse(store.collapsedSections.contains("local"))
+        XCTAssertTrue(store.collapsedWorkspaces.contains(collapsedWS.id))
+
+        let collapsedNode = try XCTUnwrap(localSection.children.first { $0.nodeID == collapsedWS.id.uuidString })
+        let expandedNode = try XCTUnwrap(localSection.children.first { $0.nodeID == expandedWS.id.uuidString })
+        XCTAssertFalse(outline.isItemExpanded(collapsedNode), "collapsed workspace must stay collapsed when its section expands")
+        XCTAssertTrue(outline.isItemExpanded(expandedNode), "non-collapsed workspace must expand when its section expands")
+    }
 }

@@ -62,6 +62,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var flattenedNodes: [SidebarNodeItem] = []
     private var nodeByID: [String: SidebarNodeItem] = [:]
     private var isApplyingSelection = false
+    private var isApplyingExpansionState = false
     private var lastDataSignature: DataSignature?
     private var structuralGeneration: Int = 0
     /// Activity summary per node at the last apply; a change refreshes the
@@ -136,7 +137,6 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let dataChanged = signature != lastDataSignature
 
         if dataChanged {
-            let collapsedBeforeReload = collapsedSectionKeys(on: container?.outlineView)
             lastDataSignature = signature
             structuralGeneration &+= 1
             // Build the tree from the store, then hide any nodes that have been
@@ -152,22 +152,23 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             container?.reloadOutlineData()
 
             guard let outlineView = container?.outlineView else { return }
-            let collapsedSectionKeys = store.collapsedSections.union(collapsedBeforeReload)
-            // Expand non-collapsed root sections and their worktree children directly
-            // inside `beginUpdates`/`endUpdates` to avoid expanding then immediately collapsing.
+            let collapsedSectionKeys = store.collapsedSections
+            let collapsedWorkspaceIDs = store.collapsedWorkspaces
+            // Restore persisted expansion state for sections and workspaces
+            // inside `beginUpdates`/`endUpdates`, suppressing delegate callbacks
+            // so programmatic sync never mutates stored collapse state.
+            isApplyingExpansionState = true
             outlineView.beginUpdates()
             for node in rootNodes {
-                if case .section(let section) = node.kind,
-                   collapsedSectionKeys.contains(section.persistenceKey) {
-                    outlineView.collapseItem(node)
-                    continue
-                }
-                outlineView.expandItem(node)
-                for child in node.children where child.isExpandable {
-                    outlineView.expandItem(child)
-                }
+                applyExpansionState(
+                    to: node,
+                    on: outlineView,
+                    collapsedSections: collapsedSectionKeys,
+                    collapsedWorkspaces: collapsedWorkspaceIDs
+                )
             }
             outlineView.endUpdates()
+            isApplyingExpansionState = false
 
             lastActivitySignature = activitySignature()
             lastRenderedThemeKey = "\(theme.activeTheme.id)|\(theme.sidebarSurfaceStyle)"
@@ -291,14 +292,39 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         return parts.joined(separator: "\n")
     }
 
-    private func collapsedSectionKeys(on outlineView: NSOutlineView?) -> Set<String> {
-        guard let outlineView else { return [] }
-        return Set(rootNodes.compactMap { node in
-            guard case .section(let section) = node.kind,
-                  node.isExpandable,
-                  !outlineView.isItemExpanded(node) else { return nil }
-            return section.persistenceKey
-        })
+    /// Recursively applies persisted expansion state to a section or workspace node.
+    private func applyExpansionState(
+        to node: SidebarNodeItem,
+        on outlineView: NSOutlineView,
+        collapsedSections: Set<String>,
+        collapsedWorkspaces: Set<UUID>
+    ) {
+        guard node.isExpandable else { return }
+
+        switch node.kind {
+        case .section(let section):
+            if collapsedSections.contains(section.persistenceKey) {
+                outlineView.collapseItem(node)
+                return
+            }
+            outlineView.expandItem(node)
+            for child in node.children where child.isExpandable {
+                applyExpansionState(
+                    to: child,
+                    on: outlineView,
+                    collapsedSections: collapsedSections,
+                    collapsedWorkspaces: collapsedWorkspaces
+                )
+            }
+        case .workspace(let workspace):
+            if collapsedWorkspaces.contains(workspace.id) {
+                outlineView.collapseItem(node)
+            } else {
+                outlineView.expandItem(node)
+            }
+        case .worktree:
+            break
+        }
     }
 
     // MARK: - Build Nodes
@@ -1139,18 +1165,53 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
         (notification.object as? SidebarOutlineView)?.syncHoverToCurrentMouseLocation(animated: false)
-        guard let node = notification.userInfo?["NSObject"] as? SidebarNodeItem,
-              case .section(let section) = node.kind else { return }
-        store?.collapsedSections.insert(section.persistenceKey)
-        store?.saveWorkspaceState()
+        guard !isApplyingExpansionState,
+              let node = notification.userInfo?["NSObject"] as? SidebarNodeItem else { return }
+        switch node.kind {
+        case .section(let section):
+            store?.collapsedSections.insert(section.persistenceKey)
+            store?.saveWorkspaceState(structureChanged: false)
+        case .workspace(let workspace):
+            store?.collapsedWorkspaces.insert(workspace.id)
+            store?.saveWorkspaceState(structureChanged: false)
+        case .worktree:
+            break
+        }
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
         (notification.object as? SidebarOutlineView)?.syncHoverToCurrentMouseLocation(animated: false)
-        guard let node = notification.userInfo?["NSObject"] as? SidebarNodeItem,
-              case .section(let section) = node.kind else { return }
-        store?.collapsedSections.remove(section.persistenceKey)
-        store?.saveWorkspaceState()
+        guard !isApplyingExpansionState,
+              let node = notification.userInfo?["NSObject"] as? SidebarNodeItem else { return }
+        switch node.kind {
+        case .section(let section):
+            store?.collapsedSections.remove(section.persistenceKey)
+            store?.saveWorkspaceState(structureChanged: false)
+            // When expanding a section that was collapsed during a reload,
+            // restore its child workspaces' expansion states so non-collapsed
+            // projects open while collapsed ones stay closed.
+            if let outlineView = notification.object as? NSOutlineView, let store {
+                let collapsedSections = store.collapsedSections
+                let collapsedWorkspaces = store.collapsedWorkspaces
+                isApplyingExpansionState = true
+                outlineView.beginUpdates()
+                for child in node.children where child.isExpandable {
+                    applyExpansionState(
+                        to: child,
+                        on: outlineView,
+                        collapsedSections: collapsedSections,
+                        collapsedWorkspaces: collapsedWorkspaces
+                    )
+                }
+                outlineView.endUpdates()
+                isApplyingExpansionState = false
+            }
+        case .workspace(let workspace):
+            store?.collapsedWorkspaces.remove(workspace.id)
+            store?.saveWorkspaceState(structureChanged: false)
+        case .worktree:
+            break
+        }
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {

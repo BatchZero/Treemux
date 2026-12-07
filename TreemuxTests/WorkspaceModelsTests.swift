@@ -811,7 +811,34 @@ final class WorkspaceModelsTests: XCTestCase {
         let data = json.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(PersistedWorkspaceState.self, from: data)
         XCTAssertNil(decoded.collapsedSections)
+        XCTAssertNil(decoded.collapsedWorkspaces)
         XCTAssertNil(decoded.remoteGroupOrder)
+    }
+
+    func testPersistedWorkspaceStateWithCollapsedWorkspaces() throws {
+        let wsA = UUID()
+        let wsB = UUID()
+        let state = PersistedWorkspaceState(
+            version: 1,
+            selectedWorkspaceID: nil,
+            workspaces: [],
+            collapsedWorkspaces: [wsA, wsB]
+        )
+        let data = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(PersistedWorkspaceState.self, from: data)
+        XCTAssertEqual(decoded.collapsedWorkspaces, [wsA, wsB])
+    }
+
+    func testPersistedWorkspaceStateNilCollapsedWorkspaces() throws {
+        let state = PersistedWorkspaceState(
+            version: 1,
+            selectedWorkspaceID: nil,
+            workspaces: [],
+            collapsedWorkspaces: nil
+        )
+        let data = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(PersistedWorkspaceState.self, from: data)
+        XCTAssertNil(decoded.collapsedWorkspaces)
     }
 
     func testPersistedWorkspaceStateRemoteGroupOrderRoundTrip() throws {

@@ -239,6 +239,9 @@ struct PersistedWorkspaceState: Codable {
     let selectedWorkspaceID: UUID?
     let workspaces: [WorkspaceRecord]
     var collapsedSections: [String]?
+    /// Workspace IDs explicitly collapsed by the user in the sidebar outline.
+    /// Optional so legacy `workspace-state.json` files decode cleanly to `nil`.
+    var collapsedWorkspaces: [UUID]?
     var remoteGroupOrder: [String]?
     /// Sidebar nodes torn off into their own windows. Optional so legacy
     /// `workspace-state.json` files written before this feature shipped
