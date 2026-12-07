@@ -3,6 +3,32 @@
     <channel>
         <title>Treemux</title>
         <item>
+            <title>0.0.36</title>
+            <pubDate>Mon, 07 Dec 2026 14:25:37 +0800</pubDate>
+            <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.36/Treemux-0.0.36.dmg</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/BatchZero/Treemux/releases/tag/v0.0.36</sparkle:fullReleaseNotesLink>
+            <sparkle:informationalUpdate>
+                <sparkle:belowVersion>29</sparkle:belowVersion>
+            </sparkle:informationalUpdate>
+            <sparkle:version>36</sparkle:version>
+            <sparkle:shortVersionString>0.0.36</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Release 0.0.36
+
+- DMG: `Treemux-0.0.36.dmg`
+- Previous release: `v0.0.35`
+
+## Included Commits
+
+- `9e486d1` fix(activity): fix local/remote breathing indicators and full remote tunnel status sync
+- `ae39d12` fix(daemon): coalesce startup ensureConnected calls and preserve pending sessionID
+
+Full diff: https://github.com/BatchZero/Treemux/compare/v0.0.35...v0.0.36
+]]></description>
+            <enclosure url="https://github.com/BatchZero/Treemux/releases/download/v0.0.36/Treemux-0.0.36.app.zip" length="36029057" type="application/octet-stream" sparkle:edSignature="0Vn3UpqhaafyWiOTETSxSfoz8gS+LTFQ0PTyWIKaZy9/RIiBKHbOt/FkBO9FzcZvanx12B6J2kxP1e1zLepLCQ=="/>
+        </item>
+        <item>
             <title>0.0.35</title>
             <pubDate>Mon, 07 Dec 2026 13:37:19 +0800</pubDate>
             <link>https://github.com/BatchZero/Treemux/releases/download/v0.0.35/Treemux-0.0.35.dmg</link>
