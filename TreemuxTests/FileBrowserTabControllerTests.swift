@@ -417,34 +417,41 @@ final class FileBrowserTabControllerTests: XCTestCase {
 
     func testCancelledExpansionDoesNotApplyLateChildren() async {
         let mock = MockFileBrowserDataSource()
-        let directory = FileNode(
-            id: "/root/slow", name: "slow", path: "/root/slow",
+        let parent = FileNode(
+            id: "/root/parent", name: "parent", path: "/root/parent",
             kind: .directory, sizeBytes: nil, modifiedAt: nil
         )
-        mock.directoryListings["/root"] = [directory]
-        mock.directoryListings["/root/slow"] = []
+        let directory = FileNode(
+            id: "/root/parent/slow", name: "slow", path: "/root/parent/slow",
+            kind: .directory, sizeBytes: nil, modifiedAt: nil
+        )
+        mock.directoryListings["/root"] = [parent]
+        mock.directoryListings["/root/parent"] = [directory]
+        mock.directoryListings["/root/parent/slow"] = []
         let controller = FileBrowserTabController(
             initial: FileBrowserTabState(rootPath: "/root", rootKind: .project),
             dataSource: mock
         )
         await controller.refreshTree()
-        mock.directoryListings["/root/slow"] = [
-            FileNode(id: "/root/slow/late.txt", name: "late.txt",
-                     path: "/root/slow/late.txt", kind: .file,
+        // `/root/parent/slow` is depth 2, beyond `refreshTree()`'s depth-1 prefetch,
+        // so expanding it triggers an async `listDirectory` we can cancel mid-flight.
+        mock.directoryListings["/root/parent/slow"] = [
+            FileNode(id: "/root/parent/slow/late.txt", name: "late.txt",
+                     path: "/root/parent/slow/late.txt", kind: .file,
                      sizeBytes: 1, modifiedAt: nil)
         ]
-        let entered = mock.armListDirectoryGate(path: "/root/slow")
+        let entered = mock.armListDirectoryGate(path: "/root/parent/slow")
         let expansion = Task { @MainActor in
-            await controller.toggleExpand("/root/slow")
+            await controller.toggleExpand("/root/parent/slow")
         }
         for await _ in entered { break }
 
-        await controller.toggleExpand("/root/slow")
+        await controller.toggleExpand("/root/parent/slow")
         mock.releaseListDirectoryGate()
         await expansion.value
 
-        XCTAssertFalse(controller.expandedDirs.contains("/root/slow"))
-        XCTAssertEqual(controller.childrenByPath["/root/slow"], [])
+        XCTAssertFalse(controller.expandedDirs.contains("/root/parent/slow"))
+        XCTAssertNil(controller.childrenByPath["/root/parent/slow"])
     }
 
     func testSecondToggleCancelsInFlightExpansionTask() async {
@@ -476,16 +483,22 @@ final class FileBrowserTabControllerTests: XCTestCase {
 
     func testCollapseAfterExpansionPublishesBeforeOperationCleanupCollapsesDirectory() async {
         let mock = MockFileBrowserDataSource()
-        let directoryPath = "/root/fast"
+        let parentPath = "/root/parent"
+        let directoryPath = "/root/parent/fast"
+        let parent = FileNode(
+            id: parentPath, name: "parent", path: parentPath,
+            kind: .directory, sizeBytes: nil, modifiedAt: nil
+        )
         let directory = FileNode(
             id: directoryPath, name: "fast", path: directoryPath,
             kind: .directory, sizeBytes: nil, modifiedAt: nil
         )
         let child = FileNode(
-            id: "/root/fast/child.txt", name: "child.txt", path: "/root/fast/child.txt",
+            id: "/root/parent/fast/child.txt", name: "child.txt", path: "/root/parent/fast/child.txt",
             kind: .file, sizeBytes: 1, modifiedAt: nil
         )
-        mock.directoryListings["/root"] = [directory]
+        mock.directoryListings["/root"] = [parent]
+        mock.directoryListings[parentPath] = [directory]
         mock.directoryListings[directoryPath] = [child]
         let controller = FileBrowserTabController(
             initial: FileBrowserTabState(rootPath: "/root", rootKind: .project),
@@ -512,7 +525,39 @@ final class FileBrowserTabControllerTests: XCTestCase {
         await expansion.value
 
         XCTAssertFalse(controller.expandedDirs.contains(directoryPath))
-        XCTAssertNil(controller.childrenByPath[directoryPath])
+        XCTAssertFalse(controller.visibleRows().map(\.id).contains(child.path))
+    }
+
+    func testExpandingPrefetchedAndCollapsedDirectoryReusesCacheWithoutListDirectory() async {
+        let mock = MockFileBrowserDataSource()
+        let sub = FileNode(
+            id: "/root/sub", name: "sub", path: "/root/sub",
+            kind: .directory, sizeBytes: nil, modifiedAt: nil
+        )
+        let leaf = FileNode(
+            id: "/root/sub/leaf.txt", name: "leaf.txt", path: "/root/sub/leaf.txt",
+            kind: .file, sizeBytes: 4, modifiedAt: nil
+        )
+        mock.directoryListings["/root"] = [sub]
+        mock.directoryListings["/root/sub"] = [leaf]
+        let controller = FileBrowserTabController(
+            initial: FileBrowserTabState(rootPath: "/root", rootKind: .project),
+            dataSource: mock
+        )
+        await controller.refreshTree()
+        let callsAfterRefresh = mock.listDirectoryCalls.count
+
+        // Expand prefetched dir -> 0 additional listDirectory calls.
+        await controller.toggleExpand("/root/sub")
+        XCTAssertTrue(controller.expandedDirs.contains("/root/sub"))
+        XCTAssertEqual(mock.listDirectoryCalls.count, callsAfterRefresh)
+
+        // Collapse and re-expand -> still 0 additional listDirectory calls.
+        await controller.toggleExpand("/root/sub")
+        XCTAssertFalse(controller.expandedDirs.contains("/root/sub"))
+        await controller.toggleExpand("/root/sub")
+        XCTAssertTrue(controller.expandedDirs.contains("/root/sub"))
+        XCTAssertEqual(mock.listDirectoryCalls.count, callsAfterRefresh)
     }
 
     func testRefreshCancelsInFlightExpansionTask() async {

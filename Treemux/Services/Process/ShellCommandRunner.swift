@@ -1,5 +1,12 @@
 import Foundation
 
+/// Raw binary result of running a subprocess.
+struct RawCommandResult: Sendable {
+    let output: Data
+    let errorOutput: Data
+    let exitCode: Int32
+}
+
 /// Result of running a shell command, containing stdout, stderr, and exit code.
 struct CommandResult: Sendable {
     let output: String
@@ -24,6 +31,69 @@ enum ShellCommandError: Error, LocalizedError, Equatable {
 /// A utility for running shell commands as subprocesses.
 enum ShellCommandRunner {
 
+    /// Run an executable at the given path with optional arguments, working directory,
+    /// environment, stdin payload, and timeout, returning raw stdout/stderr bytes.
+    ///
+    /// stdout and stderr are drained while the child runs, and the result is
+    /// returned once the child has exited and both streams reached EOF.
+    static func runRaw(
+        _ command: String,
+        arguments: [String] = [],
+        workingDirectory: URL? = nil,
+        environment: [String: String]? = nil,
+        stdin: Data? = nil,
+        timeout: TimeInterval? = nil
+    ) async throws -> RawCommandResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command)
+        process.arguments = arguments
+
+        if let workingDirectory {
+            process.currentDirectoryURL = workingDirectory
+        }
+
+        if let environment {
+            var env = ProcessInfo.processInfo.environment
+            env.merge(environment) { _, new in new }
+            process.environment = env
+        }
+
+        return try await runRaw(process, stdin: stdin, timeout: timeout)
+    }
+
+    /// Run a pre-configured `Process` instance, draining stdout/stderr incrementally
+    /// and optionally writing `stdin` off the cooperative thread pool.
+    static func runRaw(
+        _ process: Process,
+        stdin: Data? = nil,
+        timeout: TimeInterval? = nil
+    ) async throws -> RawCommandResult {
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        let stdinPipe: Pipe?
+        if stdin != nil {
+            let pipe = Pipe()
+            process.standardInput = pipe
+            stdinPipe = pipe
+        } else {
+            stdinPipe = nil
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            ProcessRun(
+                process: process,
+                stdout: stdoutPipe.fileHandleForReading,
+                stderr: stderrPipe.fileHandleForReading,
+                stdinPipe: stdinPipe,
+                stdinData: stdin,
+                continuation: continuation
+            ).start(timeout: timeout)
+        }
+    }
+
     /// Run an executable at the given path with optional arguments, working directory, and environment.
     ///
     /// stdout and stderr are drained while the child runs, and the result is
@@ -40,35 +110,22 @@ enum ShellCommandRunner {
         arguments: [String] = [],
         workingDirectory: URL? = nil,
         environment: [String: String]? = nil,
+        stdin: Data? = nil,
         timeout: TimeInterval? = nil
     ) async throws -> CommandResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: command)
-        process.arguments = arguments
-
-        if let workingDirectory {
-            process.currentDirectoryURL = workingDirectory
-        }
-
-        if let environment {
-            var env = ProcessInfo.processInfo.environment
-            env.merge(environment) { _, new in new }
-            process.environment = env
-        }
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-
-        return try await withCheckedThrowingContinuation { continuation in
-            ProcessRun(
-                process: process,
-                stdout: stdoutPipe.fileHandleForReading,
-                stderr: stderrPipe.fileHandleForReading,
-                continuation: continuation
-            ).start(timeout: timeout)
-        }
+        let raw = try await runRaw(
+            command,
+            arguments: arguments,
+            workingDirectory: workingDirectory,
+            environment: environment,
+            stdin: stdin,
+            timeout: timeout
+        )
+        return CommandResult(
+            output: String(data: raw.output, encoding: .utf8) ?? "",
+            errorOutput: String(data: raw.errorOutput, encoding: .utf8) ?? "",
+            exitCode: raw.exitCode
+        )
     }
 
     /// Run a shell command string via /bin/sh -c.
@@ -87,10 +144,12 @@ enum ShellCommandRunner {
 /// drops the process, its output and the timeout as soon as it resolves.
 private final class ProcessRun: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<CommandResult, Error>?
+    private var continuation: CheckedContinuation<RawCommandResult, Error>?
     private var process: Process?
     private let stdoutHandle: FileHandle
     private let stderrHandle: FileHandle
+    private let stdinPipe: Pipe?
+    private let stdinData: Data?
     private var output = Data()
     private var errorOutput = Data()
     private var openStreams = 2
@@ -101,11 +160,15 @@ private final class ProcessRun: @unchecked Sendable {
         process: Process,
         stdout: FileHandle,
         stderr: FileHandle,
-        continuation: CheckedContinuation<CommandResult, Error>
+        stdinPipe: Pipe?,
+        stdinData: Data?,
+        continuation: CheckedContinuation<RawCommandResult, Error>
     ) {
         self.process = process
         self.stdoutHandle = stdout
         self.stderrHandle = stderr
+        self.stdinPipe = stdinPipe
+        self.stdinData = stdinData
         self.continuation = continuation
     }
 
@@ -141,6 +204,15 @@ private final class ProcessRun: @unchecked Sendable {
         } catch {
             fail(error, terminatingProcess: false)
             return
+        }
+
+        if let stdinData, let stdinPipe {
+            let writeHandle = stdinPipe.fileHandleForWriting
+            _ = fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? writeHandle.write(contentsOf: stdinData)
+                try? writeHandle.close()
+            }
         }
 
         // Armed only after launch: a timeout firing before `run()` would
@@ -192,9 +264,9 @@ private final class ProcessRun: @unchecked Sendable {
         output = Data()
         errorOutput = Data()
         lock.unlock()
-        continuation.resume(returning: CommandResult(
-            output: String(data: stdout, encoding: .utf8) ?? "",
-            errorOutput: String(data: stderr, encoding: .utf8) ?? "",
+        continuation.resume(returning: RawCommandResult(
+            output: stdout,
+            errorOutput: stderr,
             exitCode: exitCode
         ))
     }
@@ -219,7 +291,7 @@ private final class ProcessRun: @unchecked Sendable {
 
     /// Hands out the continuation once and releases what the run retained.
     /// Must be called with `lock` held.
-    private func takeContinuationLocked() -> CheckedContinuation<CommandResult, Error>? {
+    private func takeContinuationLocked() -> CheckedContinuation<RawCommandResult, Error>? {
         guard let continuation else { return nil }
         self.continuation = nil
         process = nil

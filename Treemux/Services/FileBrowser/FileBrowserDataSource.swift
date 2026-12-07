@@ -91,6 +91,8 @@ protocol FileBrowserDataSource: AnyObject {
     func writeTransferChunk(_ data: Data, to path: String, offset: Int64) async throws
     func replaceTransferItem(at path: String, withTemporaryItemAt temporaryPath: String) async throws
     func removeTransferItem(_ path: String) async throws
+    func openTransferReadSession(_ path: String, startingAt offset: Int64) async throws -> (any FileTransferReadSession)?
+    func openTransferWriteSession(_ path: String, startingAt offset: Int64) async throws -> (any FileTransferWriteSession)?
 }
 
 extension FileBrowserDataSource {
@@ -159,5 +161,13 @@ extension FileBrowserDataSource {
 
     func removeTransferItem(_ path: String) async throws {
         throw FileBrowserError.notWritable(path)
+    }
+
+    func openTransferReadSession(_ path: String, startingAt offset: Int64) async throws -> (any FileTransferReadSession)? {
+        nil
+    }
+
+    func openTransferWriteSession(_ path: String, startingAt offset: Int64) async throws -> (any FileTransferWriteSession)? {
+        nil
     }
 }

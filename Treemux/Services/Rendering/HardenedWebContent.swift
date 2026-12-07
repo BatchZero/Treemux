@@ -38,19 +38,29 @@ enum HardenedWebContent {
         injectIntoHead(workspaceCspMeta + workspaceBaseStyle, of: html)
     }
 
+    private static let headTagRegex = try! NSRegularExpression(pattern: "<head[^>]*>", options: [.caseInsensitive])
+    private static let htmlTagRegex = try! NSRegularExpression(pattern: "<html[^>]*>", options: [.caseInsensitive])
+    private static let doctypeRegex = try! NSRegularExpression(pattern: #"^\s*<!doctype[^>]*>"#, options: [.caseInsensitive])
+
+    private static func firstMatchRange(of regex: NSRegularExpression, in text: String) -> Range<String.Index>? {
+        let fullRange = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: fullRange) else { return nil }
+        return Range(match.range, in: text)
+    }
+
     private static func injectIntoHead(_ injection: String, of html: String) -> String {
         // Match <head> with optional attributes/whitespace (case-insensitive).
-        if let headRange = html.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+        if let headRange = firstMatchRange(of: headTagRegex, in: html) {
             let afterHead = headRange.upperBound
             return html[..<afterHead] + injection + html[afterHead...]
         }
         // Fall back: match <html> with optional attributes/whitespace.
-        if let htmlRange = html.range(of: "<html[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+        if let htmlRange = firstMatchRange(of: htmlTagRegex, in: html) {
             let afterHtml = htmlRange.upperBound
             return html[..<afterHtml] + "<head>\(injection)</head>" + html[afterHtml...]
         }
         // Preserve leading <!doctype ...> if present so standards mode is kept.
-        if let doctypeRange = html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+        if let doctypeRange = firstMatchRange(of: doctypeRegex, in: html) {
             let afterDoctype = doctypeRange.upperBound
             return html[..<afterDoctype] + "<head>\(injection)</head>" + html[afterDoctype...]
         }

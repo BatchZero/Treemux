@@ -208,6 +208,11 @@ final class BundledWebPreviewSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "treemux-assets"
     static let host = "webpreview"
 
+    /// Process-wide in-memory cache for bundled `WebPreview/` assets so
+    /// multi-block Markdown documents never re-read multi-MB JS/CSS/font
+    /// files synchronously from disk on `@MainActor`.
+    private static var assetCache: [String: (data: Data, mime: String)] = [:]
+
     /// Resolves the `WebPreview` resource folder from the app bundle.
     static var webPreviewDirectory: URL? {
         Bundle.main.resourceURL?.appendingPathComponent("WebPreview", isDirectory: true)
@@ -230,52 +235,36 @@ final class BundledWebPreviewSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        guard let data = try? Data(contentsOf: target) else {
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
+        let cacheKey = target.path
+        let asset: (data: Data, mime: String)
+        if let cached = Self.assetCache[cacheKey] {
+            asset = cached
+        } else {
+            guard let data = try? Data(contentsOf: target) else {
+                urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            let mime = HardenedWebContent.mimeType(forPath: target.path)
+            asset = (data, mime)
+            Self.assetCache[cacheKey] = asset
         }
 
-        let mime = HardenedWebContent.mimeType(forPath: target.path)
         let response = HTTPURLResponse(
             url: url,
             statusCode: 200,
             httpVersion: "HTTP/1.1",
             headerFields: [
-                "Content-Type": mime,
-                "Content-Length": "\(data.count)",
+                "Content-Type": asset.mime,
+                "Content-Length": "\(asset.data.count)",
                 "Cache-Control": "public, max-age=3600"
             ]
-        ) ?? URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil)
+        ) ?? URLResponse(url: url, mimeType: asset.mime, expectedContentLength: asset.data.count, textEncodingName: nil)
         urlSchemeTask.didReceive(response)
-        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didReceive(asset.data)
         urlSchemeTask.didFinish()
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
-}
-
-// MARK: - Scroll-forwarding WKWebView
-
-/// Passes vertical wheel scrolling through to the enclosing SwiftUI `ScrollView`
-/// so scrolling a long Markdown document never stalls over embedded Mermaid or
-/// KaTeX cards, while still allowing horizontal scrolling for wide diagrams.
-private final class ScrollPassThroughWebView: WKWebView {
-    var onAttachedToWindow: (() -> Void)?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil {
-            onAttachedToWindow?()
-        }
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
-            nextResponder?.scrollWheel(with: event)
-        } else {
-            super.scrollWheel(with: event)
-        }
-    }
 }
 
 // MARK: - NSViewRepresentable bridge
@@ -287,16 +276,12 @@ private struct MarkdownBlockWebContainer: NSViewRepresentable {
     let onHeightChanged: (CGFloat) -> Void
     let onError: (String) -> Void
 
-    @MainActor private static var cachedRuleList: WKContentRuleList?
-
     func makeCoordinator() -> Coordinator {
         Coordinator(onHeightChanged: onHeightChanged, onError: onError)
     }
 
     func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        let config = WebContentRuleListCache.makeConfiguration(allowsJavaScript: true)
         config.setURLSchemeHandler(
             BundledWebPreviewSchemeHandler(),
             forURLScheme: BundledWebPreviewSchemeHandler.scheme
@@ -306,7 +291,8 @@ private struct MarkdownBlockWebContainer: NSViewRepresentable {
         config.userContentController.add(bridge, name: Coordinator.messageHandlerName)
         context.coordinator.controller = config.userContentController
 
-        let webView = ScrollPassThroughWebView(frame: .zero, configuration: config)
+        let webView = WindowAwareWebView(frame: .zero, configuration: config)
+        webView.passesVerticalScrollToNextResponder = true
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
 
@@ -317,21 +303,7 @@ private struct MarkdownBlockWebContainer: NSViewRepresentable {
             coordinator?.loadPendingIfReady()
         }
 
-        if let cached = Self.cachedRuleList {
-            config.userContentController.add(cached)
-            coordinator.ruleListReady = true
-            coordinator.loadPendingIfReady()
-            return webView
-        }
-
-        WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "treemux-block-egress-block-v2",
-            encodedContentRuleList: HardenedWebContent.workspaceEgressBlockRuleListJSON
-        ) { [weak webView, weak coordinator] list, _ in
-            if let list {
-                Self.cachedRuleList = list
-                webView?.configuration.userContentController.add(list)
-            }
+        WebContentRuleListCache.attach(policy: .workspaceEgress, to: webView) { [weak coordinator] in
             coordinator?.ruleListReady = true
             coordinator?.loadPendingIfReady()
         }

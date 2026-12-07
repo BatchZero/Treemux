@@ -81,11 +81,9 @@ final class RemoteFileBrowserDataSource: FileBrowserDataSource {
 
     func listDirectory(_ path: String) async throws -> [FileNode] {
         try await ensureConnected()
+        // `SFTPService.listAllEntries` already sorts directories-first, case-insensitively.
         let rich = try await service.listAllEntries(at: path)
-        return rich.map(Self.node(from:)).sorted { a, b in
-            if a.isDirectory != b.isDirectory { return a.isDirectory }
-            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-        }
+        return rich.map(Self.node(from:))
     }
 
     func canonicalDirectoryIdentity(_ path: String) async throws -> String {
@@ -166,22 +164,23 @@ final class RemoteFileBrowserDataSource: FileBrowserDataSource {
                 )
             }
             if stat.isSymlink {
-                let parent = (path as NSString).deletingLastPathComponent
-                if let node = try await listDirectory(parent).first(where: { $0.path == path }) {
-                    if node.isExpandableDirectory {
+                do {
+                    let targetStat = try await service.transferTargetStat(path)
+                    if targetStat.isDirectory {
                         return FileTransferMetadata(
                             kind: .directory,
                             sizeBytes: 0,
                             canonicalIdentity: try await service.canonicalDirectoryIdentity(path)
                         )
                     }
-                    if node.symlinkTargetResolution == .file {
-                        let targetStat = try await service.transferTargetStat(path)
-                        return Self.transferFileMetadata(
-                            stat: stat,
-                            resolvedTargetStat: targetStat
-                        )
-                    }
+                    return Self.transferFileMetadata(
+                        stat: stat,
+                        resolvedTargetStat: targetStat
+                    )
+                } catch SFTPServiceError.notFound {
+                    // Broken symlink: fall through with link's own metadata.
+                } catch SFTPError.errorStatus(let status) where status.errorCode == .noSuchFile {
+                    // Broken symlink on Citadel SFTP: fall through with link's own metadata.
                 }
             }
             return Self.transferFileMetadata(stat: stat, resolvedTargetStat: nil)
@@ -226,6 +225,16 @@ final class RemoteFileBrowserDataSource: FileBrowserDataSource {
     func removeTransferItem(_ path: String) async throws {
         try await ensureConnected()
         try await service.removeTransferItem(at: path)
+    }
+
+    func openTransferReadSession(_ path: String, startingAt offset: Int64) async throws -> (any FileTransferReadSession)? {
+        try await ensureConnected()
+        return try await service.openTransferReadSession(at: path, startingAt: offset)
+    }
+
+    func openTransferWriteSession(_ path: String, startingAt offset: Int64) async throws -> (any FileTransferWriteSession)? {
+        try await ensureConnected()
+        return try await service.openTransferWriteSession(at: path, startingAt: offset)
     }
 
     func downloadForQuickLook(_ path: String, progress: @escaping (Double) -> Void) async throws -> URL {

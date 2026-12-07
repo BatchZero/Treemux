@@ -792,7 +792,6 @@ struct RenderedMarkdownView: View {
                         MarkdownFrontmatterCard(entries: parsed.processed.frontmatter)
                     }
                     Markdown(parsed.content)
-                        .id(scrollSync?.documentRevision ?? 0)
                         .markdownImageProvider(imageProvider)
                         .markdownInlineImageProvider(inlineImageProvider)
                         .markdownCodeSyntaxHighlighter(codeHighlighter)

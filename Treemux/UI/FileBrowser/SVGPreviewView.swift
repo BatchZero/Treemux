@@ -119,20 +119,34 @@ private extension CGFloat {
 /// Strictly static WKWebView for untrusted SVG markup: JS disabled, all network
 /// egress blocked, strict CSP, and theme-matched checkerboard background.
 private struct SVGStaticWebView: NSViewRepresentable {
+    struct RenderKey: Equatable {
+        let svg: String
+        let zoomScale: CGFloat
+        let isFitMode: Bool
+        let checkerLightHex: String
+        let checkerDarkHex: String
+    }
+
     let svg: String
     let zoomScale: CGFloat
     let isFitMode: Bool
     let checkerLightHex: String
     let checkerDarkHex: String
 
-    @MainActor private static var cachedRuleList: WKContentRuleList?
+    private var renderKey: RenderKey {
+        RenderKey(
+            svg: svg,
+            zoomScale: zoomScale,
+            isFitMode: isFitMode,
+            checkerLightHex: checkerLightHex,
+            checkerDarkHex: checkerDarkHex
+        )
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let config = WebContentRuleListCache.makeConfiguration(allowsJavaScript: false)
 
         let webView = WindowAwareWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -140,26 +154,12 @@ private struct SVGStaticWebView: NSViewRepresentable {
 
         let coordinator = context.coordinator
         coordinator.webView = webView
-        coordinator.pendingHTML = wrappedHTML()
+        coordinator.pendingRender = (renderKey, wrappedHTML())
         webView.onAttachedToWindow = { [weak coordinator] in
             coordinator?.loadPendingIfReady()
         }
 
-        if let cached = Self.cachedRuleList {
-            webView.configuration.userContentController.add(cached)
-            coordinator.ruleListReady = true
-            coordinator.loadPendingIfReady()
-            return webView
-        }
-
-        WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "treemux-svg-egress-block",
-            encodedContentRuleList: HardenedWebContent.egressBlockRuleListJSON
-        ) { [weak webView, weak coordinator] list, _ in
-            if let list {
-                Self.cachedRuleList = list
-                webView?.configuration.userContentController.add(list)
-            }
+        WebContentRuleListCache.attach(policy: .strictStatic, to: webView) { [weak coordinator] in
             coordinator?.ruleListReady = true
             coordinator?.loadPendingIfReady()
         }
@@ -168,7 +168,10 @@ private struct SVGStaticWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.pendingHTML = wrappedHTML()
+        let key = renderKey
+        if context.coordinator.lastLoadedKey != key && context.coordinator.pendingRender?.key != key {
+            context.coordinator.pendingRender = (key, wrappedHTML())
+        }
         context.coordinator.loadPendingIfReady()
     }
 
@@ -219,19 +222,19 @@ private struct SVGStaticWebView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         weak var webView: WKWebView?
         var ruleListReady = false
-        var pendingHTML: String?
-        var lastLoadedHTML: String?
+        var pendingRender: (key: RenderKey, html: String)?
+        var lastLoadedKey: RenderKey?
 
         func loadPendingIfReady() {
             guard ruleListReady,
                   let webView,
                   webView.window != nil,
-                  let html = pendingHTML,
-                  lastLoadedHTML != html else {
+                  let render = pendingRender,
+                  lastLoadedKey != render.key else {
                 return
             }
-            lastLoadedHTML = html
-            webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
+            lastLoadedKey = render.key
+            webView.loadHTMLString(render.html, baseURL: URL(string: "about:blank"))
         }
 
         func webView(
@@ -248,7 +251,7 @@ private struct SVGStaticWebView: NSViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            lastLoadedHTML = nil
+            lastLoadedKey = nil
             loadPendingIfReady()
         }
     }

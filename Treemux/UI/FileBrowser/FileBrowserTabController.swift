@@ -74,13 +74,23 @@ final class FileBrowserTabController {
     /// Test seam: awaiting this task guarantees the last toggle has been applied.
     @ObservationIgnored private(set) var pendingHiddenFilterTask: Task<Void, Never>?
     private(set) var subTabs: [SubTabRuntime] = [] {
-        didSet { visibleRowsCache = nil }
+        didSet { syncSelectedFilePath() }
     }
     private(set) var activeSubTabID: UUID? {
         didSet {
             if oldValue != activeSubTabID {
-                visibleRowsCache = nil
+                syncSelectedFilePath()
                 syncActiveFileWatcher()
+            }
+        }
+    }
+    /// Observed path of the active sub-tab. Decoupled from `subTabs` so buffer
+    /// edits (dirty flips) and view-mode switches do not invalidate
+    /// `visibleRowsCache` or re-diff `FileTreePanelView`.
+    private(set) var selectedFilePath: String? {
+        didSet {
+            if oldValue != selectedFilePath {
+                visibleRowsCache = nil
             }
         }
     }
@@ -252,6 +262,7 @@ final class FileBrowserTabController {
                           viewMode: $0.viewMode)
         }
         self.activeSubTabID = state.activeSubTabID ?? self.subTabs.first?.id
+        self.selectedFilePath = self.subTabs.first(where: { $0.id == self.activeSubTabID })?.path
     }
 
     func snapshot() -> FileBrowserTabState {
@@ -286,8 +297,12 @@ final class FileBrowserTabController {
     /// computed-property approach is sufficient.
     var openFile: OpenFileState { activeSubTab?.openFile ?? .empty }
 
-    /// Backward-compat read for the file-tree row's "selected" highlight.
-    var selectedFilePath: String? { activeSubTab?.path }
+    private func syncSelectedFilePath() {
+        let next = activeSubTab?.path
+        if selectedFilePath != next {
+            selectedFilePath = next
+        }
+    }
 
     /// All sub-tabs whose buffer is currently dirty. Stage F1 will use this to
     /// drive the "X files have unsaved changes" sheet on outer-tab close.
@@ -485,14 +500,25 @@ final class FileBrowserTabController {
         if expandedDirs.contains(path) {
             expansionTokens[path] = nil
             expandedDirs.remove(path)
-            rawChildrenByPath[path] = nil
-            childrenByPath[path] = nil
         } else if let operation = expansionOperationsByPath[path] {
             operation.task.cancel()
             expansionOperationsByPath[path] = nil
             expansionTokens[path] = nil
             loadingPaths.remove(path)
             return
+        } else if let cached = rawChildrenByPath[path], node(at: path)?.isSymlink != true {
+            // Instant 0ms expansion from prefetched or previously-loaded cache.
+            if childrenByPath[path] == nil {
+                childrenByPath[path] = filtered(cached)
+            }
+            expandedDirs.insert(path)
+            symlinkErrorsByPath[path] = nil
+            schedulePrefetchIfNeeded(
+                for: path,
+                children: cached,
+                generation: treeLoadGeneration,
+                token: nil
+            )
         } else {
             let token = UUID()
             let generation = treeLoadGeneration
@@ -524,18 +550,25 @@ final class FileBrowserTabController {
             guard expansionTokens[path] == token,
                   treeLoadGeneration == generation else { return }
             try Task.checkCancellation()
-            let kids = try await dataSource.listDirectory(path)
-            try Task.checkCancellation()
-            guard expansionTokens[path] == token,
-                  treeLoadGeneration == generation else { return }
-            rawChildrenByPath[path] = kids
+            let kids: [FileNode]
+            if let cached = rawChildrenByPath[path] {
+                kids = cached
+            } else {
+                kids = try await dataSource.listDirectory(path)
+                try Task.checkCancellation()
+                guard expansionTokens[path] == token,
+                      treeLoadGeneration == generation else { return }
+                rawChildrenByPath[path] = kids
+            }
             childrenByPath[path] = filtered(kids)
             expandedDirs.insert(path)
             symlinkErrorsByPath[path] = nil
-            Task { [weak self] in
-                await self?.prefetchChildren(
-                    of: path, generation: generation, expansionToken: token)
-            }
+            schedulePrefetchIfNeeded(
+                for: path,
+                children: kids,
+                generation: generation,
+                token: token
+            )
         } catch is CancellationError {
             return
         } catch {
@@ -543,6 +576,22 @@ final class FileBrowserTabController {
                   treeLoadGeneration == generation else { return }
             // Leave collapsed on error; surface via loadError so the UI banner can show.
             loadError = mapError(error)
+        }
+    }
+
+    private func schedulePrefetchIfNeeded(
+        for path: String,
+        children: [FileNode],
+        generation: Int,
+        token: UUID?
+    ) {
+        let needsGrandchildren = children.contains {
+            $0.isExpandableDirectory && rawChildrenByPath[$0.path] == nil
+        }
+        guard needsGrandchildren else { return }
+        Task { [weak self] in
+            await self?.prefetchChildren(
+                of: path, generation: generation, expansionToken: token)
         }
     }
 
@@ -1001,8 +1050,7 @@ final class FileBrowserTabController {
         _ = expandedDirs
         _ = truncatedDirs
         _ = fileStatusByPath
-        _ = activeSubTabID
-        _ = subTabs
+        _ = selectedFilePath
         _ = showsHiddenFiles
         _ = newEntryDraft
         _ = searchQuery

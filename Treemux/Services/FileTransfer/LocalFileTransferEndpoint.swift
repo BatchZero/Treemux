@@ -26,14 +26,17 @@ actor LocalFileTransferEndpoint: FileTransferEndpoint {
             includingPropertiesForKeys: [.isDirectoryKey],
             options: []
         )
-        let sorted = try urls.sorted { lhs, rhs in
-            let lhsDirectory = try lhs.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-            let rhsDirectory = try rhs.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-            if lhsDirectory != rhsDirectory { return lhsDirectory }
-            return lhs.lastPathComponent.localizedCaseInsensitiveCompare(rhs.lastPathComponent) == .orderedAscending
+        // Pre-fetch directory flags once before sorting (O(N) instead of O(N log N)).
+        let annotated: [(url: URL, isDirectory: Bool)] = try urls.map { url in
+            let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+            return (url, isDirectory)
+        }
+        let sorted = annotated.sorted { lhs, rhs in
+            if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+            return lhs.url.lastPathComponent.localizedCaseInsensitiveCompare(rhs.url.lastPathComponent) == .orderedAscending
         }
         let parent = URL(fileURLWithPath: path)
-        return sorted.map { parent.appendingPathComponent($0.lastPathComponent).path }
+        return sorted.map { parent.appendingPathComponent($0.url.lastPathComponent).path }
     }
 
     func readChunk(at path: String, offset: Int64, length: Int) async throws -> Data {
@@ -41,6 +44,17 @@ actor LocalFileTransferEndpoint: FileTransferEndpoint {
         defer { try? handle.close() }
         try handle.seek(toOffset: UInt64(offset))
         return try handle.read(upToCount: length) ?? Data()
+    }
+
+    func openReadSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferReadSession {
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+            return LocalTransferReadSession(handle: handle)
+        } catch {
+            try? handle.close()
+            throw error
+        }
     }
 
     func createDirectory(at path: String) async throws {
@@ -58,6 +72,17 @@ actor LocalFileTransferEndpoint: FileTransferEndpoint {
         try handle.write(contentsOf: data)
     }
 
+    func openWriteSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferWriteSession {
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+            return LocalTransferWriteSession(handle: handle)
+        } catch {
+            try? handle.close()
+            throw error
+        }
+    }
+
     func replaceItem(at path: String, withTemporaryItemAt temporaryPath: String) async throws {
         let destinationURL = URL(fileURLWithPath: path)
         let temporaryURL = URL(fileURLWithPath: temporaryPath)
@@ -71,5 +96,60 @@ actor LocalFileTransferEndpoint: FileTransferEndpoint {
     func removeItem(at path: String) async throws {
         guard fileManager.fileExists(atPath: path) else { return }
         try fileManager.removeItem(atPath: path)
+    }
+}
+
+private actor LocalTransferReadSession: FileTransferReadSession {
+    private var handle: FileHandle?
+
+    init(handle: FileHandle) {
+        self.handle = handle
+    }
+
+    func readNext(maxLength: Int) async throws -> Data {
+        guard let handle else { return Data() }
+        return try handle.read(upToCount: maxLength) ?? Data()
+    }
+
+    func close() async {
+        if let handle {
+            self.handle = nil
+            try? handle.close()
+        }
+    }
+
+    deinit {
+        try? handle?.close()
+    }
+}
+
+private actor LocalTransferWriteSession: FileTransferWriteSession {
+    private var handle: FileHandle?
+
+    init(handle: FileHandle) {
+        self.handle = handle
+    }
+
+    func write(_ data: Data) async throws {
+        guard let handle else { throw CocoaError(.fileWriteUnknown) }
+        try handle.write(contentsOf: data)
+    }
+
+    func finish() async throws {
+        if let handle {
+            self.handle = nil
+            try handle.close()
+        }
+    }
+
+    func abort() async {
+        if let handle {
+            self.handle = nil
+            try? handle.close()
+        }
+    }
+
+    deinit {
+        try? handle?.close()
     }
 }

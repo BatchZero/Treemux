@@ -16,6 +16,29 @@ struct FileTransferMetadata: Sendable, Equatable {
     let canonicalIdentity: String?
 }
 
+/// Streaming read handle kept open for the duration of one file transfer
+/// (avoiding per-chunk file open/close or per-chunk SSH subprocess spawns).
+protocol FileTransferReadSession: Sendable {
+    func readNext(maxLength: Int) async throws -> Data
+    func close() async
+}
+
+/// Streaming write handle kept open for the duration of one file transfer.
+protocol FileTransferWriteSession: Sendable {
+    /// Whether every `write(_:)` call commits synchronously at the tracked
+    /// offset (true for local `FileHandle`, Citadel `SFTPFile`, and chunked
+    /// endpoints; false for asynchronously buffered SSH stdin pipes, which
+    /// rewind to offset 0 on mid-stream retry).
+    var supportsIncrementalResume: Bool { get }
+    func write(_ data: Data) async throws
+    func finish() async throws
+    func abort() async
+}
+
+extension FileTransferWriteSession {
+    var supportsIncrementalResume: Bool { true }
+}
+
 protocol FileTransferEndpoint: Sendable {
     func metadata(at path: String) async throws -> FileTransferMetadata?
     func children(at path: String) async throws -> [String]
@@ -25,6 +48,59 @@ protocol FileTransferEndpoint: Sendable {
     func writeChunk(_ data: Data, to path: String, offset: Int64) async throws
     func replaceItem(at path: String, withTemporaryItemAt temporaryPath: String) async throws
     func removeItem(at path: String) async throws
+
+    func openReadSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferReadSession
+    func openWriteSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferWriteSession
+}
+
+extension FileTransferEndpoint {
+    func openReadSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferReadSession {
+        ChunkedTransferReadSession(endpoint: self, path: path, offset: offset)
+    }
+
+    func openWriteSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferWriteSession {
+        ChunkedTransferWriteSession(endpoint: self, path: path, offset: offset)
+    }
+}
+
+actor ChunkedTransferReadSession: FileTransferReadSession {
+    private let endpoint: any FileTransferEndpoint
+    private let path: String
+    private var offset: Int64
+
+    init(endpoint: any FileTransferEndpoint, path: String, offset: Int64) {
+        self.endpoint = endpoint
+        self.path = path
+        self.offset = offset
+    }
+
+    func readNext(maxLength: Int) async throws -> Data {
+        let data = try await endpoint.readChunk(at: path, offset: offset, length: maxLength)
+        offset += Int64(data.count)
+        return data
+    }
+
+    func close() async {}
+}
+
+actor ChunkedTransferWriteSession: FileTransferWriteSession {
+    private let endpoint: any FileTransferEndpoint
+    private let path: String
+    private var offset: Int64
+
+    init(endpoint: any FileTransferEndpoint, path: String, offset: Int64) {
+        self.endpoint = endpoint
+        self.path = path
+        self.offset = offset
+    }
+
+    func write(_ data: Data) async throws {
+        try await endpoint.writeChunk(data, to: path, offset: offset)
+        offset += Int64(data.count)
+    }
+
+    func finish() async throws {}
+    func abort() async {}
 }
 
 enum FileTransferEndpointError: LocalizedError, Sendable, Equatable {

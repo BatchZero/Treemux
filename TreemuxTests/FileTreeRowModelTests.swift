@@ -123,12 +123,16 @@ final class FileTreeRowModelTests: XCTestCase {
         XCTAssertTrue(rows.map(\.id).contains(root + "/sub/b.txt"))
     }
 
-    /// `updateBuffer` mutates `subTabs` (the `dirty` flip), which feeds
-    /// `selectedFilePath` via `activeSubTab`. That must also invalidate.
+    /// Editing the active sub-tab's buffer (`dirty` flip) must NOT invalidate
+    /// `visibleRowsCache`, because `FileTreeRowModel` only depends on
+    /// `selectedFilePath`. Repurposing the preview sub-tab to a different file
+    /// (changing `selectedFilePath` without changing `activeSubTabID`) MUST
+    /// still invalidate.
     func testVisibleRowsCacheInvalidatesOnSubTabsChange() async throws {
         let root = try makeTempTree()
         let c = makeController(root: root)
         await c.loadRoot()
+        await c.toggleExpand(root + "/sub")
         await c.openInTree(root + "/a.txt")
         _ = c.visibleRows() // prime the cache
         let countBefore = c.visibleRowsComputeCount
@@ -139,8 +143,15 @@ final class FileTreeRowModelTests: XCTestCase {
         }
         c.updateBuffer(content: "hello", forSubTab: activeID)
         _ = c.visibleRows()
+        XCTAssertEqual(c.visibleRowsComputeCount, countBefore,
+                       "buffer edit / dirty flip should not invalidate visibleRowsCache")
 
+        // Now open a different file in the preview tab (changes selectedFilePath).
+        await c.openInTree(root + "/sub/b.txt")
+        let rows = c.visibleRows()
         XCTAssertEqual(c.visibleRowsComputeCount, countBefore + 1)
+        XCTAssertEqual(rows.first(where: { $0.id == root + "/sub/b.txt" })?.isSelected, true)
+        XCTAssertEqual(rows.first(where: { $0.id == root + "/a.txt" })?.isSelected, false)
     }
 
     /// `activateSubTab(_:)` flips `activeSubTabID`, which feeds `selectedFilePath`

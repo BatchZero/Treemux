@@ -156,12 +156,15 @@ final class FileTransferCoordinator {
                 return
             }
 
+            var destinationExistsAsDirectory = false
             if let destinationMetadata = try await performWithRetry({
                 try await destination.metadata(at: destinationPath)
             }) {
                 let mergesDirectories = sourceMetadata.kind == .directory
                     && destinationMetadata.kind == .directory
-                if !mergesDirectories {
+                if mergesDirectories {
+                    destinationExistsAsDirectory = true
+                } else {
                     let decision = await requestConflict(
                         sourcePath: sourcePath,
                         destinationPath: destinationPath,
@@ -196,9 +199,7 @@ final class FileTransferCoordinator {
                     sizeBytes: sourceMetadata.sizeBytes
                 ))
             case .directory:
-                if try await performWithRetry({
-                    try await destination.metadata(at: destinationPath)
-                }) == nil {
+                if !destinationExistsAsDirectory {
                     try await performRecoverableMutation(
                         operation: { try await destination.createDirectory(at: destinationPath) },
                         committed: {
@@ -303,22 +304,54 @@ final class FileTransferCoordinator {
             var offset: Int64 = 0
             while offset < sizeBytes {
                 guard !cancellationRequested else { throw TransferControl.cancelled }
-                let requestedLength = min(chunkSize, Int(sizeBytes - offset))
-                let data = try await performWithRetry {
-                    try await source.readChunk(
-                        at: sourcePath,
-                        offset: offset,
-                        length: requestedLength
-                    )
+                let attemptStartOffset = offset
+                let readSession = try await performWithRetry {
+                    try await source.openReadSession(at: sourcePath, startingAt: offset)
                 }
-                guard !data.isEmpty else {
-                    throw CocoaError(.fileReadUnknown)
+                let writeSession: any FileTransferWriteSession
+                do {
+                    writeSession = try await performWithRetry {
+                        try await destination.openWriteSession(at: temporaryPath, startingAt: offset)
+                    }
+                } catch {
+                    await readSession.close()
+                    throw error
                 }
-                try await performWithRetry {
-                    try await destination.writeChunk(data, to: temporaryPath, offset: offset)
+
+                var shouldRetryFromLoop = false
+                do {
+                    while offset < sizeBytes {
+                        guard !cancellationRequested else { throw TransferControl.cancelled }
+                        let requestedLength = min(chunkSize, Int(sizeBytes - offset))
+                        let data = try await readSession.readNext(maxLength: requestedLength)
+                        guard !data.isEmpty else {
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                        try await writeSession.write(data)
+                        offset += Int64(data.count)
+                        summary.completedBytes += Int64(data.count)
+                    }
+                    guard !cancellationRequested else { throw TransferControl.cancelled }
+                    try await writeSession.finish()
+                    await readSession.close()
+                } catch FileTransferEndpointError.retryable(let message) {
+                    await readSession.close()
+                    await writeSession.abort()
+                    if !writeSession.supportsIncrementalResume {
+                        let writtenThisAttempt = offset - attemptStartOffset
+                        summary.completedBytes -= writtenThisAttempt
+                        offset = attemptStartOffset
+                    }
+                    let shouldRetry = await waitForRetry(message: message)
+                    guard shouldRetry else { throw TransferControl.cancelled }
+                    shouldRetryFromLoop = true
+                } catch {
+                    await readSession.close()
+                    await writeSession.abort()
+                    throw error
                 }
-                offset += Int64(data.count)
-                summary.completedBytes += Int64(data.count)
+
+                if shouldRetryFromLoop { continue }
             }
             guard !cancellationRequested else { throw TransferControl.cancelled }
             try await performRecoverableMutation(

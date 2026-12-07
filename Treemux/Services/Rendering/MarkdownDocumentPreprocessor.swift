@@ -55,6 +55,10 @@ struct ProcessedMarkdownDocument: Equatable {
 /// - Parses GitHub-style blockquote alerts (`> [!NOTE]`, `> [!WARNING]`, etc.).
 enum MarkdownDocumentPreprocessor {
     private static let maxFrontmatterLines = 120
+    private static let alertHeaderRegex = try! NSRegularExpression(
+        pattern: #"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$"#,
+        options: [.caseInsensitive]
+    )
 
     static func process(_ source: String) -> ProcessedMarkdownDocument {
         // Normalize CRLF/CR to LF for deterministic line processing.
@@ -146,6 +150,9 @@ enum MarkdownDocumentPreprocessor {
         var activeFenceLength = 0
         var inMathBlock = false
         var mathFencePrefix = ""
+        // Once a forward scan proves no remaining `$$` delimiter exists, skip
+        // future lookaheads so documents with unclosed `$$` stay strictly O(L).
+        var noMoreClosingMath = false
 
         var i = 0
         while i < lines.count {
@@ -194,10 +201,14 @@ enum MarkdownDocumentPreprocessor {
                 let indent = leadingWhitespace(of: line)
                 if !inMathBlock {
                     // Only open if a matching closing `$$` exists later in the document.
-                    if hasClosingMathDelimiter(in: lines, startingAt: i + 1) {
-                        inMathBlock = true
-                        mathFencePrefix = indent
-                        lines[i] = "\(indent)```math"
+                    if !noMoreClosingMath {
+                        if hasClosingMathDelimiter(in: lines, startingAt: i + 1) {
+                            inMathBlock = true
+                            mathFencePrefix = indent
+                            lines[i] = "\(indent)```math"
+                        } else {
+                            noMoreClosingMath = true
+                        }
                     }
                 } else {
                     inMathBlock = false
@@ -270,9 +281,7 @@ enum MarkdownDocumentPreprocessor {
             .replacingOccurrences(of: "\\[", with: "[")
             .replacingOccurrences(of: "\\]", with: "]")
 
-        let pattern = #"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = regex.firstMatch(
+        guard let match = alertHeaderRegex.firstMatch(
                 in: normalizedFirst,
                 range: NSRange(normalizedFirst.startIndex..., in: normalizedFirst)
               ),

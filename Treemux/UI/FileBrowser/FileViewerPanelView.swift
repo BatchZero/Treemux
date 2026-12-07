@@ -37,21 +37,50 @@ struct FileViewerPanelView: View {
         if controller.subTabs.isEmpty {
             EmptyViewerState(rootPath: controller.rootPath)
         } else {
+            let activeID = controller.activeSubTabID
+            let externalBanners = controller.externalChangeBannerByTab
+            let rootPath = controller.rootPath
             ZStack {
                 ForEach(controller.subTabs) { subTab in
-                    subTabContent(subTab)
-                        .opacity(subTab.id == controller.activeSubTabID ? 1 : 0)
-                        .allowsHitTesting(subTab.id == controller.activeSubTabID)
+                    let isActive = subTab.id == activeID
+                    SubTabViewerSlot(
+                        subTab: subTab,
+                        isActive: isActive,
+                        hasExternalChangeBanner: externalBanners.contains(subTab.id),
+                        rootPath: rootPath,
+                        controller: controller
+                    )
+                    .equatable()
+                    .opacity(isActive ? 1 : 0)
+                    .allowsHitTesting(isActive)
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func subTabContent(_ subTab: SubTabRuntime) -> some View {
+/// Equatable wrapper around a single sub-tab's viewer so edits or view-mode
+/// switches in the active sub-tab never re-evaluate inactive sub-tabs' editors
+/// or WebViews inside the `ZStack`.
+private struct SubTabViewerSlot: View, Equatable {
+    let subTab: SubTabRuntime
+    let isActive: Bool
+    let hasExternalChangeBanner: Bool
+    let rootPath: String
+    let controller: FileBrowserTabController
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.subTab == rhs.subTab
+            && lhs.isActive == rhs.isActive
+            && lhs.hasExternalChangeBanner == rhs.hasExternalChangeBanner
+            && lhs.rootPath == rhs.rootPath
+            && lhs.controller === rhs.controller
+    }
+
+    var body: some View {
         switch subTab.openFile {
         case .empty:
-            EmptyViewerState(rootPath: controller.rootPath)
+            EmptyViewerState(rootPath: rootPath)
         case .loadingMeta(let p), .loadingContent(let p):
             LoadingViewerState(path: p)
         case .confirmingLargeFile(let path, let size):
@@ -60,7 +89,7 @@ struct FileViewerPanelView: View {
                                  onCancel: { controller.cancelLargeFileLoad() })
         case .text(let path, let content, let encoding, let dirty):
             VStack(spacing: 0) {
-                if controller.externalChangeBannerByTab.contains(subTab.id) {
+                if hasExternalChangeBanner {
                     TreemuxInlineBanner(
                         severity: .info,
                         message: "This file changed on disk."

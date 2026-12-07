@@ -13,9 +13,11 @@ import CodeEditTextView
 /// supported capture slots styled by the Markdown-specific editor theme.
 final class MarkdownHighlightProvider: HighlightProviding {
     /// Cached sorted tokens from the latest scan so repeated viewport queries
-    /// during scrolling resolve in O(log T + K) instead of re-scanning the
-    /// entire document synchronously on every frame.
-    private var cachedSource: String?
+    /// during scrolling resolve in O(log T + K) without bridging `textView.string`
+    /// or comparing full document text on every frame.
+    private var hasCachedTokens = false
+    private var cachedTextViewID: ObjectIdentifier?
+    private var cachedUTF16Length: Int = -1
     private var cachedTokens: [MarkdownHighlightScanner.Token] = []
     private var cachedTokenMaxEndPrefix: [Int] = []
 
@@ -46,7 +48,7 @@ final class MarkdownHighlightProvider: HighlightProviding {
         invalidateCache()
         // Fence edits can change the meaning of every later line, so invalidate
         // from the edit point through the current end of the document.
-        let length = (textView.string as NSString).length
+        let length = textView.textStorage?.length ?? (textView.string as NSString).length
         let start = min(range.location, length)
         completion(.success(IndexSet(integersIn: start..<length)))
     }
@@ -56,8 +58,7 @@ final class MarkdownHighlightProvider: HighlightProviding {
         range: NSRange,
         completion: @escaping @MainActor (Result<[HighlightRange], Error>) -> Void
     ) {
-        let source = textView.string
-        let tokens = resolvedTokens(for: source)
+        let tokens = resolvedTokens(for: textView)
         guard !tokens.isEmpty, range.length > 0 else {
             completion(.success([]))
             return
@@ -95,15 +96,23 @@ final class MarkdownHighlightProvider: HighlightProviding {
     }
 
     private func invalidateCache() {
-        cachedSource = nil
+        hasCachedTokens = false
+        cachedTextViewID = nil
+        cachedUTF16Length = -1
         cachedTokens.removeAll(keepingCapacity: true)
         cachedTokenMaxEndPrefix.removeAll(keepingCapacity: true)
     }
 
-    private func resolvedTokens(for source: String) -> [MarkdownHighlightScanner.Token] {
-        if let cachedSource, cachedSource == source {
+    private func resolvedTokens(for textView: TextView) -> [MarkdownHighlightScanner.Token] {
+        let viewID = ObjectIdentifier(textView)
+        let currentLength = textView.textStorage?.length ?? -1
+        if hasCachedTokens,
+           cachedTextViewID == viewID,
+           currentLength >= 0,
+           cachedUTF16Length == currentLength {
             return cachedTokens
         }
+        let source = textView.string
         let tokens = MarkdownHighlightScanner.scan(source)
         var maxEnds: [Int] = []
         maxEnds.reserveCapacity(tokens.count)
@@ -113,7 +122,9 @@ final class MarkdownHighlightProvider: HighlightProviding {
             if end > runningMax { runningMax = end }
             maxEnds.append(runningMax)
         }
-        cachedSource = source
+        hasCachedTokens = true
+        cachedTextViewID = viewID
+        cachedUTF16Length = currentLength >= 0 ? currentLength : (source as NSString).length
         cachedTokens = tokens
         cachedTokenMaxEndPrefix = maxEnds
         return tokens

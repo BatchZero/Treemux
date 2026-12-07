@@ -42,23 +42,105 @@ final class FileBrowserTransferEndpoint: @unchecked Sendable, FileTransferEndpoi
         try await perform { try await dataSource.removeTransferItem(path) }
     }
 
+    func openReadSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferReadSession {
+        if let session = try await perform({
+            try await dataSource.openTransferReadSession(path, startingAt: offset)
+        }) {
+            return ErrorMappingReadSession(inner: session, mapError: Self.mapRetryableError)
+        }
+        return ChunkedTransferReadSession(endpoint: self, path: path, offset: offset)
+    }
+
+    func openWriteSession(at path: String, startingAt offset: Int64) async throws -> any FileTransferWriteSession {
+        if let session = try await perform({
+            try await dataSource.openTransferWriteSession(path, startingAt: offset)
+        }) {
+            return ErrorMappingWriteSession(inner: session, mapError: Self.mapRetryableError)
+        }
+        return ChunkedTransferWriteSession(endpoint: self, path: path, offset: offset)
+    }
+
     private func perform<T>(_ operation: () async throws -> T) async throws -> T {
         do {
             return try await operation()
-        } catch let error as SFTPServiceError {
-            switch error {
-            case .notConnected, .authenticationFailed, .connectionLost, .commandTimedOut:
-                throw FileTransferEndpointError.retryable(error.localizedDescription)
-            default:
-                throw error
-            }
-        } catch SFTPError.connectionClosed {
-            throw FileTransferEndpointError.retryable("SFTP connection closed")
-        } catch SFTPError.errorStatus(let status)
-                    where status.errorCode == .noConnection || status.errorCode == .connectionLost {
-            throw FileTransferEndpointError.retryable(status.message)
-        } catch is AuthenticationFailed {
-            throw FileTransferEndpointError.retryable("SSH authentication failed")
+        } catch {
+            throw Self.mapRetryableError(error)
         }
+    }
+
+    private static func mapRetryableError(_ error: Error) -> Error {
+        if let sftpError = error as? SFTPServiceError {
+            switch sftpError {
+            case .notConnected, .authenticationFailed, .connectionLost, .commandTimedOut:
+                return FileTransferEndpointError.retryable(sftpError.localizedDescription)
+            default:
+                return sftpError
+            }
+        }
+        if case SFTPError.connectionClosed = error {
+            return FileTransferEndpointError.retryable("SFTP connection closed")
+        }
+        if case SFTPError.errorStatus(let status) = error,
+           status.errorCode == .noConnection || status.errorCode == .connectionLost {
+            return FileTransferEndpointError.retryable(status.message)
+        }
+        if error is AuthenticationFailed {
+            return FileTransferEndpointError.retryable("SSH authentication failed")
+        }
+        return error
+    }
+}
+
+private final class ErrorMappingReadSession: FileTransferReadSession, @unchecked Sendable {
+    private let inner: any FileTransferReadSession
+    private let mapError: @Sendable (Error) -> Error
+
+    init(inner: any FileTransferReadSession, mapError: @escaping @Sendable (Error) -> Error) {
+        self.inner = inner
+        self.mapError = mapError
+    }
+
+    func readNext(maxLength: Int) async throws -> Data {
+        do {
+            return try await inner.readNext(maxLength: maxLength)
+        } catch {
+            throw mapError(error)
+        }
+    }
+
+    func close() async {
+        await inner.close()
+    }
+}
+
+private final class ErrorMappingWriteSession: FileTransferWriteSession, @unchecked Sendable {
+    private let inner: any FileTransferWriteSession
+    private let mapError: @Sendable (Error) -> Error
+
+    init(inner: any FileTransferWriteSession, mapError: @escaping @Sendable (Error) -> Error) {
+        self.inner = inner
+        self.mapError = mapError
+    }
+
+    var supportsIncrementalResume: Bool { inner.supportsIncrementalResume }
+
+    func write(_ data: Data) async throws {
+        do {
+            try await inner.write(data)
+        } catch {
+            throw mapError(error)
+        }
+    }
+
+    func finish() async throws {
+        do {
+            try await inner.finish()
+        } catch {
+            throw mapError(error)
+        }
+    }
+
+    func abort() async {
+        await inner.abort()
     }
 }
