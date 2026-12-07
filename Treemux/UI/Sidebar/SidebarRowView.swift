@@ -137,6 +137,15 @@ final class SidebarRowView: NSTableRowView {
         didSet { suppressSystemSelectionViews() }
     }
 
+    /// Keeps row subviews — notably AppKit's disclosure triangle `NSButton` —
+    /// in the `.normal` background style even when selected and emphasized.
+    /// Inside a sidebar `NSSplitViewItem`, AppKit promotes `NSOutlineView` to
+    /// `.sourceList`, where `NSTableRowView.interiorBackgroundStyle` defaults
+    /// to `.emphasized` on selected active-window rows and draws the disclosure
+    /// chevron in pure white, making it invisible against our light raised
+    /// selection card.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
     private func suppressSystemSelectionViews() {
         for subview in subviews { suppressSystemSelectionView(subview) }
     }
