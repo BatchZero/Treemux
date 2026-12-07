@@ -228,6 +228,7 @@ final class ShellSession: Identifiable {
             self.applyProcessExit(exitCode)
         }
         if let ghosttySurface = surfaceController as? TreemuxGhosttyController {
+            ghosttySurface.remoteSSHTarget = backendConfiguration.remoteSSHTarget
             ghosttySurface.onWorkspaceAction = { [weak self] action in
                 self?.onWorkspaceAction?(action)
             }

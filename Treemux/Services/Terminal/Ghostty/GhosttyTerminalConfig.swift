@@ -59,16 +59,24 @@ enum GhosttyTerminalConfig {
         // the canvas inset the card itself floats in.
         lines.append("window-padding-x = \(padding)")
         lines.append("window-padding-y = \(padding)")
+        // Treat macOS Option as Alt/Meta so CLI tools and coding agents
+        // (Alt+m, Alt+Enter, readline Alt+b/f/d, tmux) receive Alt chords
+        // instead of macOS composed symbols such as `µ`.
+        lines.append("macos-option-as-alt = true")
         lines.append("cursor-style = \(cursorStyle)")
         return lines
     }
 
     /// Unbinds Ghostty's built-in shortcuts for actions owned by Treemux's main
     /// menu so disabling or remapping them in Treemux Settings never falls back
-    /// to Ghostty's defaults, and `⌘+`/`⌘-`/`⌘0` never fight `AdaptiveFontSizeCalculator`.
+    /// to Ghostty's defaults, `⌘+`/`⌘-`/`⌘0` never fight `AdaptiveFontSizeCalculator`,
+    /// and `⌘V` routes through Edit → Paste (`TreemuxGhosttySurfaceView.paste(_:)`)
+    /// so clipboard images and file URLs are handled instead of being swallowed by
+    /// Ghostty's default `performable:super+v=paste_from_clipboard` binding.
     static func keybindLines() -> [String] {
         let managedBindings = [
             "super+comma",
+            "super+v",
             "super+shift+p",
             "super+t",
             "super+w",

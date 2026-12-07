@@ -18,6 +18,16 @@ enum TreemuxGhosttyTextInputRouting {
         return modifierFlags.intersection([.option, .command, .control]).isEmpty == false
     }
 
+    /// Returns true when Option is being treated as terminal Alt/Meta (i.e. Ghostty
+    /// stripped `.option` from `translationModifiers`), so the event bypasses IME
+    /// text interpretation and does not accidentally start CJK composition.
+    static func shouldBypassTextInputForAlt(
+        originalModifiers: NSEvent.ModifierFlags,
+        translationModifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        originalModifiers.contains(.option) && !translationModifiers.contains(.option)
+    }
+
     /// Returns true when a raw key event should be marked as composing.
     static func shouldMarkRawKeyEventAsComposing(
         hadMarkedTextBeforeInterpretation: Bool,
@@ -117,16 +127,38 @@ func ghosttyMods(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
 }
 
 func appKitMods(_ mods: ghostty_input_mods_e, fallback: NSEvent.ModifierFlags = []) -> NSEvent.ModifierFlags {
-    var flags = fallback
+    var raw = fallback.rawValue
+    raw &= ~(NSEvent.ModifierFlags.shift.rawValue | UInt(NX_DEVICELSHIFTKEYMASK) | UInt(NX_DEVICERSHIFTKEYMASK))
+    raw &= ~(NSEvent.ModifierFlags.control.rawValue | UInt(NX_DEVICELCTLKEYMASK) | UInt(NX_DEVICERCTLKEYMASK))
+    raw &= ~(NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICELALTKEYMASK) | UInt(NX_DEVICERALTKEYMASK))
+    raw &= ~(NSEvent.ModifierFlags.command.rawValue | UInt(NX_DEVICELCMDKEYMASK) | UInt(NX_DEVICERCMDKEYMASK))
 
-    for flag in [NSEvent.ModifierFlags.shift, .control, .option, .command] {
-        flags.remove(flag)
+    var flags = NSEvent.ModifierFlags(rawValue: raw)
+
+    if mods.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0 {
+        flags.insert(.shift)
+        if mods.rawValue & GHOSTTY_MODS_SHIFT_RIGHT.rawValue != 0 {
+            flags.formUnion(NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERSHIFTKEYMASK)))
+        }
     }
-
-    if mods.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0 { flags.insert(.shift) }
-    if mods.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0 { flags.insert(.control) }
-    if mods.rawValue & GHOSTTY_MODS_ALT.rawValue != 0 { flags.insert(.option) }
-    if mods.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0 { flags.insert(.command) }
+    if mods.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0 {
+        flags.insert(.control)
+        if mods.rawValue & GHOSTTY_MODS_CTRL_RIGHT.rawValue != 0 {
+            flags.formUnion(NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERCTLKEYMASK)))
+        }
+    }
+    if mods.rawValue & GHOSTTY_MODS_ALT.rawValue != 0 {
+        flags.insert(.option)
+        if mods.rawValue & GHOSTTY_MODS_ALT_RIGHT.rawValue != 0 {
+            flags.formUnion(NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERALTKEYMASK)))
+        }
+    }
+    if mods.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0 {
+        flags.insert(.command)
+        if mods.rawValue & GHOSTTY_MODS_SUPER_RIGHT.rawValue != 0 {
+            flags.formUnion(NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERCMDKEYMASK)))
+        }
+    }
 
     return flags
 }

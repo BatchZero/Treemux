@@ -49,6 +49,18 @@ enum SessionBackendConfiguration: Codable, Hashable {
         return .localShell(LocalShellConfig.defaultShell())
     }
 
+    /// The remote SSH target when this backend runs on a remote host, or nil for local shells.
+    var remoteSSHTarget: SSHTarget? {
+        switch self {
+        case .ssh(let config):
+            return config.target
+        case .tmuxAttach(let config):
+            return config.isRemote ? config.sshTarget : nil
+        case .localShell:
+            return nil
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case type
     }

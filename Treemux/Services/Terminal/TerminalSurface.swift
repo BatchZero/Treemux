@@ -61,14 +61,13 @@ func treemuxGhosttySearchNavigationBindingAction(_ direction: TreemuxGhosttySear
 // MARK: - Drag-and-drop text helper
 
 func treemuxTerminalDropText(fileURLs: [URL], plainText: String?) -> String? {
-    let quotedPaths = fileURLs
+    let paths = fileURLs
         .filter(\.isFileURL)
         .map(\.path)
         .filter { !$0.isEmpty }
-        .map(\.shellQuoted)
 
-    if !quotedPaths.isEmpty {
-        return quotedPaths.joined(separator: " ")
+    if !paths.isEmpty {
+        return treemuxTerminalPastePaths(paths)
     }
 
     guard let plainText, !plainText.isEmpty else { return nil }

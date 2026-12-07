@@ -56,6 +56,9 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     var onCommandFinished: ((Int32?, TimeInterval) -> Void)?
     /// OSC 9;4 progress report (ConEmu protocol).
     var onProgressReport: ((ProgressReportState) -> Void)?
+    /// Remote SSH target for this surface when backed by an SSH session (including
+    /// remote-relay / daemon-attached panes). Nil for local shells.
+    var remoteSSHTarget: SSHTarget?
 
     var isManagedSessionRunning: Bool {
         guard let surface = terminalView.surface else { return false }
@@ -71,6 +74,7 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     init(launchConfiguration: TerminalLaunchConfiguration) {
         self.launchConfiguration = launchConfiguration
         self.latestTitle = launchConfiguration.command.displayName
+        self.remoteSSHTarget = launchConfiguration.backendConfiguration.remoteSSHTarget
         self.terminalView = TreemuxGhosttySurfaceView()
         terminalView.translatesAutoresizingMaskIntoConstraints = false
         terminalView.controller = self
@@ -581,6 +585,8 @@ private final class TreemuxGhosttySurfaceView: NSView {
     /// Set when the view detaches during a split reparent so the next valid
     /// attached layout triggers a clean `ghostty_surface_refresh`.
     private var needsRefreshAfterReparent = false
+    /// Active background upload task for pasting or dropping images into a remote SSH pane.
+    private var remoteImageUploadTask: Task<Void, Never>?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -627,6 +633,8 @@ private final class TreemuxGhosttySurfaceView: NSView {
     }
 
     func destroySurface() {
+        remoteImageUploadTask?.cancel()
+        remoteImageUploadTask = nil
         guard let surface else { return }
         self.surface = nil
         lastSyncedBackingSize = nil
@@ -1040,9 +1048,17 @@ private final class TreemuxGhosttySurfaceView: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let text = draggedText(from: sender.draggingPasteboard) else { return false }
+        let pasteboard = sender.draggingPasteboard
+        if let fileURLs = TerminalPasteboardInspector.localFileURLs(from: pasteboard),
+           let target = controller?.remoteSSHTarget,
+           TerminalRemoteImageUploader.areUploadableLocalImageFiles(fileURLs) {
+            window?.makeFirstResponder(self)
+            uploadLocalImageFilesAndPaste(fileURLs, to: target)
+            return true
+        }
+        guard let text = draggedText(from: pasteboard) else { return false }
         window?.makeFirstResponder(self)
-        insertTerminalText(text)
+        pasteTerminalText(text)
         return true
     }
 
@@ -1063,7 +1079,11 @@ private final class TreemuxGhosttySurfaceView: NSView {
         let (translationEvent, translationMods) = translationState(for: event, on: surface)
 
         let textModifiers = event.modifierFlags.intersection([.command, .control])
-        if textModifiers.isEmpty {
+        let bypassTextInputForAlt = TreemuxGhosttyTextInputRouting.shouldBypassTextInputForAlt(
+            originalModifiers: event.modifierFlags,
+            translationModifiers: translationMods
+        )
+        if textModifiers.isEmpty && !bypassTextInputForAlt {
             let hadMarkedTextBeforeInterpretation = hasMarkedText()
             keyTextAccumulator = []
             handledTextInputCommand = false
@@ -1216,7 +1236,31 @@ private final class TreemuxGhosttySurfaceView: NSView {
     }
 
     @IBAction func paste(_ sender: Any?) {
-        _ = performBindingAction("paste_from_clipboard")
+        controller?.onUserInput?()
+        guard !isReadOnly else { return }
+
+        switch TerminalPasteboardInspector.inspect(.general) {
+        case .plainText, .empty:
+            _ = performBindingAction("paste_from_clipboard")
+
+        case .fileURLs(let urls):
+            if let target = controller?.remoteSSHTarget,
+               TerminalRemoteImageUploader.areUploadableLocalImageFiles(urls) {
+                uploadLocalImageFilesAndPaste(urls, to: target)
+                return
+            }
+            let formatted = treemuxTerminalPastePaths(urls.map(\.path))
+            if !formatted.isEmpty {
+                pasteTerminalText(formatted)
+            }
+
+        case .image(let image):
+            if let target = controller?.remoteSSHTarget {
+                uploadClipboardImageAndPaste(image, to: target)
+                return
+            }
+            stageLocalClipboardImageAndPaste(image)
+        }
     }
 
     @IBAction override func selectAll(_ sender: Any?) {
@@ -1426,22 +1470,18 @@ private final class TreemuxGhosttySurfaceView: NSView {
         composing: Bool = false
     ) {
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-        let resolvedEvent: NSEvent
-        let resolvedMods: NSEvent.ModifierFlags
-        if let translationEvent, let translationMods {
-            resolvedEvent = translationEvent
-            resolvedMods = translationMods
-        } else {
-            resolvedEvent = event
-            resolvedMods = event.modifierFlags
-        }
+        let textEvent = translationEvent ?? event
+        let resolvedMods = translationMods ?? event.modifierFlags
 
-        var keyEvent = resolvedEvent.ghosttyKeyEvent(
+        // Always build the Ghostty key event from the original NSEvent so real
+        // hardware modifiers (such as Option/Alt when `macos-option-as-alt`
+        // strips `.option` from `translationMods`) survive into `keyEvent.mods`.
+        var keyEvent = event.ghosttyKeyEvent(
             action,
             translationMods: resolvedMods,
             composing: composing
         )
-        if let text = textForGhosttyKeyEvent(resolvedEvent), shouldSendGhosttyText(text) {
+        if let text = textForGhosttyKeyEvent(textEvent), shouldSendGhosttyText(text) {
             text.withCString { textPointer in
                 keyEvent.text = textPointer
                 _ = ghostty_surface_key(surface, keyEvent)
@@ -1461,7 +1501,7 @@ private final class TreemuxGhosttySurfaceView: NSView {
         composing: Bool = false
     ) {
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-        var keyEvent = translationEvent.ghosttyKeyEvent(
+        var keyEvent = event.ghosttyKeyEvent(
             action,
             translationMods: translationMods,
             composing: composing
@@ -1548,6 +1588,84 @@ private final class TreemuxGhosttySurfaceView: NSView {
 
     func insertTerminalText(_ string: String) {
         sendText(string)
+    }
+
+    /// Sends `string` through Ghostty's paste pipeline (`ghostty_surface_paste_text`),
+    /// which wraps the payload in bracketed paste sequences (`ESC[200~ ... ESC[201~`)
+    /// whenever the running program enables bracketed paste mode.
+    func pasteTerminalText(_ string: String) {
+        guard let surface else { return }
+        let utf8Count = string.utf8.count
+        guard utf8Count > 0 else { return }
+        string.withCString { pointer in
+            ghostty_surface_paste_text(surface, pointer, UInt(utf8Count))
+        }
+    }
+
+    private func stageLocalClipboardImageAndPaste(_ image: TerminalClipboardImage) {
+        do {
+            let fileURL = try TerminalClipboardImageStore().save(image)
+            let formatted = treemuxTerminalPastePaths([fileURL.path])
+            if !formatted.isEmpty {
+                pasteTerminalText(formatted)
+            }
+        } catch {
+            TreemuxToastCenter.shared.show(
+                String(localized: "Failed to paste image from clipboard", bundle: L10n.bundle),
+                tone: .warning
+            )
+        }
+    }
+
+    private func uploadClipboardImageAndPaste(_ image: TerminalClipboardImage, to target: SSHTarget) {
+        performRemoteImageUpload {
+            let remotePath = try await TerminalRemoteImageUploader.upload(image, to: target)
+            return [remotePath]
+        }
+    }
+
+    private func uploadLocalImageFilesAndPaste(_ urls: [URL], to target: SSHTarget) {
+        performRemoteImageUpload {
+            try await TerminalRemoteImageUploader.uploadLocalImageFiles(urls, to: target)
+        }
+    }
+
+    private func performRemoteImageUpload(_ operation: @escaping @Sendable () async throws -> [String]) {
+        remoteImageUploadTask?.cancel()
+        let uploadingMessage = String(localized: "Uploading image to remote host…", bundle: L10n.bundle)
+        remoteImageUploadTask = Task { [weak self] in
+            // Show a non-blocking progress toast only if the upload takes longer than 250ms,
+            // so fast LAN hosts stay visually silent while slower links still give feedback.
+            let progressToastTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
+                TreemuxToastCenter.shared.show(uploadingMessage, tone: .info, duration: 30)
+            }
+            defer { progressToastTask.cancel() }
+
+            do {
+                let remotePaths = try await operation()
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    if TreemuxToastCenter.shared.currentToast?.message == uploadingMessage {
+                        TreemuxToastCenter.shared.dismiss()
+                    }
+                    guard let self, self.surface != nil, !self.isReadOnly else { return }
+                    let formatted = treemuxTerminalPastePaths(remotePaths)
+                    if !formatted.isEmpty {
+                        self.pasteTerminalText(formatted)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    TreemuxToastCenter.shared.show(
+                        String(localized: "Failed to upload pasted image to remote host", bundle: L10n.bundle),
+                        tone: .warning
+                    )
+                }
+            }
+        }
     }
 
     private func syncPreedit() {

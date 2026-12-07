@@ -2535,6 +2535,26 @@
         }
       }
     },
+    "Failed to paste image from clipboard": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从剪贴板粘贴图片失败"
+          }
+        }
+      }
+    },
+    "Failed to upload pasted image to remote host": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传粘贴的图片到远程主机失败"
+          }
+        }
+      }
+    },
     "File": {
       "localizations": {
         "zh-Hans": {
@@ -6936,6 +6956,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "上传到：%@"
+          }
+        }
+      }
+    },
+    "Uploading image to remote host…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在上传图片到远程主机…"
           }
         }
       }

@@ -151,4 +151,17 @@ final class GhosttyTerminalConfigTests: XCTestCase {
             XCTAssertEqual(paletteLines(lines).count, 16, theme.id)
         }
     }
+
+    func testKeybindLinesUnbindSuperVForImagePaste() {
+        XCTAssertTrue(GhosttyTerminalConfig.keybindLines().contains("keybind = super+v=unbind"))
+    }
+
+    func testLinesEnableMacOSOptionAsAlt() {
+        for appearance in [ThemeAppearance.light, .dark] {
+            XCTAssertTrue(
+                lines(appearance: appearance).contains("macos-option-as-alt = true"),
+                appearance.rawValue
+            )
+        }
+    }
 }
