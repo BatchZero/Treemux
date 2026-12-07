@@ -74,8 +74,6 @@ final class SessionDaemonController {
         return serverVersion != bundledVersion
     }
 
-    var onAvailabilityChanged: (() -> Void)?
-
     @ObservationIgnored private var client: DaemonControlClient?
     @ObservationIgnored private var stateDirectory: URL
     @ObservationIgnored private var clientVersion: String
@@ -113,7 +111,6 @@ final class SessionDaemonController {
             isAvailable = false
             serverVersion = nil
             serverPID = nil
-            onAvailabilityChanged?()
         }
     }
 
@@ -149,15 +146,6 @@ final class SessionDaemonController {
         return result
     }
 
-    func reconnect() async -> Bool {
-        client?.close()
-        client = nil
-        isAvailable = false
-        serverVersion = nil
-        serverPID = nil
-        return await ensureConnected()
-    }
-
     /// Starts the daemon if it is not currently running and connects to it.
     @discardableResult
     func startServer() async -> Bool {
@@ -175,7 +163,6 @@ final class SessionDaemonController {
                 serverPID = nil
                 sessions.removeAll()
                 unattachedAttention.removeAll()
-                onAvailabilityChanged?()
                 return !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory)
             }
         }
@@ -210,7 +197,6 @@ final class SessionDaemonController {
             serverPID = nil
             sessions.removeAll()
             unattachedAttention.removeAll()
-            onAvailabilityChanged?()
             // Give the daemon a short window to unlink its socket.
             for _ in 0..<20 {
                 if !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory) {
@@ -258,7 +244,6 @@ final class SessionDaemonController {
                 client.close()
                 self.client = nil
                 isAvailable = false
-                onAvailabilityChanged?()
                 return false
             }
             // Poll briefly until the freshly spawned daemon binds its socket.
@@ -272,7 +257,6 @@ final class SessionDaemonController {
                 client.close()
                 self.client = nil
                 isAvailable = false
-                onAvailabilityChanged?()
                 return false
             }
         }
@@ -280,7 +264,6 @@ final class SessionDaemonController {
         isAvailable = true
         serverVersion = client.serverVersion
         serverPID = client.serverPID
-        onAvailabilityChanged?()
         await refreshSessions()
         return true
     }
@@ -319,7 +302,6 @@ final class SessionDaemonController {
         serverVersion = nil
         serverPID = nil
         Self.log.info("daemon control connection lost")
-        onAvailabilityChanged?()
     }
 
     private func describe(_ error: Error) -> String {
@@ -373,7 +355,6 @@ final class SessionDaemonController {
         binding: DaemonSessionBinding?,
         rows: Int,
         cols: Int,
-        fallbackDisplayName: String,
         replacesSessionID: UUID? = nil
     ) async throws -> UUID {
         guard let executable = resume.argv.first else { throw DaemonControlError.notConnected }
@@ -385,7 +366,6 @@ final class SessionDaemonController {
             workingDirectory: resume.workingDirectory,
             displayName: program
         )
-        _ = fallbackDisplayName
         return try await spawn(
             backend: backend,
             binding: binding,
@@ -442,10 +422,6 @@ final class SessionDaemonController {
         unattachedAttention.removeValue(forKey: sessionID)
     }
 
-    func isSessionKnown(_ sessionID: UUID) -> Bool {
-        sessions[sessionID] != nil
-    }
-
     /// Whether the daemon reports the session as alive (attach is possible).
     func isSessionAlive(_ sessionID: UUID) -> Bool {
         sessions[sessionID]?.alive ?? false
@@ -472,10 +448,6 @@ final class SessionDaemonController {
         guard await ensureConnected() else { return .unknown }
         guard let list = await listSessions() else { return .unknown }
         return list.first(where: { $0.sessionID == sessionID })?.alive == true ? .alive : .exited
-    }
-
-    func binding(for sessionID: UUID) -> DaemonSessionBinding? {
-        sessions[sessionID]?.binding
     }
 
     /// The leaked subset of `list`: alive, GUI-bound, older than this launch,
@@ -595,10 +567,6 @@ final class SessionDaemonController {
         }
     }
 
-    func updateSummary(_ summary: SessionSummary) {
-        sessions[summary.sessionID] = summary
-    }
-
     /// Publishes title / cwd learned by libghostty so LIST and the sidebar
     /// group stay accurate while the GUI is attached.
     func publishMeta(sessionID: UUID, title: String?, workingDirectory: String?) {
@@ -609,11 +577,6 @@ final class SessionDaemonController {
     }
 
     // MARK: - Launch configuration for attach clients
-
-    /// Whether `launch` is an attach-client command (daemon-managed pane).
-    static func isAttachLaunch(_ launch: TerminalLaunchConfiguration) -> Bool {
-        launch.command.arguments.first == DaemonLauncher.attachArgument
-    }
 
     /// Launch configuration that makes libghostty run `treemux-helper attach <id>`
     /// inside PTY #1. The daemon owns PTY #2; libghostty only renders.

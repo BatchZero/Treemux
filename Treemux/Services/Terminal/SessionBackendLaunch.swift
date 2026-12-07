@@ -20,9 +20,6 @@ struct TerminalLaunchConfiguration: Hashable {
     var environment: [String: String]
     var command: TerminalCommandDefinition
     var backendConfiguration: SessionBackendConfiguration
-    /// Set when `command` is `treemux-helper attach <id>`: the daemon session
-    /// this surface is attached to (nil for directly spawned processes).
-    var daemonSessionID: UUID? = nil
 
     /// Returns the full command string suitable for passing to Ghostty.
     var ghosttyCommand: String {

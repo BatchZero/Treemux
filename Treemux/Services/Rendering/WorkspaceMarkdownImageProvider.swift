@@ -142,11 +142,6 @@ private struct WorkspaceMarkdownImageView: View {
     @State private var loadedSVG: String?
     @State private var didFinishLoad = false
 
-    private var isRemoteURL: Bool {
-        guard let scheme = url?.scheme?.lowercased() else { return false }
-        return scheme == "http" || scheme == "https"
-    }
-
     var body: some View {
         Group {
             if let loadedImage {
@@ -163,12 +158,8 @@ private struct WorkspaceMarkdownImageView: View {
                             .strokeBorder(theme.hairlineColor, lineWidth: 1)
                     )
             } else if didFinishLoad {
-                if isRemoteURL {
-                    // Remote images are intentionally suppressed for SSRF/privacy protection.
-                    EmptyView()
-                } else {
-                    EmptyView()
-                }
+                // Remote and unresolved images are intentionally suppressed for SSRF/privacy protection.
+                EmptyView()
             } else {
                 Color.clear.frame(height: 1)
             }

@@ -35,18 +35,6 @@ enum DesignFonts {
         sf(size, weight: weight)
     }
 
-    /// System font for chrome at a raw size. Deprecated: use a role.
-    @available(*, deprecated, message: "Use a DesignFonts role (body / callout / caption / footnote / searchField) instead of a raw size.")
-    static func chrome(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        sf(size, weight: weight)
-    }
-
-    /// Monospaced font at a raw size. Deprecated: use a data role.
-    @available(*, deprecated, message: "Use a DesignFonts data role (dataTitle / dataRow / dataMeta / dataMicro) instead of a raw size.")
-    static func dataLayer(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        mono(size, weight: weight)
-    }
-
     /// File-tree row font for a `TreeDensity`. Density is the one place where
     /// the data-layer size is user-set, so it maps onto roles instead of a
     /// raw number: compact 12, comfortable 13, spacious 15 (mono regular).

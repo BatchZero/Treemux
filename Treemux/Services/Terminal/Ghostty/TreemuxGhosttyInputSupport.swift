@@ -249,19 +249,4 @@ extension NSEvent {
 
         return event
     }
-
-    var ghosttyCharacters: String? {
-        guard let characters else { return nil }
-
-        if characters.count == 1, let scalar = characters.unicodeScalars.first {
-            if scalar.value < 0x20 {
-                return self.characters(byApplyingModifiers: modifierFlags.subtracting(.control))
-            }
-            if scalar.value >= 0xF700 && scalar.value <= 0xF8FF {
-                return nil
-            }
-        }
-
-        return characters
-    }
 }

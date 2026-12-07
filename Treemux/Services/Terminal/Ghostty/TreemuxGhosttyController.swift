@@ -40,13 +40,11 @@ enum PaneFocusDirection: String, Codable, CaseIterable {
 
 @MainActor
 final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
-    var resolvedEngine: TerminalEngineKind { .libghosttyPreferred }
     var view: NSView { terminalView }
     var onResize: ((Int, Int) -> Void)?
     var onTitleChange: ((String) -> Void)?
     var onWorkingDirectoryChange: ((String?) -> Void)?
     var onFocus: (() -> Void)?
-    var onStatusChange: ((TerminalSurfaceStatusSnapshot) -> Void)?
     var onDesktopNotification: ((String, String?) -> Void)?
     var onUserInput: (() -> Void)?
     var onProcessExit: ((Int32?) -> Void)?
@@ -59,14 +57,9 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     /// OSC 9;4 progress report (ConEmu protocol).
     var onProgressReport: ((ProgressReportState) -> Void)?
 
-    var managedPID: Int32? { nil }
     var isManagedSessionRunning: Bool {
         guard let surface = terminalView.surface else { return false }
         return !ghostty_surface_process_exited(surface)
-    }
-    var needsConfirmQuit: Bool {
-        guard let surface = terminalView.surface else { return false }
-        return ghostty_surface_needs_confirm_quit(surface)
     }
 
     var currentSurface: ghostty_surface_t? { terminalView.surface }
@@ -85,35 +78,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
 
     func sendText(_ text: String) {
         terminalView.insertTerminalText(text)
-    }
-
-    func beginSearch(initialText: String?) {
-        if let initialText, !initialText.isEmpty {
-            _ = terminalView.performBindingAction(treemuxGhosttySearchBindingAction(for: initialText))
-            return
-        }
-        _ = terminalView.performBindingAction("start_search")
-    }
-
-    func updateSearch(_ text: String) {
-        _ = terminalView.performBindingAction(treemuxGhosttySearchBindingAction(for: text))
-    }
-
-    func searchNext() {
-        _ = terminalView.performBindingAction(treemuxGhosttySearchNavigationBindingAction(.next))
-    }
-
-    func searchPrevious() {
-        _ = terminalView.performBindingAction(treemuxGhosttySearchNavigationBindingAction(.previous))
-    }
-
-    func endSearch() {
-        _ = terminalView.performBindingAction("end_search")
-    }
-
-    func toggleReadOnly() {
-        focus()
-        _ = terminalView.performBindingAction("toggle_readonly")
     }
 
     func focus() {
@@ -204,10 +168,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
             terminalView.syncSurfaceMetrics()
             return true
 
-        case GHOSTTY_ACTION_RENDERER_HEALTH:
-            terminalView.rendererHealthy = action.action.renderer_health == GHOSTTY_RENDERER_HEALTH_HEALTHY
-            return true
-
         case GHOSTTY_ACTION_COMMAND_FINISHED:
             handleCommandFinished(action.action.command_finished)
             return true
@@ -265,14 +225,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
             terminalView.setCursorVisibility(action.action.mouse_visibility == GHOSTTY_MOUSE_VISIBLE)
             return true
 
-        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
-            terminalView.hoveredLink = action.action.mouse_over_link.url.map(String.init(cString:))
-            return true
-
-        case GHOSTTY_ACTION_SCROLLBAR:
-            terminalView.scrollbarState = TreemuxGhosttyScrollbarState(action.action.scrollbar)
-            return true
-
         case GHOSTTY_ACTION_READONLY:
             terminalView.isReadOnly = action.action.readonly == GHOSTTY_READONLY_ON
             return true
@@ -293,14 +245,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
 
         case GHOSTTY_ACTION_END_SEARCH:
             terminalView.searchNeedle = nil
-            return true
-
-        case GHOSTTY_ACTION_SEARCH_TOTAL:
-            terminalView.searchTotal = Int(action.action.search_total.total)
-            return true
-
-        case GHOSTTY_ACTION_SEARCH_SELECTED:
-            terminalView.searchSelected = Int(action.action.search_selected.selected)
             return true
 
         case GHOSTTY_ACTION_KEY_SEQUENCE:
@@ -333,7 +277,7 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     }
 
     func handleSurfaceClose(processAlive: Bool) {
-        guard treemuxGhosttyShouldReportProcessExitForSurfaceClose(processAlive: processAlive) else { return }
+        guard !processAlive else { return }
         handleManagedProcessExit(exitCode: nil)
     }
 
@@ -342,7 +286,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
         // exit. Treating this as a process exit causes normal commands such as
         // `clear` to close panes or tabs unexpectedly; it is only an activity
         // signal (long-command notification, heuristic reset).
-        _ = treemuxGhosttyShouldReportProcessExitForCommandFinished(action)
         let exitCode: Int32? = action.exit_code < 0 ? nil : Int32(action.exit_code)
         let duration = Double(action.duration) / 1_000_000_000
         DispatchQueue.main.async { [weak self] in
@@ -351,11 +294,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
     }
 
     // MARK: - Activity probes
-
-    /// Whether the terminal view is currently attached to an `NSWindow`. Hidden
-    /// tabs / worktrees detach the view from the hierarchy, so this is the
-    /// cheap "is this pane on screen" signal used to gate polling.
-    var isViewAttachedToWindow: Bool { terminalView.window != nil }
 
     /// True when the view is in a window that is at least partially visible.
     var isViewVisibleOnScreen: Bool {
@@ -370,12 +308,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
         guard let surface = terminalView.surface else { return nil }
         let pid = ghostty_surface_foreground_pid(surface)
         return pid > 0 ? pid_t(pid) : nil
-    }
-
-    /// Snapshot of the foreground process (pid, name, argv, identity markers).
-    func foregroundProcess() -> ForegroundProcessSnapshot? {
-        guard let pid = foregroundPID else { return nil }
-        return ForegroundProcessInspector.snapshot(pid: pid)
     }
 
     /// Reads the last `maxLines` non-empty lines of the visible viewport as
@@ -563,45 +495,6 @@ final class TreemuxGhosttyController: ManagedTerminalSessionSurfaceController {
             self?.onWorkspaceAction?(action)
         }
     }
-
-    fileprivate func notifyStatusChange() {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                onStatusChange?(terminalView.statusSnapshot)
-            }
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.onStatusChange?(self.terminalView.statusSnapshot)
-            }
-        }
-    }
-}
-
-// MARK: - Process exit helpers
-
-func treemuxGhosttyShouldReportProcessExitForSurfaceClose(processAlive: Bool) -> Bool {
-    !processAlive
-}
-
-func treemuxGhosttyShouldReportProcessExitForCommandFinished(
-    _: ghostty_action_command_finished_s
-) -> Bool {
-    false
-}
-
-// MARK: - Scrollbar state
-
-private struct TreemuxGhosttyScrollbarState {
-    let total: UInt64
-    let offset: UInt64
-    let length: UInt64
-
-    init(_ source: ghostty_action_scrollbar_s) {
-        total = source.total
-        offset = source.offset
-        length = source.len
-    }
 }
 
 // MARK: - Surface size guard
@@ -650,25 +543,8 @@ private final class TreemuxGhosttySurfaceView: NSView {
     weak var controller: TreemuxGhosttyController?
 
     var surface: ghostty_surface_t?
-    var rendererHealthy = true {
-        didSet { controller?.notifyStatusChange() }
-    }
-    var hoveredLink: String?
-    var scrollbarState: TreemuxGhosttyScrollbarState? {
-        didSet { controller?.notifyStatusChange() }
-    }
-    var searchNeedle: String? {
-        didSet { controller?.notifyStatusChange() }
-    }
-    var searchTotal: Int? {
-        didSet { controller?.notifyStatusChange() }
-    }
-    var searchSelected: Int? {
-        didSet { controller?.notifyStatusChange() }
-    }
-    var isReadOnly = false {
-        didSet { controller?.notifyStatusChange() }
-    }
+    var searchNeedle: String?
+    var isReadOnly = false
 
     private var trackingAreaToken: NSTrackingArea?
     private var surfaceUserdataToken: UnsafeMutableRawPointer?
@@ -766,26 +642,9 @@ private final class TreemuxGhosttySurfaceView: NSView {
         ghostty_surface_free(surface)
         layer = nil
         mouseInside = false
-        rendererHealthy = true
-        scrollbarState = nil
         searchNeedle = nil
-        searchTotal = nil
-        searchSelected = nil
         isReadOnly = false
         updateCursorVisibility()
-    }
-
-    var statusSnapshot: TerminalSurfaceStatusSnapshot {
-        TerminalSurfaceStatusSnapshot(
-            rendererHealthy: rendererHealthy,
-            searchQuery: searchNeedle,
-            searchTotal: searchTotal,
-            searchSelected: searchSelected,
-            isReadOnly: isReadOnly,
-            viewport: scrollbarState.map {
-                TerminalViewportStatus(total: $0.total, offset: $0.offset, length: $0.length)
-            }
-        )
     }
 
     // MARK: - Tracking areas
@@ -908,7 +767,6 @@ private final class TreemuxGhosttySurfaceView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         mouseInside = false
-        hoveredLink = nil
         updateCursorVisibility()
     }
 

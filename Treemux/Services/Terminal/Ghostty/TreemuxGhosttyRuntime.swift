@@ -37,11 +37,6 @@ final class TreemuxGhosttyRuntime: NSObject {
     /// keeps N windows from rewriting the config N times per change.
     private(set) var activeTheme: Theme
 
-    var needsConfirmQuit: Bool {
-        guard let app else { return false }
-        return ghostty_app_needs_confirm_quit(app)
-    }
-
     private override init() {
         // Resolve the startup appearance before super.init: the theme must be
         // set for every stored property by the time NSObject is initialized.
@@ -178,9 +173,14 @@ final class TreemuxGhosttyRuntime: NSObject {
 
     @objc private func terminalSettingsDidChange(_ notification: Notification) {
         guard let terminal = notification.object as? TerminalSettings else { return }
+        let cursorStyleChanged = terminal.cursorStyle != terminalSettings.cursorStyle
         terminalSettings = terminal
         suspendHiddenSurfaces = terminal.suspendHiddenSurfaces
-        reloadGhosttyConfig(with: terminal)
+        // Temporary Ghostty config only encodes cursorStyle and theme colors;
+        // font zoom and occlusion toggles do not require rewriting/reloading it.
+        if cursorStyleChanged {
+            reloadGhosttyConfig(with: terminal)
+        }
     }
 
     @objc private func themeDidChange(_ notification: Notification) {

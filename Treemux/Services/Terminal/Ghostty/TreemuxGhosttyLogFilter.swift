@@ -17,10 +17,12 @@ enum TreemuxGhosttyLogFilter {
     private static var stdoutFilter: StreamFilter?
 
     static func installIfNeeded() {
+        #if DEBUG
         guard !isInstalled else { return }
         isInstalled = true
         stderrFilter = StreamFilter(fileDescriptor: STDERR_FILENO)
         stdoutFilter = StreamFilter(fileDescriptor: STDOUT_FILENO)
+        #endif
     }
 
     static func shouldSuppress(_ line: String) -> Bool {
@@ -57,10 +59,14 @@ enum TreemuxGhosttyLogFilter {
 
             buffer.append(data)
 
-            while let newlineRange = buffer.firstRange(of: Data([0x0A])) {
-                let lineData = buffer.subdata(in: 0..<newlineRange.upperBound)
-                buffer.removeSubrange(0..<newlineRange.upperBound)
-                forward(lineData)
+            var lineStart = buffer.startIndex
+            while let newlineIndex = buffer[lineStart...].firstIndex(of: 0x0A) {
+                let lineEnd = buffer.index(after: newlineIndex)
+                forward(buffer[lineStart..<lineEnd])
+                lineStart = lineEnd
+            }
+            if lineStart > buffer.startIndex {
+                buffer.removeSubrange(buffer.startIndex..<lineStart)
             }
         }
 

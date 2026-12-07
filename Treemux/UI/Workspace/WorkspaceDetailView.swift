@@ -136,10 +136,6 @@ struct WorkspaceTabContainerView: View {
 struct WorkspaceSessionDetailView: View {
     let controller: WorkspaceSessionController
     var onCloseTab: () -> Void
-    /// Every terminal pane now renders its own Rex-style header (program icon,
-    /// title, working directory, and pane actions). Kept as a parameter so
-    /// existing call sites remain source-compatible.
-    var showsSinglePaneHeader: Bool = true
     var sourceTabID: UUID? = nil
     var otherTerminalTabs: [PaneTransferTabTarget] = []
     var onMovePaneToNewTab: ((UUID) -> Void)? = nil
@@ -155,7 +151,6 @@ struct WorkspaceSessionDetailView: View {
                     onCloseTab()
                 }
             },
-            showsSinglePaneHeader: showsSinglePaneHeader,
             sourceTabID: sourceTabID,
             otherTerminalTabs: otherTerminalTabs,
             onMovePaneToNewTab: onMovePaneToNewTab,

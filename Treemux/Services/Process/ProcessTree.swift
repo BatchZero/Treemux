@@ -6,87 +6,8 @@
 import Darwin
 import Foundation
 
-/// Walks the macOS process tree using sysctl to discover descendant processes
-/// and read their environment variables.
+/// Reads macOS process arguments/environment via sysctl and parses tmux client lists.
 enum ProcessTree {
-
-    struct ProcessEntry {
-        let pid: pid_t
-        let parentPID: pid_t
-        let command: String
-    }
-
-    // MARK: - Process enumeration
-
-    /// Returns all processes visible to the current user.
-    static func allProcesses() -> [ProcessEntry] {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
-        var size = 0
-
-        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0,
-              size > 0 else { return [] }
-
-        // Over-allocate to handle process list growth between the two sysctl calls.
-        let count = size / MemoryLayout<kinfo_proc>.stride + 16
-        var procList = [kinfo_proc](repeating: kinfo_proc(), count: count)
-        size = count * MemoryLayout<kinfo_proc>.stride
-
-        guard sysctl(&mib, UInt32(mib.count), &procList, &size, nil, 0) == 0 else { return [] }
-
-        let actualCount = size / MemoryLayout<kinfo_proc>.stride
-        return (0..<actualCount).map { i in
-            let kp = procList[i]
-            let comm = withUnsafePointer(to: kp.kp_proc.p_comm) { ptr in
-                ptr.withMemoryRebound(
-                    to: CChar.self,
-                    capacity: MemoryLayout.size(ofValue: kp.kp_proc.p_comm)
-                ) { String(cString: $0) }
-            }
-            return ProcessEntry(
-                pid: kp.kp_proc.p_pid,
-                parentPID: kp.kp_eproc.e_ppid,
-                command: comm
-            )
-        }
-    }
-
-    // MARK: - Tree walking
-
-    /// Returns all descendant PIDs of `rootPID` (not including `rootPID` itself).
-    static func descendants(of rootPID: pid_t) -> Set<pid_t> {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
-        var size = 0
-
-        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0,
-              size > 0 else { return [] }
-
-        let count = size / MemoryLayout<kinfo_proc>.stride + 16
-        var procList = [kinfo_proc](repeating: kinfo_proc(), count: count)
-        size = count * MemoryLayout<kinfo_proc>.stride
-
-        guard sysctl(&mib, UInt32(mib.count), &procList, &size, nil, 0) == 0 else { return [] }
-
-        let actualCount = size / MemoryLayout<kinfo_proc>.stride
-        var children: [pid_t: [pid_t]] = [:]
-        children.reserveCapacity(actualCount / 4)
-        for i in 0..<actualCount {
-            let kp = procList[i]
-            children[kp.kp_eproc.e_ppid, default: []].append(kp.kp_proc.p_pid)
-        }
-
-        var result = Set<pid_t>()
-        var queue = children[rootPID] ?? []
-        var idx = 0
-        while idx < queue.count {
-            let pid = queue[idx]
-            idx += 1
-            guard result.insert(pid).inserted else { continue }
-            if let next = children[pid] {
-                queue.append(contentsOf: next)
-            }
-        }
-        return result
-    }
 
     // MARK: - Environment reading
 
@@ -205,61 +126,6 @@ enum ProcessTree {
         return ProcessArguments(execPath: execPath, arguments: arguments, environment: env)
     }
 
-    /// Fast single-key environment lookup via `KERN_PROCARGS2` without decoding
-    /// `exec_path`, `argv`, or unrelated environment entries.
-    static func processEnvironmentValue(pid: pid_t, key: String) -> String? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        var size = 0
-
-        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0,
-              size > MemoryLayout<Int32>.size else { return nil }
-
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0 else { return nil }
-
-        let argc = buffer.withUnsafeBufferPointer { buf in
-            buf.baseAddress!.withMemoryRebound(to: Int32.self, capacity: 1) { $0.pointee }
-        }
-
-        var offset = MemoryLayout<Int32>.size
-        // Skip exec_path and padding NULLs.
-        while offset < size, buffer[offset] != 0 { offset += 1 }
-        while offset < size, buffer[offset] == 0 { offset += 1 }
-
-        // Skip argv[0..argc-1].
-        var argsSeen: Int32 = 0
-        while offset < size, argsSeen < argc {
-            while offset < size, buffer[offset] != 0 { offset += 1 }
-            offset += 1
-            argsSeen += 1
-        }
-
-        let targetBytes = Array(key.utf8)
-        let targetLen = targetBytes.count
-        while offset < size {
-            let start = offset
-            var eqOffset = -1
-            while offset < size, buffer[offset] != 0 {
-                if eqOffset < 0 && buffer[offset] == 0x3D {
-                    eqOffset = offset
-                }
-                offset += 1
-            }
-            if eqOffset - start == targetLen {
-                var matched = true
-                for i in 0..<targetLen where buffer[start + i] != targetBytes[i] {
-                    matched = false
-                    break
-                }
-                if matched {
-                    return String(decoding: buffer[(eqOffset + 1)..<offset], as: UTF8.self)
-                }
-            }
-            offset += 1
-        }
-        return nil
-    }
-
     /// Executable path of a live process via `proc_pidpath` (libproc). Works
     /// even when `KERN_PROCARGS2` is hidden; returns nil for dead / unknown PIDs.
     static func executablePath(pid: pid_t) -> String? {
@@ -271,22 +137,6 @@ enum ProcessTree {
             guard length > 0 else { return nil }
             return String(cString: base)
         }
-    }
-
-    // MARK: - Descendant lookup
-
-    /// Finds the first descendant of `rootPID` whose environment contains `envKey=envValue`.
-    static func findDescendant(
-        of rootPID: pid_t,
-        envKey: String,
-        envValue: String
-    ) -> pid_t? {
-        for pid in descendants(of: rootPID) {
-            if processEnvironmentValue(pid: pid, key: envKey) == envValue {
-                return pid
-            }
-        }
-        return nil
     }
 
     // MARK: - Tmux client list parsing

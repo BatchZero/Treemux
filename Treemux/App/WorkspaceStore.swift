@@ -132,7 +132,6 @@ final class WorkspaceStore {
     private let workspaceStatePersistence = WorkspaceStatePersistence()
     private let gitService = GitRepositoryService()
     private let metadataWatcher = WorkspaceMetadataWatchService()
-    private let tmuxService = TmuxService()
 
     /// Serial background queue for persistence encoding + IO. Flush paths use
     /// `.sync` so the final write is ordered after any in-flight debounced
@@ -239,17 +238,6 @@ final class WorkspaceStore {
             }
         }
         return nil
-    }
-
-    /// The session controller for the currently active workspace or worktree.
-    /// All UI call sites (toolbar, detail view, command palette, menu bar)
-    /// should use this single source of truth.
-    var activeSessionController: WorkspaceSessionController? {
-        guard let workspace = selectedWorkspace else { return nil }
-        if let worktree = selectedWorktree {
-            return workspace.sessionController(forWorktreePath: worktree.path.path)
-        }
-        return workspace.sessionController
     }
 
     /// Workspaces visible in the sidebar (non-archived).

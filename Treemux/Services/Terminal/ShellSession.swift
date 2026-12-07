@@ -44,10 +44,8 @@ final class ShellSession: Identifiable {
         }
     }
     var exitCode: Int32?
-    var pid: Int32?
     var rows: Int = 24
     var cols: Int = 80
-    var surfaceStatus = TerminalSurfaceStatusSnapshot()
     private(set) var isReconnecting = false
     private(set) var reconnectError: String? {
         didSet {
@@ -108,7 +106,6 @@ final class ShellSession: Identifiable {
     @ObservationIgnored var onDaemonSessionChanged: (() -> Void)?
 
     private let surfaceController: ManagedTerminalSessionSurfaceController
-    @ObservationIgnored private let shellPIDResolver: (String) async -> Int32?
     @ObservationIgnored private var launchConfiguration: TerminalLaunchConfiguration
     /// Tracked (not ignored) so `TerminalPaneView` can draw the focus ring on
     /// the pane that currently owns keyboard focus.
@@ -116,8 +113,6 @@ final class ShellSession: Identifiable {
     @ObservationIgnored private var reconnectBackend: SessionBackendConfiguration?
     @ObservationIgnored private var pendingInitialLaunchBackend: SessionBackendConfiguration?
     @ObservationIgnored private var activeLaunchBackend: SessionBackendConfiguration?
-    @ObservationIgnored private var shellPIDResolutionTask: Task<Void, Never>?
-    @ObservationIgnored private var launchGeneration: UInt = 0
 
     // MARK: - Initialization
 
@@ -137,17 +132,13 @@ final class ShellSession: Identifiable {
             baseEnvironment: baseEnv
         )
 
-        let surface = TerminalSurfaceFactory.make(
-            preferred: .libghosttyPreferred,
-            launchConfiguration: launchConfiguration
-        )
+        let surface = TreemuxGhosttyController(launchConfiguration: launchConfiguration)
         self.id = id
         self.backendConfiguration = backendConfiguration
         self.preferredWorkingDirectory = preferredWorkingDirectory
         self.launchConfiguration = launchConfiguration
         self.title = launchConfiguration.command.displayName
         self.surfaceController = surface
-        self.shellPIDResolver = Self.defaultShellPIDResolver
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
         self.pendingDaemonSessionID = initialDaemonSessionID
@@ -162,7 +153,6 @@ final class ShellSession: Identifiable {
         surfaceController: ManagedTerminalSessionSurfaceController,
         initialLaunchBackend: SessionBackendConfiguration? = nil,
         initialDetectedTmuxSession: String? = nil,
-        shellPIDResolver: ((String) async -> Int32?)? = nil,
         initialDaemonSessionID: UUID? = nil
     ) {
         self.id = id
@@ -177,7 +167,6 @@ final class ShellSession: Identifiable {
         )
         self.title = launchConfiguration.command.displayName
         self.surfaceController = surfaceController
-        self.shellPIDResolver = shellPIDResolver ?? Self.defaultShellPIDResolver
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
         self.pendingDaemonSessionID = initialDaemonSessionID
@@ -219,10 +208,6 @@ final class ShellSession: Identifiable {
             // Focus is the "user is looking at this pane" moment: refresh the
             // visibility context and foreground process immediately instead of waiting for the poll.
             self.pollActivity(tick: 1, allowScreenText: false)
-        }
-        surfaceController.onStatusChange = { [weak self] status in
-            guard let self, status != self.surfaceStatus else { return }
-            self.surfaceStatus = status
         }
 
         surfaceController.onProcessExit = { [weak self] exitCode in
@@ -398,24 +383,8 @@ final class ShellSession: Identifiable {
         backendConfiguration.displayName
     }
 
-    var launchPath: String {
-        launchConfiguration.command.executablePath
-    }
-
-    var launchArguments: [String] {
-        launchConfiguration.command.arguments
-    }
-
     var hasActiveProcess: Bool {
         lifecycle.hasActiveProcess
-    }
-
-    var isRunning: Bool {
-        hasActiveProcess && needsQuitConfirmation
-    }
-
-    var needsQuitConfirmation: Bool {
-        surfaceController.needsConfirmQuit
     }
 
     // MARK: - Session lifecycle
@@ -487,7 +456,6 @@ final class ShellSession: Identifiable {
                             binding: self.daemonBindingProvider?(),
                             rows: self.rows,
                             cols: self.cols,
-                            fallbackDisplayName: directLaunch.command.displayName,
                             replacesSessionID: sessionID
                        ), self.attachToDaemonSession(id, baseEnvironment: baseEnv) {
                         // The program resumed itself (OSC 7577 or detect rule) in place of the shell.
@@ -551,14 +519,6 @@ final class ShellSession: Identifiable {
         performReconnect(using: ReconnectBackendResolver.shellFallback(for: backendConfiguration))
     }
 
-    func updatePreferredWorkingDirectory(_ path: String, restartIfRunning: Bool) {
-        preferredWorkingDirectory = path
-        reportedWorkingDirectory = nil
-        if restartIfRunning && hasActiveProcess {
-            restart(in: path)
-        }
-    }
-
     /// Terminates the process behind this pane: kills the daemon session (if
     /// any) and destroys the surface. This is the "close pane" path.
     func terminate() {
@@ -576,7 +536,6 @@ final class ShellSession: Identifiable {
 
     private func finish(killProcess: Bool) -> UUID? {
         cancelReattach()
-        invalidatePIDResolution()
         stopActivityPolling()
         let sessionID = daemonSessionID
         if let sessionID {
@@ -588,7 +547,6 @@ final class ShellSession: Identifiable {
         }
         surfaceController.terminateManagedSession()
         lifecycle = .exited
-        pid = nil
         isReconnecting = false
         activeLaunchBackend = nil
         AgentActivityCoordinator.shared.unregister(id)
@@ -843,44 +801,6 @@ final class ShellSession: Identifiable {
         surfaceController.setFocused(isFocused)
     }
 
-    // MARK: - Terminal interaction
-
-    func clear() {
-        sendShellCommand("clear")
-    }
-
-    func beginSearch() {
-        surfaceController.beginSearch(initialText: surfaceStatus.searchQuery)
-    }
-
-    func updateSearch(_ text: String) {
-        surfaceController.updateSearch(text)
-    }
-
-    func searchNext() {
-        surfaceController.searchNext()
-    }
-
-    func searchPrevious() {
-        surfaceController.searchPrevious()
-    }
-
-    func endSearch() {
-        surfaceController.endSearch()
-    }
-
-    func toggleReadOnly() {
-        surfaceController.toggleReadOnly()
-    }
-
-    func insertText(_ text: String) {
-        surfaceController.sendText(text)
-    }
-
-    func sendShellCommand(_ command: String) {
-        surfaceController.sendText(command + "\n")
-    }
-
     // MARK: - Snapshot
 
     func snapshot() -> PaneSnapshot {
@@ -958,11 +878,6 @@ final class ShellSession: Identifiable {
         }
     }
 
-    func isUsing(pathPrefix: String) -> Bool {
-        let candidates = [effectiveWorkingDirectory, preferredWorkingDirectory]
-        return candidates.contains { $0 == pathPrefix || $0.hasPrefix(pathPrefix + "/") }
-    }
-
     // MARK: - Private helpers
 
     static func baseEnvironment(paneID: UUID) -> [String: String] {
@@ -992,10 +907,8 @@ final class ShellSession: Identifiable {
     }
 
     private func syncManagedProcessStateAfterLaunch() {
-        // Immediately set lifecycle based on surface state.
         lifecycle = surfaceController.isManagedSessionRunning ? .running : .starting
-        // Resolve the shell PID asynchronously via process tree.
-        resolveShellPID()
+        isReconnecting = false
     }
 
     private func performReconnect(using backend: SessionBackendConfiguration) {
@@ -1006,6 +919,7 @@ final class ShellSession: Identifiable {
         reconnectError = nil
         reconnectBackend = backend
         activeLaunchBackend = backend
+        let wasDaemonManaged = daemonSessionID != nil
         if let sessionID = daemonSessionID {
             // A daemon session is a real process: reconnecting means killing
             // it and spawning the resolved backend again (see report §6.9).
@@ -1021,20 +935,18 @@ final class ShellSession: Identifiable {
         title = launchConfiguration.command.displayName
         reportedWorkingDirectory = nil
         detectedTmuxSession = nil
-        surfaceStatus = TerminalSurfaceStatusSnapshot()
         activity = SessionActivityState()
         exitCode = nil
-        pid = nil
         lifecycle = .starting
 
         surfaceController.terminateManagedSession()
         let daemon = SessionDaemonController.shared
-        // Only route through the daemon when this pane is daemon-managed or the
+        // Only route through the daemon when this pane was daemon-managed or the
         // daemon is already up; otherwise keep the synchronous direct path so a
         // pane can always reconnect even when the daemon cannot be started.
-        if daemon.configuration.enabled, daemonSessionID != nil || daemon.isAvailable {
+        if daemon.configuration.enabled, wasDaemonManaged || daemon.isAvailable {
             // `isReconnecting` is cleared by syncManagedProcessStateAfterLaunch()
-            // once the new surface is up (see resolveShellPID).
+            // once the new surface is up.
             let direct = launchConfiguration
             Task { [weak self] in
                 guard let self else { return }
@@ -1069,54 +981,6 @@ final class ShellSession: Identifiable {
         startActivityPolling()
     }
 
-    private func resolveShellPID() {
-        let paneID = id.uuidString
-        invalidatePIDResolution()
-        let generation = launchGeneration
-        let resolver = shellPIDResolver
-        shellPIDResolutionTask = Task { [weak self] in
-            let shellPID = await resolver(paneID)
-            guard !Task.isCancelled, let self, self.launchGeneration == generation else { return }
-            self.pid = shellPID
-            if self.lifecycle == .starting {
-                self.lifecycle = .running
-            }
-            self.isReconnecting = false
-            self.shellPIDResolutionTask = nil
-        }
-    }
-
-    private func invalidatePIDResolution() {
-        launchGeneration &+= 1
-        shellPIDResolutionTask?.cancel()
-        shellPIDResolutionTask = nil
-    }
-
-    /// Discovers this pane's shell PID by searching the process tree for a descendant
-    /// of the app process whose environment contains our TREEMUX_PANE_ID.
-    /// Marked `nonisolated` so `sysctl(KERN_PROC_ALL)` / `KERN_PROCARGS2` scans
-    /// never execute on `@MainActor`.
-    nonisolated private static func defaultShellPIDResolver(paneID: String) async -> Int32? {
-        let appPID = ProcessInfo.processInfo.processIdentifier
-        let maxAttempts = 10   // 10 × 200ms = 2s
-        for _ in 0..<maxAttempts {
-            do {
-                try await Task.sleep(nanoseconds: 200_000_000)
-            } catch {
-                return nil
-            }
-            if let shellPID = ProcessTree.findDescendant(
-                of: appPID,
-                envKey: "TREEMUX_PANE_ID",
-                envValue: paneID
-            ) {
-                return shellPID
-            }
-        }
-        // A missing PID is not fatal; tmux detection falls back to snapshot filtering.
-        return nil
-    }
-
     /// libghostty reported that the process behind the surface (for daemon
     /// panes: the `treemux-helper attach` client) exited. A daemon session that
     /// is still alive is re-attached with backoff instead of showing "exited".
@@ -1147,10 +1011,8 @@ final class ShellSession: Identifiable {
             reattachAttempt = 0
         }
         reattachTask?.cancel()
-        invalidatePIDResolution()
         stopActivityPolling()
         exitCode = nil
-        pid = nil
         lifecycle = .starting
         isReattaching = true
         reattachRetryable = false
@@ -1224,7 +1086,6 @@ final class ShellSession: Identifiable {
         reconnectError = String(localized: "The connection to this session was lost.", bundle: L10n.bundle)
         applyActivity(.processExited(exitCode: nil))
         lifecycle = .exited
-        pid = nil
         isReconnecting = false
         activeLaunchBackend = nil
     }
@@ -1239,12 +1100,10 @@ final class ShellSession: Identifiable {
 
     private func finishProcessExit(exitCode: Int32?, daemonReachable: Bool) {
         let exitedBackend = activeLaunchBackend
-        invalidatePIDResolution()
         stopActivityPolling()
         applyActivity(.processExited(exitCode: exitCode))
         self.exitCode = exitCode
         lifecycle = .exited
-        pid = nil
         isReconnecting = false
         activeLaunchBackend = nil
         if case .tmuxAttach = exitedBackend {

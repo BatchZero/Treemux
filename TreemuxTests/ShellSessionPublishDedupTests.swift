@@ -12,28 +12,18 @@ import AppKit
 private final class FakeSurfaceController: ManagedTerminalSessionSurfaceController {
     var calls: [String] = []
     var latestLaunchConfiguration: TerminalLaunchConfiguration?
-    var resolvedEngine: TerminalEngineKind { .libghosttyPreferred }
     let view = NSView()
     var onResize: ((Int, Int) -> Void)?
     var onTitleChange: ((String) -> Void)?
     var onWorkingDirectoryChange: ((String?) -> Void)?
     var onFocus: (() -> Void)?
-    var onStatusChange: ((TerminalSurfaceStatusSnapshot) -> Void)?
     var onDesktopNotification: ((String, String?) -> Void)?
     var onUserInput: (() -> Void)?
-    var managedPID: Int32? { nil }
     var isManagedSessionRunning: Bool { false }
-    var needsConfirmQuit: Bool { false }
     var onProcessExit: ((Int32?) -> Void)?
     func sendText(_ text: String) {}
     func focus() { calls.append("focus") }
     func setFocused(_ isFocused: Bool) { calls.append("focused:\(isFocused)") }
-    func beginSearch(initialText: String?) {}
-    func updateSearch(_ text: String) {}
-    func searchNext() {}
-    func searchPrevious() {}
-    func endSearch() {}
-    func toggleReadOnly() {}
     func updateLaunchConfiguration(_ configuration: TerminalLaunchConfiguration) {
         latestLaunchConfiguration = configuration
         calls.append("update")
@@ -53,32 +43,9 @@ private func makeCounter(for session: ShellSession) -> ObservationChangeCounter 
         _ = session.reportedWorkingDirectory
         _ = session.lifecycle
         _ = session.exitCode
-        _ = session.pid
         _ = session.rows
         _ = session.cols
-        _ = session.surfaceStatus
         _ = session.detectedTmuxSession
-    }
-}
-
-@MainActor
-private final class ControlledShellPIDResolver {
-    private(set) var continuations: [CheckedContinuation<Int32?, Never>] = []
-
-    func resolve(paneID _: String) async -> Int32? {
-        await withCheckedContinuation { continuation in
-            continuations.append(continuation)
-        }
-    }
-
-    func waitForAttemptCount(_ count: Int) async {
-        while continuations.count < count {
-            await Task.yield()
-        }
-    }
-
-    func completeAttempt(_ index: Int, with pid: Int32?) {
-        continuations[index].resume(returning: pid)
     }
 }
 
@@ -105,23 +72,6 @@ final class ShellSessionPublishDedupTests: XCTestCase {
         XCTAssertEqual(counter.count, afterFirst, "identical resize must not republish")
         surface.onResize?(121, 40)   // changed: must publish again
         XCTAssertGreaterThan(counter.count, afterFirst)
-    }
-
-    func testIdenticalStatusSnapshotDoesNotRepublish() {
-        let surface = FakeSurfaceController()
-        let session = makeSession(surface: surface)
-        let counter = makeCounter(for: session)
-        defer { counter.stop() }
-
-        // Must differ from the session's initial default snapshot, otherwise the
-        // first delivery is itself deduped and afterFirst stays 0 vacuously.
-        var snap = TerminalSurfaceStatusSnapshot()
-        snap.isReadOnly = true
-        surface.onStatusChange?(snap)
-        let afterFirst = counter.count
-        XCTAssertGreaterThan(afterFirst, 0, "first change must be observed — guards against a dead counter")
-        surface.onStatusChange?(snap)
-        XCTAssertEqual(counter.count, afterFirst)
     }
 
     func testIdenticalTitleAndCwdDoNotRepublish() {
@@ -154,19 +104,8 @@ final class ShellSessionPublishDedupTests: XCTestCase {
         )
         XCTAssertNil(session.reportedWorkingDirectory)
         XCTAssertNil(session.detectedTmuxSession)
-        XCTAssertTrue(session.isReconnecting)
+        XCTAssertFalse(session.isReconnecting)
         XCTAssertNil(session.reconnectError)
-    }
-
-    func testReconnectIsSuppressedWhileAlreadyInProgress() {
-        let surface = FakeSurfaceController()
-        let session = makeSession(surface: surface)
-
-        session.reconnect()
-        let firstCalls = surface.calls
-        session.reconnect()
-
-        XCTAssertEqual(surface.calls, firstCalls)
     }
 
     func testReconnectRestoresFocusedPane() {
@@ -264,44 +203,10 @@ final class ShellSessionPublishDedupTests: XCTestCase {
             surface.latestLaunchConfiguration?.command.arguments.joined(separator: " ").contains("dev") == true
         )
         XCTAssertNil(session.reconnectError)
-        XCTAssertTrue(session.isReconnecting)
+        XCTAssertFalse(session.isReconnecting)
     }
 
-    func testStalePIDResolutionCannotFinishNewRetry() async {
-        let surface = FakeSurfaceController()
-        let resolver = ControlledShellPIDResolver()
-        let session = ShellSession(
-            backendConfiguration: .localShell(LocalShellConfig(
-                shellPath: "/bin/zsh",
-                arguments: ["--login"]
-            )),
-            preferredWorkingDirectory: "/tmp",
-            surfaceController: surface,
-            shellPIDResolver: resolver.resolve
-        )
-        surface.onTitleChange?("tmux attach -t dev")
-
-        session.reconnect()
-        await resolver.waitForAttemptCount(1)
-        surface.onProcessExit?(1)
-        session.retryReconnect()
-        await resolver.waitForAttemptCount(2)
-
-        resolver.completeAttempt(0, with: 111)
-        await Task.yield()
-
-        XCTAssertTrue(session.isReconnecting)
-        XCTAssertNil(session.pid)
-
-        resolver.completeAttempt(1, with: 222)
-        while session.isReconnecting {
-            await Task.yield()
-        }
-
-        XCTAssertEqual(session.pid, 222)
-    }
-
-    func testRemoteTmuxExitAfterPIDResolutionTimeoutStillOffersRecovery() async {
+    func testRemoteTmuxExitAfterReconnectStillOffersRecovery() {
         let surface = FakeSurfaceController()
         let sshTarget = SSHTarget(
             host: "server.example.com",
@@ -314,15 +219,12 @@ final class ShellSessionPublishDedupTests: XCTestCase {
         let session = ShellSession(
             backendConfiguration: .ssh(SSHSessionConfig(target: sshTarget, remoteCommand: nil)),
             preferredWorkingDirectory: "/tmp",
-            surfaceController: surface,
-            shellPIDResolver: { _ in nil }
+            surfaceController: surface
         )
         surface.onTitleChange?("tmux attach -t dev")
 
         session.reconnect()
-        while session.isReconnecting {
-            await Task.yield()
-        }
+        XCTAssertFalse(session.isReconnecting)
         XCTAssertNil(session.reconnectError)
 
         surface.onProcessExit?(1)

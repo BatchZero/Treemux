@@ -16,28 +16,18 @@ import AppKit
 private final class RecordingSurfaceController: ManagedTerminalSessionSurfaceController {
     var calls: [String] = []
     var latestLaunchConfiguration: TerminalLaunchConfiguration?
-    var resolvedEngine: TerminalEngineKind { .libghosttyPreferred }
     let view = NSView()
     var onResize: ((Int, Int) -> Void)?
     var onTitleChange: ((String) -> Void)?
     var onWorkingDirectoryChange: ((String?) -> Void)?
     var onFocus: (() -> Void)?
-    var onStatusChange: ((TerminalSurfaceStatusSnapshot) -> Void)?
     var onDesktopNotification: ((String, String?) -> Void)?
     var onUserInput: (() -> Void)?
-    var managedPID: Int32? { nil }
     var isManagedSessionRunning: Bool { true }
-    var needsConfirmQuit: Bool { false }
     var onProcessExit: ((Int32?) -> Void)?
     func sendText(_ text: String) {}
     func focus() {}
     func setFocused(_ isFocused: Bool) {}
-    func beginSearch(initialText: String?) {}
-    func updateSearch(_ text: String) {}
-    func searchNext() {}
-    func searchPrevious() {}
-    func endSearch() {}
-    func toggleReadOnly() {}
     func updateLaunchConfiguration(_ configuration: TerminalLaunchConfiguration) {
         latestLaunchConfiguration = configuration
     }
@@ -86,8 +76,7 @@ final class ShellSessionReattachTests: XCTestCase {
         let session = ShellSession(
             backendConfiguration: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: ["--login"])),
             preferredWorkingDirectory: "/tmp",
-            surfaceController: surface,
-            shellPIDResolver: { _ in nil }
+            surfaceController: surface
         )
         self.surface = surface
         self.session = session

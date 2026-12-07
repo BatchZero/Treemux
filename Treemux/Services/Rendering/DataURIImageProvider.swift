@@ -1,6 +1,5 @@
+import AppKit
 import CommonCrypto
-import MarkdownUI
-import SwiftUI
 
 /// Decodes ONLY `data:` image URIs. Returns nil for remote/file/malformed URLs —
 /// this is the mandatory SSRF/tracking mitigation for untrusted markdown (spec §6).
@@ -60,21 +59,5 @@ enum DataURIImage {
         let pixels = image.size.width * image.size.height
         guard pixels.isFinite, pixels > 0 else { return 0 }
         return Int((pixels * 4).rounded(.up))
-    }
-}
-
-/// MarkdownUI image provider that renders only `data:` images and blocks everything else.
-/// No network request is ever made — non-data URLs return EmptyView immediately.
-struct DataURIImageProvider: ImageProvider {
-    @ViewBuilder
-    func makeImage(url: URL?) -> some View {
-        if let image = DataURIImage.decode(url) {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-        } else {
-            // Remote/file/unknown image: render nothing (no network request is ever made).
-            EmptyView()
-        }
     }
 }

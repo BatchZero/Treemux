@@ -542,38 +542,6 @@ final class WorkspaceModel: Identifiable {
         return nil
     }
 
-    /// Highest-priority agent attention among the live sessions of a worktree
-    /// (`blocked` > `error` > `done` > `longCommand`), or nil when nothing needs the user.
-    func attentionKind(forWorktreePath path: String) -> AgentAttentionKind? {
-        return (tabControllers[path] ?? [:]).values
-            .flatMap { $0.sessions.values }
-            .compactMap { $0.activity.attentionKind }
-            .max { $0.priority < $1.priority }
-    }
-
-    /// Tool identities of the live sessions in a worktree, in encounter order.
-    func agentTools(forWorktreePath path: String) -> [AgentTool] {
-        var seen: [AgentTool] = []
-        for session in (tabControllers[path] ?? [:]).values.flatMap({ $0.sessions.values }) {
-            if let tool = session.activity.tool, !seen.contains(tool) {
-                seen.append(tool)
-            }
-        }
-        return seen
-    }
-
-    /// Sidebar indicator for the whole workspace, aggregating both opened
-    /// terminal sessions and alive background daemon sessions across all worktrees.
-    var sidebarActivityIndicator: SidebarIconActivityIndicator {
-        sidebarActivitySummary().indicator
-    }
-
-    /// Sidebar indicator for one worktree, combining opened sessions and alive
-    /// unattached background daemon sessions belonging to `path`.
-    func sidebarActivityIndicator(forWorktreePath path: String) -> SidebarIconActivityIndicator {
-        sidebarActivitySummary(forWorktreePath: path).indicator
-    }
-
     /// Aggregated sidebar activity summary across every worktree in this workspace.
     func sidebarActivitySummary(
         daemonSessions: [UUID: SessionSummary]? = nil,
@@ -740,28 +708,11 @@ final class WorkspaceModel: Identifiable {
         return ctrl.sessions.values.contains { $0.activity.status?.state == .working }
     }
 
-    /// Highest-priority attention across the active tab of the active worktree.
-    var activeTabAttentionKind: AgentAttentionKind? {
-        attentionKind(forTabID: activeTabID)
-    }
-
     func attentionKind(forTabID tabID: UUID?) -> AgentAttentionKind? {
         guard let tabID, let ctrl = tabControllers[activeWorktreePath]?[tabID] else { return nil }
         return ctrl.sessions.values
             .compactMap { $0.activity.attentionKind }
             .max { $0.priority < $1.priority }
-    }
-
-    /// Tool identities of the live sessions in a tab, in encounter order.
-    func agentTools(forTabID tabID: UUID?) -> [AgentTool] {
-        guard let tabID, let ctrl = tabControllers[activeWorktreePath]?[tabID] else { return [] }
-        var seen: [AgentTool] = []
-        for paneID in ctrl.layout.paneIDs {
-            if let tool = ctrl.session(for: paneID)?.activity.tool, !seen.contains(tool) {
-                seen.append(tool)
-            }
-        }
-        return seen
     }
 
     // MARK: - Initialization

@@ -275,13 +275,6 @@ struct WorkspaceTabBarView: View {
             .layoutValue(key: TabBarItemKey.self, value: false)
     }
 
-    private func tabPresentation(for tab: WorkspaceTabStateRecord) -> WorkspaceTabPresentation {
-        let controller = tab.kind == .terminal
-            ? workspace.existingController(forTabID: tab.id, worktreePath: workspace.activeWorktreePath)
-            : nil
-        return WorkspaceTabPresentation.resolve(tab: tab, controller: controller)
-    }
-
     @ViewBuilder
     private func tabItem(
         _ tab: WorkspaceTabStateRecord,
@@ -301,7 +294,8 @@ struct WorkspaceTabBarView: View {
                 )
                 .frame(minWidth: TabBarLayout.minTabWidth, maxWidth: TabBarLayout.maxTabWidth)
             } else {
-                let presentation = snapshot.presentations[tab.id] ?? tabPresentation(for: tab)
+                let presentation = snapshot.presentations[tab.id]
+                    ?? WorkspaceTabPresentation.resolve(tab: tab, controller: nil)
                 let tabPaneCount = paneCount(for: tab)
                 let otherTerminalTabs: [PaneTransferTabTarget] = (tab.kind == .terminal && tabPaneCount == 1)
                     ? snapshot.terminalTargets.filter { $0.id != tab.id }
@@ -315,7 +309,6 @@ struct WorkspaceTabBarView: View {
                     paneCount: tabPaneCount,
                     isDirty: dirtyState(for: tab),
                     dotKind: dotKind(for: tab),
-                    tmuxSession: nil,
                     isOnlyTab: workspace.tabs.count == 1,
                     otherTerminalTabs: otherTerminalTabs,
                     sliderNamespace: activeTabSliderNamespace,
@@ -427,8 +420,6 @@ private struct TabButton: View {
     let paneCount: Int
     let isDirty: Bool
     let dotKind: TabActivityDot.Kind?
-    /// tmux session badge, carried by the tab only for a lone pane.
-    let tmuxSession: String?
     /// True when this is the workspace's only tab (no close affordance).
     var isOnlyTab: Bool = false
     var otherTerminalTabs: [PaneTransferTabTarget] = []
@@ -497,19 +488,6 @@ private struct TabButton: View {
                     .foregroundStyle(isSelected || isHovered ? theme.textPrimary : theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(title)
-
-                // badge-label, neutral variant: `control` fill with `textSecondary`
-                // content so the accent stays with the underline right below it.
-                // Session name only — the kind icon already says "terminal".
-                if let tmuxSession {
-                    Text(tmuxSession)
-                        .font(DesignFonts.badgeLabel)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, Spacing.p8)
-                        .frame(height: 16)
-                        .background(theme.controlColor, in: Capsule())
-                }
 
                 // badge-count (spec §5.4): 14pt tall, r4, `control` fill.
                 if paneCount > 1 {

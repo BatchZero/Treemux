@@ -99,8 +99,3 @@ enum DaemonPaths {
         return directory
     }
 }
-
-/// Version reported in HELLO acks; the GUI passes its own bundle version.
-enum DaemonVersion {
-    static let protocolVersion = DaemonProtocol.version
-}

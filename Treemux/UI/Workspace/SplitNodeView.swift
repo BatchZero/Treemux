@@ -12,9 +12,6 @@ struct SplitNodeView: View {
     let sessionController: WorkspaceSessionController
     let node: SessionLayoutNode
     var onClosePane: (UUID) -> Void
-    /// Every terminal pane renders its own Rex-style header (program icon,
-    /// title, working directory, and pane actions).
-    var showsSinglePaneHeader: Bool = true
     /// Owning terminal tab ID, enabling cross-tab drag-and-drop and context-menu moves.
     var sourceTabID: UUID? = nil
     /// Other terminal tabs in the same worktree available as move targets.
@@ -55,8 +52,7 @@ struct SplitNodeView: View {
                         session: session,
                         onClose: { onClosePane(zoomedID) },
                         contextActions: makeContextActions(for: zoomedID, isZoomed: true),
-                        showsFocusRing: false,
-                        showsHeader: true
+                        showsFocusRing: false
                     )
                 } else {
                     PendingPaneView(sessionController: sessionController, paneID: zoomedID)
@@ -75,8 +71,7 @@ struct SplitNodeView: View {
                     onCommitDrag: handleDragCommit,
                     // Panes only need a focus ring when there is more than
                     // one of them; every pane keeps its Rex-style header.
-                    showsFocusRing: isSplit,
-                    showsHeader: isSplit || showsSinglePaneHeader
+                    showsFocusRing: isSplit
                 )
             }
         }
@@ -162,7 +157,6 @@ private struct SplitNodeBranchView: View {
     var contextActionsProvider: (UUID) -> PaneContextMenuActions
     var onCommitDrag: (PaneDragSession, PaneDragDestination) -> Void
     var showsFocusRing: Bool = false
-    var showsHeader: Bool = true
 
     @ViewBuilder
     var body: some View {
@@ -177,8 +171,7 @@ private struct SplitNodeBranchView: View {
                 onClosePane: onClosePane,
                 contextActions: contextActionsProvider(leaf.paneID),
                 onCommitDrag: onCommitDrag,
-                showsFocusRing: showsFocusRing,
-                showsHeader: showsHeader
+                showsFocusRing: showsFocusRing
             )
             .id(leaf.paneID)
         case .split(let splitNode):
@@ -280,8 +273,7 @@ private struct SplitNodeBranchView: View {
             onClosePane: onClosePane,
             contextActionsProvider: contextActionsProvider,
             onCommitDrag: onCommitDrag,
-            showsFocusRing: showsFocusRing,
-            showsHeader: showsHeader
+            showsFocusRing: showsFocusRing
         )
     }
 }
@@ -296,7 +288,6 @@ private struct PaneHostView: View {
     let contextActions: PaneContextMenuActions
     var onCommitDrag: (PaneDragSession, PaneDragDestination) -> Void
     var showsFocusRing: Bool = false
-    var showsHeader: Bool = true
 
     /// Tracks whether the current DragGesture has already initiated a session,
     /// so pressing Escape mid-drag keeps the drag cancelled until mouse-up.
@@ -337,8 +328,7 @@ private struct PaneHostView: View {
                 } : nil,
                 isBeingDragged: dragCoordinator.isDraggingPane(paneID),
                 contextActions: contextActions,
-                showsFocusRing: showsFocusRing,
-                showsHeader: showsHeader
+                showsFocusRing: showsFocusRing
             )
         } else {
             PendingPaneView(sessionController: sessionController, paneID: paneID)

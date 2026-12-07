@@ -37,29 +37,14 @@ final class WindowCommandContext {
     /// collide with window buttons across macOS 15–26.
     var trafficLightLeadingInset: CGFloat = WindowChromeMetrics.trafficLightLeadingInset
 
-    /// Measured vertical center of the macOS traffic lights measured from the
-    /// top edge of the window so inline top-bar buttons align 1:1 on the exact
-    /// same horizontal axis as the red/yellow/green window buttons.
-    var trafficLightCenterY: CGFloat = WindowChromeMetrics.defaultTrafficLightCenterY
-
-    /// Unified top chrome bar height hosting both the traffic-light-aligned
-    /// controls and the workspace tab track.
-    var topChromeHeight: CGFloat = WindowChromeMetrics.topBarHeight
-
     /// Effective leading inset for top-bar chrome controls (collapses in full screen).
     var resolvedLeadingInset: CGFloat {
         isWindowFullScreen ? Spacing.p8 : trafficLightLeadingInset
     }
 
-    /// Effective vertical midpoint for top-bar buttons (aligned to traffic
-    /// lights in windowed mode, centered in `topBarHeight` in full screen).
-    var resolvedChromeRowHeight: CGFloat {
-        isWindowFullScreen ? WindowChromeMetrics.topBarHeight : ceil(trafficLightCenterY * 2)
-    }
-
     /// Effective height for the shared sidebar/detail top chrome row.
     var resolvedTopBarHeight: CGFloat {
-        isWindowFullScreen ? WindowChromeMetrics.topBarHeight : topChromeHeight
+        WindowChromeMetrics.topBarHeight
     }
 
     var workspace: WorkspaceModel? {
@@ -689,17 +674,11 @@ final class WindowContext: NSObject, NSWindowDelegate {
 
         let rectInWindow = zoomButton.convert(zoomButton.bounds, to: nil)
         let trailingX = ceil(rectInWindow.maxX)
-        let centerFromTop = window.frame.height - rectInWindow.midY
 
         if trailingX > 24, trailingX < 140 {
             let nextInset = trailingX + Spacing.p12
             if abs(commandContext.trafficLightLeadingInset - nextInset) > 0.5 {
                 commandContext.trafficLightLeadingInset = nextInset
-            }
-        }
-        if centerFromTop >= 12, centerFromTop <= 32 {
-            if abs(commandContext.trafficLightCenterY - centerFromTop) > 0.25 {
-                commandContext.trafficLightCenterY = centerFromTop
             }
         }
     }

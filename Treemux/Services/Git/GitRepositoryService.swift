@@ -29,19 +29,6 @@ actor GitRepositoryService {
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Returns the short hash of the HEAD commit.
-    func headCommit(at path: URL) async throws -> String {
-        let result = try await ShellCommandRunner.run(
-            "/usr/bin/git",
-            arguments: ["rev-parse", "--short", "HEAD"],
-            workingDirectory: path
-        )
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(result.errorOutput)
-        }
-        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Lists all worktrees for the repository at the given path.
     func listWorktrees(at path: URL) async throws -> [WorktreeModel] {
         let result = try await ShellCommandRunner.run(
@@ -99,30 +86,25 @@ actor GitRepositoryService {
 
     /// Lightweight metadata-only inspection (branch + worktrees) for sidebar
     /// refreshes. Skips `git status --porcelain` working-tree crawls and
-    /// upstream rev-list queries that the sidebar does not display.
+    /// upstream rev-list queries, and derives `currentBranch` from the matching
+    /// worktree entry to avoid spawning a second `git rev-parse` subprocess.
     func inspectMetadata(at path: URL) async throws -> RepositorySnapshot {
-        async let branch = currentBranch(at: path)
-        async let worktrees = listWorktrees(at: path)
+        let worktrees = try await listWorktrees(at: path)
+        let resolvedPath = path.standardizedFileURL.resolvingSymlinksInPath().path
+        let branchFromWorktree = worktrees.first {
+            $0.path.standardizedFileURL.resolvingSymlinksInPath().path == resolvedPath
+        }?.branch
+        let branch: String
+        if let branchFromWorktree, !branchFromWorktree.isEmpty {
+            branch = branchFromWorktree
+        } else {
+            branch = try await currentBranch(at: path)
+        }
         return RepositorySnapshot(
-            currentBranch: try await branch,
+            currentBranch: branch,
             headCommit: nil,
-            worktrees: try await worktrees,
+            worktrees: worktrees,
             status: nil
-        )
-    }
-
-    /// Inspects the repository and returns a full snapshot of its state.
-    func inspectRepository(at path: URL) async throws -> RepositorySnapshot {
-        async let branch = currentBranch(at: path)
-        async let head = headCommit(at: path)
-        async let worktrees = listWorktrees(at: path)
-        let status = try? await repositoryStatus(at: path)
-
-        return RepositorySnapshot(
-            currentBranch: try await branch,
-            headCommit: try await head,
-            worktrees: try await worktrees,
-            status: status
         )
     }
 
@@ -132,9 +114,8 @@ actor GitRepositoryService {
     /// Avoids expensive remote `git status --porcelain` working-tree scans on
     /// every 30-second poll and window activation.
     func inspectMetadata(remotePath: String, sshTarget: SSHTarget) async throws -> RepositorySnapshot {
-        let escapedPath = shellEscape(remotePath)
         let script = """
-        cd \(escapedPath) && \
+        cd \(remotePath.shellQuoted) && \
         echo __BRANCH__ && git rev-parse --abbrev-ref HEAD && \
         echo __WORKTREE__ && git worktree list --porcelain
         """
@@ -142,108 +123,44 @@ actor GitRepositoryService {
         guard result.exitCode == 0 else {
             throw GitError.commandFailed(result.errorOutput)
         }
-        return parseRemoteInspection(result.output, includeStatus: false)
+        return parseRemoteMetadata(result.output)
     }
 
-    /// Inspects a remote repository via SSH and returns a snapshot of its state.
-    func inspectRepository(remotePath: String, sshTarget: SSHTarget) async throws -> RepositorySnapshot {
-        let escapedPath = shellEscape(remotePath)
-        // Run branch, head, worktree, and status commands in one SSH invocation to minimize round-trips.
-        let script = """
-        cd \(escapedPath) && \
-        echo __BRANCH__ && git rev-parse --abbrev-ref HEAD && \
-        echo __HEAD__ && git rev-parse --short HEAD && \
-        echo __WORKTREE__ && git worktree list --porcelain && \
-        echo __STATUS__ && git --no-optional-locks status --porcelain && \
-        echo __AHEAD_BEHIND__ && git rev-list --left-right --count HEAD...@{upstream} 2>/dev/null || true
-        """
-        let result = try await runSSH(target: sshTarget, command: script)
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(result.errorOutput)
-        }
-        return parseRemoteInspection(result.output, includeStatus: true)
-    }
-
-    /// Parses the combined output of the remote inspection script.
-    private func parseRemoteInspection(_ output: String, includeStatus: Bool) -> RepositorySnapshot {
+    /// Parses the combined output of the remote metadata inspection script.
+    private func parseRemoteMetadata(_ output: String) -> RepositorySnapshot {
         var branch: String?
-        var head: String?
         var worktreeOutput = ""
-        var changedCount = 0
-        var untrackedCount = 0
-        var aheadBehindOutput = ""
 
-        enum Section { case none, branch, head, worktree, status, aheadBehind }
+        enum Section { case none, branch, worktree }
         var section: Section = .none
 
         for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
             switch line {
             case "__BRANCH__": section = .branch; continue
-            case "__HEAD__": section = .head; continue
             case "__WORKTREE__": section = .worktree; continue
-            case "__STATUS__": section = .status; continue
-            case "__AHEAD_BEHIND__": section = .aheadBehind; continue
             default: break
             }
             switch section {
             case .branch:
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { branch = trimmed }
-            case .head:
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { head = trimmed }
             case .worktree:
                 worktreeOutput.append(contentsOf: line)
                 worktreeOutput.append("\n")
-            case .status:
-                if !line.isEmpty {
-                    if line.hasPrefix("??") {
-                        untrackedCount += 1
-                    } else {
-                        changedCount += 1
-                    }
-                }
-            case .aheadBehind:
-                aheadBehindOutput.append(line.trimmingCharacters(in: .whitespacesAndNewlines))
             case .none:
                 break
             }
         }
 
-        let worktrees = parseWorktreeList(worktreeOutput)
-
-        var status: RepositoryStatusSnapshot?
-        if includeStatus {
-            var ahead = 0
-            var behind = 0
-            let abParts = aheadBehindOutput.split(separator: "\t")
-            if abParts.count == 2 {
-                ahead = Int(abParts[0]) ?? 0
-                behind = Int(abParts[1]) ?? 0
-            }
-            status = RepositoryStatusSnapshot(
-                changedFileCount: changedCount,
-                aheadCount: ahead,
-                behindCount: behind,
-                untrackedCount: untrackedCount
-            )
-        }
-
         return RepositorySnapshot(
             currentBranch: branch,
-            headCommit: head,
-            worktrees: worktrees,
-            status: status
+            headCommit: nil,
+            worktrees: parseWorktreeList(worktreeOutput),
+            status: nil
         )
     }
 
     // MARK: - SSH Helper
-
-    private struct SSHResult {
-        let exitCode: Int32
-        let output: String
-        let errorOutput: String
-    }
 
     /// Wall-clock ceiling for one remote inspection. `ConnectTimeout` only
     /// bounds the handshake; a remote git that stalls afterwards (hung
@@ -255,43 +172,12 @@ actor GitRepositoryService {
     /// Runs a command on a remote host via system SSH. Argument construction
     /// (including ControlMaster connection reuse) is shared with SFTPService
     /// via SSHMultiplexing.
-    private func runSSH(target: SSHTarget, command: String) async throws -> SSHResult {
-        let result = try await ShellCommandRunner.run(
+    private func runSSH(target: SSHTarget, command: String) async throws -> CommandResult {
+        try await ShellCommandRunner.run(
             "/usr/bin/ssh",
             arguments: SSHMultiplexing.sshArguments(target: target, command: command),
             timeout: Self.remoteCommandTimeout
         )
-        return SSHResult(exitCode: result.exitCode, output: result.output, errorOutput: result.errorOutput)
-    }
-
-    private func shellEscape(_ path: String) -> String {
-        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
-    // MARK: - Local Worktree Management
-
-    /// Creates a new worktree for the given branch at the target path.
-    func createWorktree(at repoPath: URL, branch: String, targetPath: URL) async throws {
-        let result = try await ShellCommandRunner.run(
-            "/usr/bin/git",
-            arguments: ["worktree", "add", targetPath.path, branch],
-            workingDirectory: repoPath
-        )
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(result.errorOutput)
-        }
-    }
-
-    /// Removes the worktree at the given path.
-    func removeWorktree(at repoPath: URL, worktreePath: URL) async throws {
-        let result = try await ShellCommandRunner.run(
-            "/usr/bin/git",
-            arguments: ["worktree", "remove", worktreePath.path],
-            workingDirectory: repoPath
-        )
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(result.errorOutput)
-        }
     }
 
     // MARK: - Parsing

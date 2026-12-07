@@ -31,9 +31,6 @@ enum TabBarLayout {
         guard available > 0 else { return max }
         return Swift.min(Swift.max(available / CGFloat(count), min), max)
     }
-    /// Widest a fill item (the lone-pane cwd label) grows to. Unlike tabs it
-    /// only ever takes leftover strip width, never room a tab could use.
-    static let maxFillWidth: CGFloat = 280
 
     /// Resolves the laid-out width of each tab.
     ///
@@ -89,13 +86,6 @@ struct TabBarItemKey: LayoutValueKey {
     static let defaultValue = true
 }
 
-/// Marks a strip item that only takes the width left over after the tabs and
-/// fixed chrome have been sized (the lone-pane cwd label). It never shrinks a
-/// tab and collapses to zero width once the tabs already overflow.
-struct TabBarFillItemKey: LayoutValueKey {
-    static let defaultValue = false
-}
-
 /// Horizontal strip layout that applies `TabBarLayout`: tabs at their ideal
 /// width, shrunk proportionally once the strip overflows `availableWidth`,
 /// with chrome kept at its natural width. Lives inside a horizontal
@@ -142,31 +132,26 @@ struct AdaptiveTabBarLayout: Layout {
     }
 
     /// One width per subview plus the max subview height in a single measurement pass:
-    /// chrome at its natural width, tabs through `TabBarLayout.resolveWidths` with the
-    /// chrome and gaps taken out first, fill items with whatever is left (up to `TabBarLayout.maxFillWidth`).
+    /// chrome at its natural width, tabs through `TabBarLayout` with chrome and gaps taken out first.
     private func measureLayout(_ subviews: Subviews) -> (widths: [CGFloat], height: CGFloat) {
         var ideals: [CGFloat] = []
         ideals.reserveCapacity(subviews.count)
         var fixed: [Int: CGFloat] = [:]
-        var fills: [Int: CGFloat] = [:]
         var maxHeight: CGFloat = 0
 
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
             if size.height > maxHeight { maxHeight = size.height }
-            if subviews[index][TabBarFillItemKey.self] {
-                fills[index] = min(size.width, TabBarLayout.maxFillWidth)
-            } else if subviews[index][TabBarItemKey.self] {
+            if subviews[index][TabBarItemKey.self] {
                 ideals.append(min(max(size.width, minTabWidth), maxTabWidth))
             } else {
                 fixed[index] = size.width
             }
         }
 
-        // Tabs are sized as if the fill items took no room; only the remainder
-        // goes to them, in strip order.
         let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
         let fixedWidth = fixed.values.reduce(0, +)
+        let resolved: [CGFloat]
         if uniform, !ideals.isEmpty {
             let width = TabBarLayout.uniformWidth(
                 count: ideals.count,
@@ -174,26 +159,21 @@ struct AdaptiveTabBarLayout: Layout {
                 min: minTabWidth,
                 max: maxTabWidth
             )
-            ideals = Array(repeating: width, count: ideals.count)
+            resolved = Array(repeating: width, count: ideals.count)
+        } else {
+            resolved = TabBarLayout.resolveWidths(
+                ideals: ideals,
+                available: availableWidth - fixedWidth - gaps,
+                spacing: 0,
+                minWidth: minTabWidth
+            )
         }
-        let resolved = TabBarLayout.resolveWidths(
-            ideals: ideals,
-            available: availableWidth - fixedWidth - gaps,
-            spacing: 0,
-            minWidth: minTabWidth
-        )
-        let measured = availableWidth > 0
-        var leftover = max(0, availableWidth - fixedWidth - gaps - resolved.reduce(0, +))
 
         var widths: [CGFloat] = []
         widths.reserveCapacity(subviews.count)
         var tabIndex = 0
         for index in subviews.indices {
             if let width = fixed[index] {
-                widths.append(width)
-            } else if let ideal = fills[index] {
-                let width = measured ? min(leftover, ideal) : ideal
-                leftover -= width
                 widths.append(width)
             } else {
                 widths.append(resolved[tabIndex])

@@ -10,46 +10,24 @@ import Foundation
 /// when any watched path is modified, enabling automatic git status refresh.
 @MainActor
 final class WorkspaceMetadataWatchService {
-    private struct WatchHandle {
-        let workspaceID: UUID
-        let path: String
-        let descriptor: Int32
-        let source: DispatchSourceFileSystemObject
-    }
-
     private let fileManager = FileManager.default
     private let queue = DispatchQueue(label: "com.batchzero.treemux.metadata-watch")
-    /// Active watch handles indexed by `workspaceID` -> `path`, allowing O(1)
+    /// Active watch sources indexed by `workspaceID` -> `path`, allowing O(1)
     /// incremental diffing so steady-state refreshes never tear down and reopen FDs.
-    private var handlesByWorkspace: [UUID: [String: WatchHandle]] = [:]
+    private var sourcesByWorkspace: [UUID: [String: DispatchSourceFileSystemObject]] = [:]
     private var pendingCallbacks: [UUID: DispatchWorkItem] = [:]
 
     deinit {
         // Cancel all sources synchronously; cancel handlers close descriptors.
         for workItem in pendingCallbacks.values { workItem.cancel() }
         pendingCallbacks.removeAll()
-        for handles in handlesByWorkspace.values {
-            for handle in handles.values { handle.source.cancel() }
+        for sources in sourcesByWorkspace.values {
+            for source in sources.values { source.cancel() }
         }
-        handlesByWorkspace.removeAll()
+        sourcesByWorkspace.removeAll()
     }
 
     // MARK: - Public API
-
-    /// Configures watchers for the given workspaces.
-    /// Diffs against active watchers instead of tearing down unchanged FDs.
-    func configure(
-        workspaces: [WorkspaceModel],
-        onChange: @escaping @Sendable (UUID) -> Void
-    ) {
-        let activeIDs = Set(workspaces.map(\.id))
-        for existingID in Array(handlesByWorkspace.keys) where !activeIDs.contains(existingID) {
-            stopWatching(workspaceID: existingID)
-        }
-        for workspace in workspaces {
-            watch(workspace: workspace, onChange: onChange)
-        }
-    }
 
     /// Starts or incrementally updates git metadata watchers for a single workspace.
     /// Existing descriptors for unchanged paths are preserved without closing/reopening.
@@ -59,25 +37,25 @@ final class WorkspaceMetadataWatchService {
             return
         }
         let desiredPaths = Set(watchPaths(for: workspace))
-        var existing = handlesByWorkspace[workspace.id] ?? [:]
+        var existing = sourcesByWorkspace[workspace.id] ?? [:]
 
-        // Close only handles for paths that disappeared.
-        for (path, handle) in existing where !desiredPaths.contains(path) {
-            handle.source.cancel()
+        // Close only sources for paths that disappeared.
+        for (path, source) in existing where !desiredPaths.contains(path) {
+            source.cancel()
             existing.removeValue(forKey: path)
         }
 
         // Open only newly added paths.
         for path in desiredPaths where existing[path] == nil {
-            if let handle = makeWatchHandle(path: path, workspaceID: workspace.id, onChange: onChange) {
-                existing[path] = handle
+            if let source = makeWatchSource(path: path, workspaceID: workspace.id, onChange: onChange) {
+                existing[path] = source
             }
         }
 
         if existing.isEmpty {
-            handlesByWorkspace.removeValue(forKey: workspace.id)
+            sourcesByWorkspace.removeValue(forKey: workspace.id)
         } else {
-            handlesByWorkspace[workspace.id] = existing
+            sourcesByWorkspace[workspace.id] = existing
         }
     }
 
@@ -86,35 +64,20 @@ final class WorkspaceMetadataWatchService {
         pendingCallbacks[workspaceID]?.cancel()
         pendingCallbacks.removeValue(forKey: workspaceID)
 
-        if let removed = handlesByWorkspace.removeValue(forKey: workspaceID) {
-            for handle in removed.values {
-                handle.source.cancel()
+        if let removed = sourcesByWorkspace.removeValue(forKey: workspaceID) {
+            for source in removed.values {
+                source.cancel()
             }
         }
-    }
-
-    /// Stops all watchers and clears state.
-    func stopAll() {
-        for workItem in pendingCallbacks.values {
-            workItem.cancel()
-        }
-        pendingCallbacks.removeAll()
-
-        for handles in handlesByWorkspace.values {
-            for handle in handles.values {
-                handle.source.cancel()
-            }
-        }
-        handlesByWorkspace.removeAll()
     }
 
     // MARK: - Private
 
-    private func makeWatchHandle(
+    private func makeWatchSource(
         path: String,
         workspaceID: UUID,
         onChange: @escaping @Sendable (UUID) -> Void
-    ) -> WatchHandle? {
+    ) -> DispatchSourceFileSystemObject? {
         let descriptor = open(path, O_EVTONLY)
         guard descriptor >= 0 else { return nil }
 
@@ -133,12 +96,7 @@ final class WorkspaceMetadataWatchService {
         }
         source.resume()
 
-        return WatchHandle(
-            workspaceID: workspaceID,
-            path: path,
-            descriptor: descriptor,
-            source: source
-        )
+        return source
     }
 
     /// Debounces the change callback per workspace to avoid rapid-fire refreshes.

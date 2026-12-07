@@ -6,41 +6,6 @@
 import AppKit
 import SwiftUI
 
-enum TerminalReconnectControlState: Equatable {
-    case enabled
-    case reconnecting
-    case failed
-
-    static func resolve(isReconnecting: Bool, reconnectError: String?) -> Self {
-        if reconnectError != nil { return .failed }
-        if isReconnecting { return .reconnecting }
-        return .enabled
-    }
-}
-
-enum TerminalReconnectThemeRole: Equatable {
-    case accent
-    case secondaryText
-}
-
-enum TerminalReconnectRecoveryAction: Equatable {
-    case retry
-    case startShell
-}
-
-enum TerminalReconnectPresentation {
-    static let progressRole = TerminalReconnectThemeRole.accent
-
-    static func role(for action: TerminalReconnectRecoveryAction) -> TerminalReconnectThemeRole {
-        switch action {
-        case .retry:
-            return .accent
-        case .startShell:
-            return .secondaryText
-        }
-    }
-}
-
 /// Lightweight target tab descriptor for the pane context menu's
 /// "Move Pane to Tab" submenu.
 struct PaneTransferTabTarget: Identifiable, Equatable {
@@ -86,10 +51,6 @@ struct TerminalPaneView: View {
     /// The focus ring only distinguishes panes from each other, so it is drawn
     /// in split layouts only (a lone pane is always "focused").
     var showsFocusRing: Bool = false
-    /// Whether this pane renders its header bar. Enabled for both single and
-    /// split panes so program metadata and split/zoom/close controls are always
-    /// directly reachable on the pane itself.
-    var showsHeader: Bool = true
     @State private var showsReconnectConfirmation = false
     @State private var isHeaderHovered = false
 
@@ -101,8 +62,8 @@ struct TerminalPaneView: View {
         RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
     }
 
-    /// Disconnected / error / reconnecting states keep the header (and with it
-    /// the reconnect button) reachable even in a single-pane layout.
+    /// Disconnected / error / reconnecting states keep the reconnect control
+    /// visible on the pane header.
     private var showsReconnectHeader: Bool {
         session.lifecycle == .exited
             || session.isReconnecting
@@ -111,26 +72,9 @@ struct TerminalPaneView: View {
             || session.reconnectError != nil
     }
 
-    private var drawsHeader: Bool { showsHeader || showsReconnectHeader }
-
     var body: some View {
         VStack(spacing: 0) {
-            // Pane header. In a split the full header is always drawn; a lone
-            // pane only gets the compact reconnect row while it is unhealthy,
-            // fading in / out instead of popping the 28pt row. Opacity only,
-            // so the fade survives Reduce Motion; the terminal below is sized
-            // by the plain (un-animated) transaction and snaps once.
-            Group {
-                if drawsHeader {
-                    if showsHeader {
-                        paneHeader
-                    } else {
-                        lonePaneReconnectRow
-                    }
-                }
-            }
-            .transition(.opacity)
-            .animation(reduceMotion ? Motion.reduced : Motion.hover, value: drawsHeader)
+            paneHeader
 
             Group {
                 if let notice = session.remoteServerNotice {
@@ -389,22 +333,6 @@ struct TerminalPaneView: View {
         Button("Close Pane", action: onClose)
     }
 
-    /// Lone-pane stand-in for the header while the session is unhealthy: the
-    /// tab already carries title / cwd / tmux, so this is only the status dot
-    /// and the reconnect / close controls, right-aligned on the 28pt row.
-    private var lonePaneReconnectRow: some View {
-        HStack(spacing: Spacing.p4) {
-            Spacer(minLength: 0)
-            PaneStatusDot(color: statusColor)
-            reconnectButton
-            closeButton
-        }
-        .padding(.horizontal, Spacing.p8)
-        .frame(height: 28)
-        .background(theme.paneBackground)
-        .hairline(.bottom)
-    }
-
     private var reconnectButton: some View {
         Button {
             showsReconnectConfirmation = true
@@ -412,7 +340,7 @@ struct TerminalPaneView: View {
             if session.isReconnecting {
                 ProgressView()
                     .controlSize(.mini)
-                    .tint(themeColor(for: TerminalReconnectPresentation.progressRole))
+                    .tint(theme.accentColor)
             } else {
                 Image(systemName: "arrow.clockwise")
                     .font(DesignFonts.glyph(10))
@@ -422,16 +350,6 @@ struct TerminalPaneView: View {
         .disabled(session.isReconnecting)
         .help("Reconnect Pane")
         .accessibilityLabel("Reconnect Pane")
-    }
-
-    private var closeButton: some View {
-        Button(action: onClose) {
-            Image(systemName: "xmark")
-                .font(DesignFonts.glyph(10))
-        }
-        .buttonStyle(.iconSmall)
-        .help("Close Pane")
-        .accessibilityLabel("Close Pane")
     }
 
     @ViewBuilder
@@ -565,35 +483,7 @@ struct TerminalPaneView: View {
         .accessibilityLabel("Reconnecting to session")
     }
 
-    // MARK: - Path display
-
-    /// Replaces the home-directory prefix with "~".
-    static func homeAbbreviated(_ path: String) -> String {
-        PaneHeaderPresentation.homeAbbreviated(path)
-    }
-
-    /// `homeAbbreviated(_:)`, reduced to the last two components behind an
-    /// explicit ellipsis (`…/Sources/Feature`) whenever the path spans more
-    /// than two — so the informative tail is what survives the header's narrow
-    /// width instead of being cut off by truncation. Shared with the tab bar's
-    /// lone-pane cwd label so the two never abbreviate differently.
-    static func abbreviatedPath(_ path: String) -> String {
-        let base = homeAbbreviated(path)
-        let components = base.split(separator: "/", omittingEmptySubsequences: true)
-        guard components.count > 2 else { return base }
-        return "…/" + components.suffix(2).joined(separator: "/")
-    }
-
     // MARK: - Helpers
-
-    private func themeColor(for role: TerminalReconnectThemeRole) -> Color {
-        switch role {
-        case .accent:
-            return theme.accentColor
-        case .secondaryText:
-            return theme.textSecondary
-        }
-    }
 
     /// Lifecycle dot, mapped onto theme tokens (never hard-coded colors).
     private var statusColor: Color {
