@@ -665,8 +665,17 @@ final class DaemonSession {
                 guard let message = try? DaemonMessageCoding.decode(AttachingMessage.self, from: frame.payload) else { continue }
                 lock.lock()
                 reconnectAttempt = 0
+                let currentRows = self.rows
+                let currentCols = self.cols
                 let hook = hooks
                 lock.unlock()
+                // RelayClient attaches with a fixed 24x80 default (no remote tty);
+                // immediately push the pane's actual dimensions on connect/reconnect.
+                if currentRows > 0, currentCols > 0,
+                   currentRows != message.rows || currentCols != message.cols,
+                   let resizePayload = try? DaemonMessageCoding.encode(ResizeMessage(rows: currentRows, cols: currentCols)) {
+                    _ = currentRelay()?.send(DaemonFrame(type: .resize, payload: resizePayload))
+                }
                 updateMeta(title: message.meta.title, workingDirectory: message.meta.workingDirectory)
                 DaemonLog.info("session \(id): relay attached (\(message.replayBytes) replay bytes, remote alive=\(message.alive))")
                 hook?.broadcastEvent(DaemonEventMessage(type: .relayStateChanged, timestamp: Date(), sessionID: id, state: "connected"), nil)

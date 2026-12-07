@@ -37,6 +37,9 @@ final class RemoteRelayTests: XCTestCase {
         XCTAssertEqual(remote.executable, "", "empty executable = the remote login shell")
         XCTAssertEqual(remote.workingDirectory, "/srv/app")
         XCTAssertEqual(remote.displayName, "me@example.com")
+        XCTAssertEqual(remote.environment["TERM"], "xterm-256color")
+        XCTAssertEqual(remote.environment["COLORTERM"], "truecolor")
+        XCTAssertEqual(remote.environment["TERM_PROGRAM"], "Treemux")
         // one-shot kill command for when the link is down
         let kill = try XCTUnwrap(backend.relayKillCommand)
         XCTAssertTrue(kill.contains("kill"))
@@ -51,6 +54,9 @@ final class RemoteRelayTests: XCTestCase {
         XCTAssertEqual(remote.executable, "/bin/sh")
         XCTAssertEqual(remote.arguments, ["-c", "cd /srv && npm run dev"])
         XCTAssertNil(remote.workingDirectory)
+        XCTAssertEqual(remote.environment["TERM"], "xterm-256color")
+        XCTAssertEqual(remote.environment["COLORTERM"], "truecolor")
+        XCTAssertEqual(remote.environment["TERM_PROGRAM"], "Treemux")
     }
 
     func testSpawnBackendCodingRoundTripsRelayFields() throws {

@@ -225,13 +225,7 @@ private final class RelayRunner {
             throw DaemonControlError.serverError(code: "bad_resume", message: "empty resume argv")
         }
         let fallbackBackend = try? JSONDecoder().decode(DaemonSpawnBackend.self, from: fallbackPayload)
-        var environment = ProcessInfo.processInfo.environment
-        for key in ["TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"] {
-            environment.removeValue(forKey: key)
-        }
-        if let extraEnv = fallbackBackend?.environment {
-            for (k, v) in extraEnv { environment[k] = v }
-        }
+        let environment = Self.mergedRemoteEnvironment(overrides: fallbackBackend?.environment)
         let program = resume.app ?? URL(fileURLWithPath: executable).lastPathComponent
         let backend = DaemonSpawnBackend(
             executable: executable,
@@ -259,6 +253,7 @@ private final class RelayRunner {
             backend.executable = ProcessInfo.processInfo.environment["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/sh"
             backend.arguments = ["-l"]
         }
+        backend.environment = Self.mergedRemoteEnvironment(overrides: backend.environment)
         if backend.displayName.isEmpty {
             backend.displayName = URL(fileURLWithPath: backend.executable).lastPathComponent
         }
@@ -271,6 +266,35 @@ private final class RelayRunner {
             replacesSessionID: options.sessionID
         )
         try sendSpawnAndAwaitReply(message, description: backend.executable)
+    }
+
+    /// Inherits the remote host's environment (`HOME`, `PATH`, `LANG`, `USER`, ...)
+    /// for daemon-spawned remote sessions, strips outer multiplexer markers, overlays
+    /// non-empty client-supplied terminal variables, and guarantees `TERM`/`COLORTERM`
+    /// even over a non-PTY `ssh -T` relay channel.
+    private static func mergedRemoteEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        overrides: [String: String]?
+    ) -> [String: String] {
+        var environment = base
+        for key in ["TMUX", "TMUX_PANE", "STY"] {
+            environment.removeValue(forKey: key)
+        }
+        for key in environment.keys where key.hasPrefix("ZELLIJ") {
+            environment.removeValue(forKey: key)
+        }
+        if let overrides {
+            for (k, v) in overrides where !v.isEmpty {
+                environment[k] = v
+            }
+        }
+        if environment["TERM"].map(\.isEmpty) ?? true {
+            environment["TERM"] = "xterm-256color"
+        }
+        if environment["COLORTERM"].map(\.isEmpty) ?? true {
+            environment["COLORTERM"] = "truecolor"
+        }
+        return environment
     }
 
     private func sendSpawnAndAwaitReply(_ message: SpawnMessage, description: String) throws {

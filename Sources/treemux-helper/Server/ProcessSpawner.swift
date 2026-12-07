@@ -70,6 +70,8 @@ enum ProcessSpawner {
 
     /// `PATH` used when the spec's environment does not carry one.
     static let defaultPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+    /// Fallback `TERM` for PTY children when neither client nor host sets one.
+    static let defaultTerm = "xterm-256color"
 
     static func spawn(_ spec: Spec) throws -> Result {
         guard !spec.executable.isEmpty, spec.executable.count < 4096 else {
@@ -198,6 +200,9 @@ enum ProcessSpawner {
         }
         for (key, value) in extra where !key.contains("\0") && !value.contains("\0") {
             environment[key] = value
+        }
+        if environment["TERM"].map(\.isEmpty) ?? true {
+            environment["TERM"] = defaultTerm
         }
         return environment
     }

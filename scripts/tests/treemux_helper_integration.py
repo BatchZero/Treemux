@@ -158,6 +158,16 @@ try:
     assert b"30 100" in out, ("resize not propagated", out[-500:])
     print("resize ok (30 100)")
 
+    # 10b. live SIGWINCH to a narrow/short pane (<24 rows and <80 cols) must
+    #      propagate verbatim without clamping up to 24x80.
+    fcntl.ioctl(m2, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 43, 0, 0))
+    os.kill(proc.pid, signal.SIGWINCH)
+    time.sleep(0.4)
+    os.write(m2, b"stty size\n")
+    out = read_until(m2, rb"18 43")
+    assert b"18 43" in out, ("narrow resize clamped or lost", out[-500:])
+    print("narrow live resize ok (18 43)")
+
     # 11. exit the shell through the attach client: attach exits with the shell's code
     os.write(m2, b"exit 7\n")
     rc = proc.wait(timeout=10)
@@ -193,7 +203,7 @@ try:
     STATE2 = tempfile.mkdtemp(prefix="treemux-it-relay-"); os.chmod(STATE2, 0o700)
     SOCKET2 = os.path.join(STATE2, "server", "treemux.sock")
     sid_r = str(__import__("uuid").uuid4()).upper()
-    remote_backend = {"executable": shell, "arguments": ["-l"], "environment": dict(os.environ), "workingDirectory": "/tmp", "displayName": "relay"}
+    remote_backend = {"executable": shell, "arguments": ["-l"], "environment": {}, "workingDirectory": "/tmp", "displayName": "relay"}
     if shell.endswith("bash"):
         remote_backend["environment"]["PROMPT_COMMAND"] = "printf '\\033]0;relay-it\\007'"
     spawn_b64 = base64.b64encode(_json.dumps(remote_backend).encode()).decode()
@@ -217,10 +227,19 @@ try:
     out = read_until(m3, rb"RELAY_11")
     assert b"RELAY_11" in out, out[-500:]
     print("relay: output flows A -> GUI")
+    # Even with an empty --spawn environment, RelayClient must inherit host env
+    # (HOME/PATH) and ensure TERM/COLORTERM are populated.
+    os.write(m3, b'echo "ENV_CHECK:$TERM:$COLORTERM:${HOME:+OK}"\n')
+    out = read_until(m3, rb"ENV_CHECK:[^:\r\n]+:[^:\r\n]+:OK")
+    assert re.search(rb"ENV_CHECK:[^:\r\n]+:[^:\r\n]+:OK", out), ("remote env / TERM missing", out[-500:])
+    print("relay: remote env + TERM ok")
+    fcntl.ioctl(m3, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 43, 0, 0))
+    os.kill(proc3.pid, signal.SIGWINCH)
+    time.sleep(0.4)
     os.write(m3, b"stty size\n")
-    out = read_until(m3, rb"24 80")
-    assert b"24 80" in out, ("RESIZE through the relay", out[-400:])
-    print("relay: resize through the relay ok")
+    out = read_until(m3, rb"18 43")
+    assert b"18 43" in out, ("narrow RESIZE through the relay", out[-400:])
+    print("relay: narrow resize through the relay ok (18 43)")
     # relay link killed (as if ssh died): A reconnects with backoff, B replays
     relay_pid = mine_a["attachedClients"] and None
     pl = subprocess.run(["pgrep", "-f", HELPER + " attach " + sid_r + " --relay"], capture_output=True, text=True)
@@ -233,10 +252,13 @@ try:
     lst_b = _json.loads(run(["list", "--state-dir", STATE2]).stdout)
     mine_b = [s for s in lst_b["sessions"] if s["sessionID"].upper() == sid_r][0]
     assert mine_b["attachedClients"] == 1, ("remote sees the reconnected relay", mine_b)
+    os.write(m3, b"stty size\n")
+    out = read_until(m3, rb"18 43", timeout=8)
+    assert b"18 43" in out, ("narrow size must be re-synced after relay reconnect", out[-500:])
     os.write(m3, b"echo AFTER_RECONNECT\n")
     out = read_until(m3, rb"AFTER_RECONNECT", timeout=8)
     assert b"AFTER_RECONNECT" in out, ("output after relay reconnect", out[-500:])
-    print("relay: reconnect + replay ok")
+    print("relay: reconnect + resize sync + replay ok")
     # KILL on A travels through the relay: the remote session exits, A follows
     run(["kill", sid_r, "--state-dir", STATE])
     for _ in range(100):

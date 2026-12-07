@@ -468,6 +468,15 @@ enum RemoteRelay {
         return arguments
     }
 
+    /// Terminal capability defaults forwarded to the remote server. Host-specific
+    /// variables (`HOME`, `PATH`, `LANG`, ...) are inherited on the remote side
+    /// by `RelayClient`; these tell the remote shell what terminal is attached.
+    static let defaultRemoteEnvironment: [String: String] = [
+        "TERM": "xterm-256color",
+        "COLORTERM": "truecolor",
+        "TERM_PROGRAM": "Treemux",
+    ]
+
     /// What the remote server should run: the configured remote command, or
     /// the login shell (empty `executable` lets the relay pick `$SHELL -l`).
     static func remoteBackend(for config: SSHSessionConfig, workingDirectory: String?) -> DaemonSpawnBackend {
@@ -476,7 +485,7 @@ enum RemoteRelay {
             return DaemonSpawnBackend(
                 executable: "/bin/sh",
                 arguments: ["-c", command],
-                environment: [:],
+                environment: defaultRemoteEnvironment,
                 workingDirectory: remotePath,
                 displayName: config.target.displayName
             )
@@ -484,7 +493,7 @@ enum RemoteRelay {
         return DaemonSpawnBackend(
             executable: "",
             arguments: [],
-            environment: [:],
+            environment: defaultRemoteEnvironment,
             workingDirectory: remotePath,
             displayName: config.target.displayName
         )

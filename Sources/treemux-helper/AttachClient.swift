@@ -79,7 +79,7 @@ private final class AttachRunner {
             "state": options.stateDirectory.path,
         ])
 
-        guard setRawMode(), let size = currentWindowSize() else {
+        guard setRawMode(), let size = currentWindowSize(fallbackOnZero: true) else {
             stderr("attach: stdin is not a tty")
             logExit(code: 2, reason: .failed("stdin is not a tty"))
             return 2
@@ -184,12 +184,21 @@ private final class AttachRunner {
         _ = tcsetattr(STDIN_FILENO, TCSANOW, &originalTermios)
     }
 
-    private func currentWindowSize() -> (rows: UInt16, cols: UInt16)? {
+    /// Reads the host PTY's window size. When `fallbackOnZero` is true (initial
+    /// attach), a zero dimension falls back to 24x80 so a fresh PTY that has not
+    /// yet been sized still attaches; non-zero dimensions smaller than 24x80
+    /// (e.g. narrow or short split panes) are preserved verbatim.
+    private func currentWindowSize(fallbackOnZero: Bool) -> (rows: UInt16, cols: UInt16)? {
         var size = winsize()
         guard Platform.ioctl(STDIN_FILENO, UInt(TIOCGWINSZ), &size) == 0 else { return nil }
-        // A fresh pty may report 0x0 until the host sets it; fall back to a
-        // sane default so the attach still starts.
-        return (max(size.ws_row, 24), max(size.ws_col, 80))
+        if fallbackOnZero {
+            return (
+                size.ws_row > 0 ? size.ws_row : 24,
+                size.ws_col > 0 ? size.ws_col : 80
+            )
+        }
+        guard size.ws_row > 0, size.ws_col > 0 else { return nil }
+        return (size.ws_row, size.ws_col)
     }
 
     // MARK: - Socket
@@ -284,7 +293,7 @@ private final class AttachRunner {
             }
             if Self.sigwinchFlag != 0 {
                 Self.sigwinchFlag = 0
-                if let size = currentWindowSize() {
+                if let size = currentWindowSize(fallbackOnZero: false) {
                     _ = try? send(DaemonFrame(type: .resize, payload: (try? DaemonMessageCoding.encode(ResizeMessage(rows: size.rows, cols: size.cols))) ?? Data()))
                 }
             }
