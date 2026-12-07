@@ -89,6 +89,7 @@ struct MainWindowView: View {
         }
         .overlay(alignment: .topTrailing) {
             AgentNotificationBannerOverlay()
+                .ignoresSafeArea(.container, edges: .top)
         }
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet()

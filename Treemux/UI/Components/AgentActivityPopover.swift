@@ -224,6 +224,13 @@ struct AgentNotificationBannerOverlay: View {
     @Environment(\.windowCommandContext) private var commandContext
     private var coordinator: AgentActivityCoordinator { AgentActivityCoordinator.shared }
 
+    /// Distance from the window's top edge to the first banner card, clearing
+    /// the toolbarless top bar without double-counting the hidden titlebar's
+    /// safe area (the overlay ignores the top container safe area).
+    static func topInset(resolvedTopBarHeight: CGFloat?) -> CGFloat {
+        (resolvedTopBarHeight ?? WindowChromeMetrics.topBarHeight) + Spacing.p8
+    }
+
     var body: some View {
         let banners = controlActiveState == .inactive ? [] : coordinator.activeBanners
         VStack(alignment: .trailing, spacing: Spacing.p8) {
@@ -243,12 +250,13 @@ struct AgentNotificationBannerOverlay: View {
                 )
             }
         }
-        .padding(.top, (commandContext?.resolvedTopBarHeight ?? WindowChromeMetrics.topBarHeight) + Spacing.p8)
+        .padding(.top, Self.topInset(resolvedTopBarHeight: commandContext?.resolvedTopBarHeight))
         .padding(.trailing, Spacing.p16)
         .animation(
             Motion.adaptive(Motion.smooth, reduceMotion: reduceMotion),
             value: banners.map(\.id)
         )
+        .ignoresSafeArea(.container, edges: .top)
     }
 }
 

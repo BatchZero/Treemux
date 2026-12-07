@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import UserNotifications
 import XCTest
 @testable import Treemux
@@ -396,5 +398,79 @@ final class AgentNotificationAndPollingTests: XCTestCase {
         for existing in coordinator.activeBanners {
             coordinator.dismissBanner(existing.id)
         }
+    }
+
+    @MainActor
+    func testNotificationBannerTopInsetClearsTopBarWithoutDoubleCountingTitlebarSafeArea() {
+        XCTAssertEqual(
+            AgentNotificationBannerOverlay.topInset(resolvedTopBarHeight: nil),
+            WindowChromeMetrics.topBarHeight + Spacing.p8
+        )
+        XCTAssertEqual(
+            AgentNotificationBannerOverlay.topInset(resolvedTopBarHeight: 39),
+            47
+        )
+
+        var measuredOverlayMinY: CGFloat?
+        var measuredSafeAreaTop: CGFloat?
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let rootView = NavigationSplitView {
+            Color.clear
+                .ignoresSafeArea(.container, edges: .top)
+        } detail: {
+            Color.clear
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        .navigationSplitViewStyle(.prominentDetail)
+        .treemuxWindowToolbar()
+        .overlay(alignment: .topLeading) {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { _, minY in
+                    measuredSafeAreaTop = minY
+                }
+        }
+        .overlay(alignment: .topTrailing) {
+            AgentNotificationBannerOverlay()
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { _, minY in
+                    measuredOverlayMinY = minY
+                }
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        .environment(theme)
+
+        let host = NSHostingController(rootView: rootView)
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 800, height: 500))
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.layoutIfNeeded()
+
+        XCTAssertNotNil(measuredSafeAreaTop)
+        if let measuredSafeAreaTop {
+            XCTAssertGreaterThan(
+                measuredSafeAreaTop,
+                0,
+                "Full-size toolbarless window still carries a non-zero top titlebar safe area inset"
+            )
+        }
+        XCTAssertNotNil(measuredOverlayMinY, "Expected banner overlay geometry to be measured")
+        if let measuredOverlayMinY {
+            XCTAssertEqual(
+                measuredOverlayMinY,
+                0,
+                accuracy: 1.0,
+                "Banner overlay origin should sit at window top (0pt) so its internal topInset lands at \(WindowChromeMetrics.topBarHeight + Spacing.p8)pt, got \(measuredOverlayMinY)pt"
+            )
+        }
+        window.close()
     }
 }

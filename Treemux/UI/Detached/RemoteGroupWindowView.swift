@@ -130,6 +130,7 @@ struct RemoteGroupWindowView: View {
         }
         .overlay(alignment: .topTrailing) {
             AgentNotificationBannerOverlay()
+                .ignoresSafeArea(.container, edges: .top)
         }
         .onAppear { normalizeSelection() }
         .onChange(of: localSelection) { _, _ in updateCommandSelection() }

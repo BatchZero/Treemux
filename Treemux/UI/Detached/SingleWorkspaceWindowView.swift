@@ -170,6 +170,7 @@ struct SingleWorkspaceWindowView: View {
         }
         .overlay(alignment: .topTrailing) {
             AgentNotificationBannerOverlay()
+                .ignoresSafeArea(.container, edges: .top)
         }
         .onAppear {
             normalizeSelection()
