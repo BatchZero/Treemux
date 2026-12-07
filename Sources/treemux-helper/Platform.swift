@@ -282,6 +282,101 @@ enum Platform {
         return Musl.ioctl(fd, request, argument)
         #endif
     }
+
+    // MARK: Shared socket & descriptor I/O
+
+    enum PollReadResult {
+        case ready
+        case timeout
+        case error
+    }
+
+    /// Connects a new `AF_UNIX` stream socket to `path`. On failure, closes the
+    /// descriptor so callers can never leak `fd` and returns `(-1, savedErrno)`.
+    static func connectUnixSocket(path: String) -> (fd: Int32, errno: Int32) {
+        let fd = unixStreamSocket()
+        guard fd >= 0 else { return (-1, errno) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            _ = Sys.close(fd)
+            return (-1, ENAMETOOLONG)
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
+        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connected = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(fd, $0, length) == 0 }
+        }
+        guard connected else {
+            let savedErrno = errno
+            _ = Sys.close(fd)
+            return (-1, savedErrno)
+        }
+        return (fd, 0)
+    }
+
+    /// Waits for `fd` to become readable before `deadline` using `poll`,
+    /// retrying automatically on `EINTR`.
+    static func pollReadable(_ fd: Int32, until deadline: Date) -> PollReadResult {
+        while true {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { return .timeout }
+            let ms = Int32(min(Double(Int32.max), max(1, (remaining * 1000).rounded(.up))))
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, ms)
+            if ready > 0 { return .ready }
+            if ready == 0 { return .timeout }
+            if errno == EINTR { continue }
+            return .error
+        }
+    }
+
+    static func sendAll(_ fd: Int32, _ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
+        return data.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            return sendAll(fd, bytes: base, count: raw.count)
+        }
+    }
+
+    static func sendAll(_ fd: Int32, bytes: UnsafeRawPointer, count: Int) -> Bool {
+        guard count > 0 else { return true }
+        let base = bytes.assumingMemoryBound(to: UInt8.self)
+        var offset = 0
+        while offset < count {
+            let n = Sys.send(fd, base + offset, count - offset, 0)
+            if n <= 0 {
+                if n < 0 && errno == EINTR { continue }
+                return false
+            }
+            offset += n
+        }
+        return true
+    }
+
+    static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
+        return data.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            return writeAll(fd, bytes: base, count: raw.count)
+        }
+    }
+
+    static func writeAll(_ fd: Int32, bytes: UnsafeRawPointer, count: Int) -> Bool {
+        guard count > 0 else { return true }
+        let base = bytes.assumingMemoryBound(to: UInt8.self)
+        var offset = 0
+        while offset < count {
+            let n = Sys.write(fd, base + offset, count - offset)
+            if n <= 0 {
+                if n < 0 && errno == EINTR { continue }
+                return false
+            }
+            offset += n
+        }
+        return true
+    }
 }
 
 extension Platform {

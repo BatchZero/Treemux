@@ -46,6 +46,8 @@ final class AgentActivityCoordinator {
     @ObservationIgnored private var sessions: [UUID: WeakShellSessionBox] = [:]
     @ObservationIgnored private var lastNotificationAt: [UUID: Date] = [:]
     @ObservationIgnored private var bannerDismissTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var activityPollTask: Task<Void, Never>?
+    @ObservationIgnored private var activityPollTick: UInt64 = 0
     private static let maxVisibleBanners = 3
 
     // MARK: - Registration
@@ -53,12 +55,60 @@ final class AgentActivityCoordinator {
     func register(_ session: ShellSession) {
         sessions[session.id] = WeakShellSessionBox(session)
         sessionActivityDidChange()
+        updateActivityPollingState()
     }
 
     func unregister(_ paneID: UUID) {
         sessions.removeValue(forKey: paneID)
         lastNotificationAt.removeValue(forKey: paneID)
         sessionActivityDidChange()
+        updateActivityPollingState()
+    }
+
+    /// Runs a single shared 1 Hz polling timer on behalf of all active Ghostty
+    /// panes instead of spawning one `Task.sleep` loop per pane, and cancels it
+    /// automatically when no pane needs polling (0 idle wakeups).
+    func updateActivityPollingState() {
+        let needsPolling = sessions.values.contains { $0.session?.needsActivityPolling == true }
+        if needsPolling {
+            guard activityPollTask == nil else { return }
+            activityPollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    guard !Task.isCancelled, let self else { break }
+                    self.runActivityPollTick()
+                }
+            }
+        } else {
+            activityPollTask?.cancel()
+            activityPollTask = nil
+        }
+    }
+
+    private func runActivityPollTick() {
+        activityPollTick &+= 1
+        let tick = activityPollTick
+        var hasActivePoller = false
+        var deadKeys: [UUID]?
+        for (id, box) in sessions {
+            guard let session = box.session else {
+                if deadKeys == nil { deadKeys = [id] } else { deadKeys?.append(id) }
+                continue
+            }
+            if session.needsActivityPolling {
+                hasActivePoller = true
+                session.pollActivityTick(tick)
+            }
+        }
+        if let deadKeys {
+            for id in deadKeys {
+                sessions.removeValue(forKey: id)
+            }
+        }
+        if !hasActivePoller {
+            activityPollTask?.cancel()
+            activityPollTask = nil
+        }
     }
 
     /// Clears the per-pane notification cooldown once the user interacts with

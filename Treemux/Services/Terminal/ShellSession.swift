@@ -33,13 +33,23 @@ final class ShellSession: Identifiable {
     let id: UUID
     let backendConfiguration: SessionBackendConfiguration
 
-    var title: String
+    var title: String {
+        didSet {
+            if title != oldValue {
+                let normalized = TitleNormalizer.displayTitle(for: title)
+                if normalized != displayTitle {
+                    displayTitle = normalized
+                }
+            }
+        }
+    }
     var preferredWorkingDirectory: String
     var reportedWorkingDirectory: String?
     private(set) var lifecycle: ShellSessionLifecycle = .idle {
         didSet {
             if lifecycle != oldValue {
                 AgentActivityCoordinator.shared.sessionActivityDidChange()
+                AgentActivityCoordinator.shared.updateActivityPollingState()
             }
         }
     }
@@ -64,14 +74,15 @@ final class ShellSession: Identifiable {
     var activity = SessionActivityState()
 
     /// Title with status decorations stripped (Claude Code spinner glyphs,
-    /// tmux `set-titles` wrapper) — what tab bars and the sidebar should show.
-    var displayTitle: String {
-        TitleNormalizer.displayTitle(for: title)
-    }
+    /// tmux `set-titles` wrapper) — cached on `title` mutations so tab bars,
+    /// sidebar, and daemon META publishing avoid repeated normalization.
+    private(set) var displayTitle: String
 
     @ObservationIgnored var onWorkspaceAction: ((TerminalWorkspaceAction) -> Void)?
     @ObservationIgnored var onFocus: (() -> Void)?
-    @ObservationIgnored private var activityPollTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPublishedDaemonSessionID: UUID?
+    @ObservationIgnored private var lastPublishedDaemonTitle: String?
+    @ObservationIgnored private var lastPublishedDaemonCWD: String?
 
     /// Daemon session this pane is attached to (`treemux-helper attach <id>`
     /// is the surface command). Nil when libghostty spawned the process itself.
@@ -138,6 +149,7 @@ final class ShellSession: Identifiable {
         self.preferredWorkingDirectory = preferredWorkingDirectory
         self.launchConfiguration = launchConfiguration
         self.title = launchConfiguration.command.displayName
+        self.displayTitle = TitleNormalizer.displayTitle(for: launchConfiguration.command.displayName)
         self.surfaceController = surface
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
@@ -166,6 +178,7 @@ final class ShellSession: Identifiable {
             baseEnvironment: baseEnv
         )
         self.title = launchConfiguration.command.displayName
+        self.displayTitle = TitleNormalizer.displayTitle(for: launchConfiguration.command.displayName)
         self.surfaceController = surfaceController
         self.pendingInitialLaunchBackend = initialLaunchBackend
         self.detectedTmuxSession = initialDetectedTmuxSession
@@ -307,22 +320,24 @@ final class ShellSession: Identifiable {
         AgentActivityCoordinator.shared.sessionActivityDidChange()
     }
 
+    /// True while this pane has an active Ghostty surface and should be driven
+    /// by `AgentActivityCoordinator`'s shared 1 Hz timer.
+    var needsActivityPolling: Bool {
+        hasActiveProcess && surfaceController is TreemuxGhosttyController
+    }
+
+    /// Invoked by `AgentActivityCoordinator`'s shared 1 Hz timer.
+    func pollActivityTick(_ tick: UInt64) {
+        guard hasActiveProcess else { return }
+        pollActivity(tick: tick, allowScreenText: true)
+    }
+
     private func startActivityPolling() {
-        stopActivityPolling()
-        activityPollTask = Task { [weak self] in
-            var tick: UInt64 = 0
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard let self, self.hasActiveProcess else { break }
-                tick &+= 1
-                self.pollActivity(tick: tick, allowScreenText: true)
-            }
-        }
+        AgentActivityCoordinator.shared.updateActivityPollingState()
     }
 
     private func stopActivityPolling() {
-        activityPollTask?.cancel()
-        activityPollTask = nil
+        AgentActivityCoordinator.shared.updateActivityPollingState()
     }
 
     /// Samples the foreground process and viewport text according to
@@ -779,12 +794,24 @@ final class ShellSession: Identifiable {
     }
 
     /// Keeps the daemon's session summary (title / cwd) current while attached.
+    /// Publishes the normalized `displayTitle` and deduplicates against the last
+    /// sent tuple so AI agent spinner glyphs never trigger a `META` IPC storm.
     private func publishDaemonMeta() {
         guard let sessionID = daemonSessionID else { return }
+        let normalizedTitle = displayTitle.nilIfEmpty ?? title
+        let cwd = reportedWorkingDirectory
+        if sessionID == lastPublishedDaemonSessionID,
+           normalizedTitle == lastPublishedDaemonTitle,
+           cwd == lastPublishedDaemonCWD {
+            return
+        }
+        lastPublishedDaemonSessionID = sessionID
+        lastPublishedDaemonTitle = normalizedTitle
+        lastPublishedDaemonCWD = cwd
         SessionDaemonController.shared.publishMeta(
             sessionID: sessionID,
-            title: title,
-            workingDirectory: reportedWorkingDirectory
+            title: normalizedTitle,
+            workingDirectory: cwd
         )
     }
 
@@ -1206,17 +1233,19 @@ final class ShellSession: Identifiable {
     /// inherits `TREEMUX_PANE_ID`, so we anchor on the client directly.
     private func resolveExactTmuxSession() {
         let paneID = id.uuidString
-        Task { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
+            guard let tmuxPath = Self.resolveTmuxExecutablePath() else { return }
+            let envFilter: Set<String> = ["TREEMUX_PANE_ID"]
             // Poll for our tmux client to register, then match it by env.
             for _ in 0..<15 {  // 15 × 300ms = 4.5s
                 try? await Task.sleep(nanoseconds: 300_000_000)
 
-                guard let result = await Self.queryTmuxClients() else { continue }
+                guard let result = Self.queryTmuxClients(tmuxPath: tmuxPath) else { continue }
                 let clients = ProcessTree.parseTmuxClientList(result)
                 guard let sessionName = ProcessTree.tmuxSessionForPane(
                     paneID: paneID,
                     clients: clients,
-                    env: ProcessTree.processEnvironment
+                    env: { ProcessTree.processArguments(pid: $0, environmentKeys: envFilter)?.environment }
                 ) else { continue }
 
                 await MainActor.run { [weak self] in
@@ -1228,12 +1257,29 @@ final class ShellSession: Identifiable {
         }
     }
 
-    /// Queries tmux for all connected clients and their session names.
-    private nonisolated static func queryTmuxClients() async -> String? {
+    /// Resolves `tmux` directly without spawning an interactive/login shell.
+    private nonisolated static func resolveTmuxExecutablePath() -> String? {
+        let fm = FileManager.default
+        let candidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in envPath.split(separator: ":") {
+                let path = String(dir) + "/tmux"
+                if fm.isExecutableFile(atPath: path) {
+                    return path
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Queries tmux directly for connected clients and their session names.
+    private nonisolated static func queryTmuxClients(tmuxPath: String) -> String? {
         let process = Process()
-        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-lc", "tmux list-clients -F '#{client_pid} #{session_name}'"]
+        process.executableURL = URL(fileURLWithPath: tmuxPath)
+        process.arguments = ["list-clients", "-F", "#{client_pid} #{session_name}"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -1242,9 +1288,9 @@ final class ShellSession: Identifiable {
         } catch {
             return nil
         }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         return String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

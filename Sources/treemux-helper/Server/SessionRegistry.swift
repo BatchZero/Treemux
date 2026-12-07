@@ -95,13 +95,15 @@ final class SessionRegistry {
     private var deadSince: [UUID: Date] = [:]
     private var ghosts: [UUID: Ghost] = [:]
 
-    /// Guards only `persistGeneration` and `dirtySince` — never held while
+    /// Guards only persist scheduling state — never held while
     /// snapshotting `DaemonSession` objects or touching disk.
     private let persistLock = NSLock()
     /// Serializes `sessions.json` writes without blocking `markDirty()`.
     private let writeLock = NSLock()
     private var persistGeneration = 0
+    private var persistScheduled = false
     private var dirtySince: Date?
+    private var lastDirtyAt: Date?
 
     init(stateDirectory: URL, logMiB: Int, onSessionsChanged: @escaping () -> Void) {
         self.stateDirectory = stateDirectory
@@ -308,20 +310,44 @@ final class SessionRegistry {
 
     // MARK: - Persistence
 
-    /// Schedules a write ~1 s after the latest change (bounded by `maxDirtyAge`).
+    /// Coalesces persistence onto a single pending timer (~1 s after the
+    /// latest change, bounded by `maxDirtyAge`).
     private func markDirty() {
+        let now = Date()
         persistLock.lock()
         persistGeneration += 1
-        let generation = persistGeneration
-        if dirtySince == nil { dirtySince = Date() }
+        if dirtySince == nil { dirtySince = now }
+        lastDirtyAt = now
+        guard !persistScheduled else {
+            persistLock.unlock()
+            return
+        }
+        persistScheduled = true
         persistLock.unlock()
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.persistDebounce) { [weak self] in
+        schedulePersistFlush(after: Self.persistDebounce)
+    }
+
+    private func schedulePersistFlush(after delay: TimeInterval) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0.05, delay)) { [weak self] in
             guard let self else { return }
+            let now = Date()
             self.persistLock.lock()
-            let due = generation == self.persistGeneration
-                || self.dirtySince.map { Date().timeIntervalSince($0) >= Self.maxDirtyAge } == true
-            self.persistLock.unlock()
-            if due { self.persistNow() }
+            guard let dirtySince = self.dirtySince, let lastDirty = self.lastDirtyAt else {
+                self.persistScheduled = false
+                self.persistLock.unlock()
+                return
+            }
+            let sinceLast = now.timeIntervalSince(lastDirty)
+            let sinceFirst = now.timeIntervalSince(dirtySince)
+            if sinceLast >= Self.persistDebounce - 0.01 || sinceFirst >= Self.maxDirtyAge {
+                self.persistScheduled = false
+                self.persistLock.unlock()
+                self.persistNow()
+            } else {
+                let remaining = min(Self.persistDebounce - sinceLast, Self.maxDirtyAge - sinceFirst)
+                self.persistLock.unlock()
+                self.schedulePersistFlush(after: remaining)
+            }
         }
     }
 
@@ -372,6 +398,7 @@ final class SessionRegistry {
         persistLock.lock()
         if persistGeneration == capturedGeneration {
             dirtySince = nil
+            lastDirtyAt = nil
         }
         persistLock.unlock()
     }
@@ -412,7 +439,7 @@ final class SessionRegistry {
             exitCode: nil,
             title: record.title,
             workingDirectory: record.workingDirectory,
-            backend: record.backend,
+            backend: record.backend.summaryCopy,
             binding: record.binding,
             attachedClients: 0,
             createdAt: record.createdAt,

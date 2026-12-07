@@ -62,6 +62,8 @@ final class CLIClient {
     private let options: Options
     private var fd: Int32 = -1
     private var decoder = DaemonFrameCodec.Decoder()
+    private var queuedFrames: [DaemonFrame] = []
+    private var queuedIndex = 0
     private(set) var ack: HelloAckMessage?
 
     init(options: Options) {
@@ -97,21 +99,9 @@ final class CLIClient {
     }
 
     func send(_ frame: DaemonFrame) throws {
-        let data = DaemonFrameCodec.encode(frame)
-        var offset = 0
-        let ok = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
-            while offset < data.count {
-                let n = Sys.send(fd, base + offset, data.count - offset, 0)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                offset += n
-            }
-            return true
+        guard Platform.sendAll(fd, DaemonFrameCodec.encode(frame)) else {
+            throw ClientError.writeFailed
         }
-        guard ok else { throw ClientError.writeFailed }
     }
 
     /// Sends a frame and waits for the next frame of an expected type. Events
@@ -124,15 +114,38 @@ final class CLIClient {
     /// Waits up to `timeout` for a frame of one of `types`.
     func receive(expecting types: Set<DaemonFrameType>, within timeout: TimeInterval) throws -> DaemonFrame {
         let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let frame = try receiveNext(until: deadline)
+            if types.contains(frame.type) { return frame }
+            if frame.type == .error {
+                let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: frame.payload)
+                throw ClientError.serverError(code: message?.code ?? "error", message: message?.message ?? "request failed")
+            }
+        }
+    }
+
+    /// Waits up to `timeout` for the next frame of ANY type (events included).
+    /// Throws `ClientError.timeout` when nothing arrives; `.closed` on EOF.
+    func receiveNext(within timeout: TimeInterval) throws -> DaemonFrame {
+        try receiveNext(until: Date().addingTimeInterval(timeout))
+    }
+
+    private func receiveNext(until deadline: Date) throws -> DaemonFrame {
+        if queuedIndex < queuedFrames.count {
+            let frame = queuedFrames[queuedIndex]
+            queuedIndex += 1
+            if queuedIndex == queuedFrames.count {
+                queuedFrames.removeAll(keepingCapacity: true)
+                queuedIndex = 0
+            }
+            return frame
+        }
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
-            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let remaining = max(0, deadline.timeIntervalSinceNow)
-            let ready = poll(&descriptor, 1, Int32((remaining * 1000).rounded()))
-            if ready == 0 { throw ClientError.timeout }
-            if ready < 0 {
-                if errno == EINTR { continue }
-                throw ClientError.closed
+            switch Platform.pollReadable(fd, until: deadline) {
+            case .ready: break
+            case .timeout: throw ClientError.timeout
+            case .error: throw ClientError.closed
             }
             let n = recv(fd, &buffer, buffer.count, 0)
             if n < 0 {
@@ -142,41 +155,17 @@ final class CLIClient {
             if n == 0 { throw ClientError.closed }
             let frames: [DaemonFrame]
             do {
-                frames = try decoder.feed(Data(buffer[0..<n]))
+                frames = try buffer.withUnsafeBytes { raw in
+                    try decoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+                }
             } catch {
                 throw ClientError.closed
             }
-            for frame in frames {
-                if types.contains(frame.type) { return frame }
-                if frame.type == .error {
-                    let message = try? DaemonMessageCoding.decode(ErrorMessage.self, from: frame.payload)
-                    throw ClientError.serverError(code: message?.code ?? "error", message: message?.message ?? "request failed")
-                }
+            guard !frames.isEmpty else { continue }
+            if frames.count > 1 {
+                queuedFrames.append(contentsOf: frames.dropFirst())
             }
-        }
-    }
-
-    /// Waits up to `timeout` for the next frame of ANY type (events included).
-    /// Throws `ClientError.timeout` when nothing arrives; `.closed` on EOF.
-    func receiveNext(within timeout: TimeInterval) throws -> DaemonFrame {
-        let deadline = Date().addingTimeInterval(timeout)
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let remaining = max(0, deadline.timeIntervalSinceNow)
-            let ready = poll(&descriptor, 1, Int32((remaining * 1000).rounded()))
-            if ready == 0 { throw ClientError.timeout }
-            if ready < 0 {
-                if errno == EINTR { continue }
-                throw ClientError.closed
-            }
-            let n = recv(fd, &buffer, buffer.count, 0)
-            if n < 0 {
-                if errno == EINTR { continue }
-                throw ClientError.closed
-            }
-            if n == 0 { throw ClientError.closed }
-            return try decoder.feed(Data(buffer[0..<n])).first ?? DaemonFrame(type: .pong, payload: Data())
+            return frames[0]
         }
     }
 
@@ -185,31 +174,16 @@ final class CLIClient {
         Platform.shutdownBoth(fd)
         Sys.close(fd)
         fd = -1
+        queuedFrames.removeAll()
+        queuedIndex = 0
     }
 
     // MARK: - Socket
 
     private func openSocket() throws -> Int32 {
-        let fd = Platform.unixStreamSocket()
-        guard fd >= 0 else { throw ClientError.connectFailed(options.socketPath, errno) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(options.socketPath.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
-            Sys.close(fd)
-            throw ClientError.connectFailed(options.socketPath, 0)
-        }
-        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
-        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let connected = withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(fd, $0, length) == 0 }
-        }
-        guard connected else {
-            let savedErrno = errno
-            Sys.close(fd)
-            throw ClientError.connectFailed(options.socketPath, savedErrno)
-        }
-        return fd
+        let (socketFD, err) = Platform.connectUnixSocket(path: options.socketPath)
+        guard socketFD >= 0 else { throw ClientError.connectFailed(options.socketPath, err) }
+        return socketFD
     }
 
     private static func encoded<T: Encodable>(_ value: T) -> Data {

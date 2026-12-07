@@ -56,21 +56,11 @@ enum DaemonLog {
     }
 
     private static func write(level: String, _ message: String) {
-        let line = "\(formatter.string(from: Date())) [\(level)] [pid \(getpid())] \(message)\n"
-        let data = Data(line.utf8)
+        let now = Date()
         lock.lock()
         defer { lock.unlock() }
-        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-            var offset = 0
-            while offset < data.count {
-                let n = Sys.write(STDERR_FILENO, base + offset, data.count - offset)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                offset += n
-            }
-        }
+        // `ISO8601DateFormatter` is not thread-safe; format strictly under `lock`.
+        let line = "\(formatter.string(from: now)) [\(level)] [pid \(getpid())] \(message)\n"
+        _ = Platform.writeAll(STDERR_FILENO, Data(line.utf8))
     }
 }

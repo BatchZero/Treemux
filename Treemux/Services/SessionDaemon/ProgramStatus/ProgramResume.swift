@@ -82,14 +82,16 @@ enum ProgramResumeParser {
         guard let argvText = fields["argv"], !argvText.isEmpty else { return nil }
         var argv: [String] = []
         for item in argvText.split(separator: ",", omittingEmptySubsequences: false) {
-            guard let bytes = decodeBase64(String(item)), let argument = String(data: bytes, encoding: .utf8) else { return nil }
+            guard !item.isEmpty, let bytes = ProgramStatusParser.decodeBase64(String(item)),
+                  let argument = String(data: bytes, encoding: .utf8) else { return nil }
             argv.append(argument)
         }
 
         var cwd: String?
         if let rawCWD = fields["cwd"] {
-            guard let bytes = decodeBase64(rawCWD), let decoded = String(data: bytes, encoding: .utf8),
-                  !decoded.isEmpty, !containsControlCharacters(decoded) else { return nil }
+            guard !rawCWD.isEmpty, let bytes = ProgramStatusParser.decodeBase64(rawCWD),
+                  let decoded = String(data: bytes, encoding: .utf8),
+                  !decoded.isEmpty, !ProgramResumeTrust.containsControlCharacters(decoded) else { return nil }
             cwd = decoded
         }
 
@@ -117,26 +119,6 @@ enum ProgramResumeParser {
     }
 
     // MARK: Private helpers
-
-    private static func decodeBase64(_ text: String) -> Data? {
-        guard !text.isEmpty else { return nil }
-        var padded = text
-        let remainder = text.count % 4
-        if remainder == 2 {
-            padded += "=="
-        } else if remainder == 3 {
-            padded += "="
-        } else if remainder == 1 {
-            return nil
-        }
-        return Data(base64Encoded: padded)
-    }
-
-    private static func containsControlCharacters(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            scalar.value < 0x20 || scalar.value == 0x7F || (0x80...0x9F).contains(scalar.value)
-        }
-    }
 
     private static func constantTimeEquals(_ lhs: Data, _ rhs: Data) -> Bool {
         guard lhs.count == rhs.count else { return false }
@@ -298,7 +280,16 @@ enum ProgramResumeTrust {
             return .rejected(reason: "directory not allowed")
         }
 
+        return .accepted(argv: stripDroppedFlags(argv, dropFlags: rule.dropFlags), cwd: cwd)
+    }
+
+    /// Removes `dropFlags` (and their following values for `valueTakingFlags`)
+    /// from `argv[1...]`, leaving `argv[0]` and everything after `--` untouched.
+    static func stripDroppedFlags(_ argv: [String], dropFlags: [String]) -> [String] {
+        guard !argv.isEmpty else { return [] }
+        guard !dropFlags.isEmpty else { return argv }
         var sanitized = [argv[0]]
+        sanitized.reserveCapacity(argv.count)
         var skipNext = false
         var index = 1
         while index < argv.count {
@@ -312,7 +303,7 @@ enum ProgramResumeTrust {
                 sanitized.append(contentsOf: argv[index...])
                 break
             }
-            if let flag = flagName(argument), rule.dropFlags.contains(flag) {
+            if let flag = flagName(argument), dropFlags.contains(flag) {
                 if argument == flag, valueTakingFlags.contains(flag), index + 1 < argv.count {
                     skipNext = true
                 }
@@ -322,7 +313,7 @@ enum ProgramResumeTrust {
             sanitized.append(argument)
             index += 1
         }
-        return .accepted(argv: sanitized, cwd: cwd)
+        return sanitized
     }
 
     /// 32 random alphanumeric characters from the system CSPRNG (per-terminal token).

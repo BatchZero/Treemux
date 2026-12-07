@@ -30,52 +30,8 @@ enum AttachClient {
         var stateDirectory: URL
     }
 
-    static func run(arguments: [String]) -> Int32 {
-        let options: Options
-        do {
-            options = try parse(arguments)
-        } catch {
-            FileHandle.standardError.write(Data("treemux-helper attach: \(error.localizedDescription)\n".utf8))
-            return 2
-        }
-        return AttachRunner(options: options).run()
-    }
-
-    private struct UsageError: Error, CustomStringConvertible {
-        let description: String
-    }
-
-    private static func parse(_ arguments: [String]) throws -> Options {
-        var sessionID: UUID?
-        var socketPath: String?
-        var stateDirectory = DaemonPaths.defaultStateDirectory(debug: false)
-        var index = 0
-        while index < arguments.count {
-            switch arguments[index] {
-            case "--socket":
-                index += 1
-                guard index < arguments.count else { throw UsageError(description: "--socket needs a path") }
-                socketPath = arguments[index]
-            case "--state-dir":
-                index += 1
-                guard index < arguments.count else { throw UsageError(description: "--state-dir needs a path") }
-                stateDirectory = URL(fileURLWithPath: arguments[index], isDirectory: true)
-            case "--debug":
-                stateDirectory = DaemonPaths.defaultStateDirectory(debug: true)
-            default:
-                guard sessionID == nil, let id = UUID(uuidString: arguments[index]) else {
-                    throw UsageError(description: "unexpected argument \(arguments[index])")
-                }
-                sessionID = id
-            }
-            index += 1
-        }
-        guard let sessionID else { throw UsageError(description: "usage: treemux-helper attach <sessionID> [--state-dir <dir>]") }
-        return Options(
-            sessionID: sessionID,
-            socketPath: socketPath ?? DaemonPaths.socketURL(stateDirectory: stateDirectory).path,
-            stateDirectory: stateDirectory
-        )
+    static func run(options: Options) -> Int32 {
+        AttachRunner(options: options).run()
     }
 }
 
@@ -83,16 +39,15 @@ enum AttachClient {
 private final class AttachRunner {
     private let options: AttachClient.Options
     private var socketFD: Int32 = -1
+    private var signalPipeReadFD: Int32 = -1
     private var exitCode: Int32? = nil
     private var sawExit = false
-    private var resizePending = false
     private var terminateRequested = false
     private var decoder = DaemonFrameCodec.Decoder()
     private var stdinRawApplied = false
     private var originalTermios = termios()
     private var stdinBuffer = [UInt8](repeating: 0, count: 65_536)
     private var recvBuffer = [UInt8](repeating: 0, count: 65_536)
-    private let writeLock = NSLock()
 
     // Diagnostics (`<state>/server/attach.log`): why every attach client
     // started and stopped, so a pane that silently lost its terminal can be
@@ -105,9 +60,10 @@ private final class AttachRunner {
     /// Set on every pump exit path; what `attach.log` records.
     private var exitReason: AttachExitReason?
 
-    // Shared with the signal handlers (async-signal-safe flags only).
+    // Shared with the signal handlers (async-signal-safe self-pipe + flags).
     private static var sigwinchFlag: Int32 = 0
     private static var sigtermFlag: Int32 = 0
+    private static var signalPipeWriteFD: Int32 = -1
 
     init(options: AttachClient.Options) {
         self.options = options
@@ -147,6 +103,7 @@ private final class AttachRunner {
         }
 
         let result = pump()
+        closeSignalPipe()
         restoreTermios()
         logExit(code: result, reason: exitReason ?? .failed("pump ended without a reason"))
         return result
@@ -238,18 +195,9 @@ private final class AttachRunner {
     // MARK: - Socket
 
     private func connect() throws {
-        socketFD = Platform.unixStreamSocket()
-        guard socketFD >= 0 else { throw DaemonControlError.closed }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(options.socketPath.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { throw DaemonControlError.closed }
-        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
-        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let connected = withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(socketFD, $0, length) == 0 }
-        }
-        guard connected else { throw DaemonControlError.closed }
+        let (fd, _) = Platform.connectUnixSocket(path: options.socketPath)
+        guard fd >= 0 else { throw DaemonControlError.closed }
+        socketFD = fd
     }
 
     private func handshake() throws {
@@ -262,9 +210,8 @@ private final class AttachRunner {
         ))
         try send(DaemonFrame(type: .hello, payload: hello))
         let deadline = Date().addingTimeInterval(5)
-        var buffer = Data()
         while Date() < deadline {
-            let frames = try readFrames(into: &buffer)
+            let frames = try readFrames(until: deadline)
             for frame in frames {
                 switch frame.type {
                 case .helloAck:
@@ -280,31 +227,25 @@ private final class AttachRunner {
         throw DaemonControlError.timeout
     }
 
-    private func readFrames(into buffer: inout Data) throws -> [DaemonFrame] {
+    private func readFrames(until deadline: Date? = nil) throws -> [DaemonFrame] {
+        if let deadline {
+            switch Platform.pollReadable(socketFD, until: deadline) {
+            case .ready: break
+            case .timeout: throw DaemonControlError.timeout
+            case .error: throw DaemonControlError.closed
+            }
+        }
         let n = recv(socketFD, &recvBuffer, recvBuffer.count, 0)
         guard n > 0 else { throw DaemonControlError.closed }
-        buffer.append(contentsOf: recvBuffer[0..<n])
-        let frames = try decoder.feed(buffer)
-        buffer.removeAll(keepingCapacity: true)
-        return frames
+        return try recvBuffer.withUnsafeBytes { raw in
+            try decoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+        }
     }
 
     private func send(_ frame: DaemonFrame) throws {
-        let data = DaemonFrameCodec.encode(frame)
-        let ok = data.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
-            var offset = 0
-            while offset < data.count {
-                let n = Sys.send(socketFD, base + offset, data.count - offset, 0)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                offset += n
-            }
-            return true
+        guard Platform.sendAll(socketFD, DaemonFrameCodec.encode(frame)) else {
+            throw DaemonControlError.closed
         }
-        guard ok else { throw DaemonControlError.closed }
     }
 
     // MARK: - Pump
@@ -323,6 +264,18 @@ private final class AttachRunner {
         // `pendingOutput` and is flushed on POLLOUT (and once more before exit).
         _ = fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK)
 
+        // Pre-allocate fixed pollfd table: [stdin, socket, signalPipe?, stdout?]
+        let hasSignalPipe = signalPipeReadFD >= 0
+        var pollfds = [
+            pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: hasSignalPipe ? signalPipeReadFD : -1, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0),
+        ]
+        var sigDrainBuf = [UInt8](repeating: 0, count: 32)
+        // With a self-pipe, block indefinitely (0 idle wakeups/s); fall back to 250 ms only if pipe() failed.
+        let pollTimeout: Int32 = hasSignalPipe ? -1 : 250
+
         while true {
             if Self.sigtermFlag != 0 {
                 terminateRequested = true
@@ -337,12 +290,13 @@ private final class AttachRunner {
             }
             if !flushPendingOutput() { break }
 
-            var pollfds = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
-                           pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)]
-            if hasPendingOutput {
-                pollfds.append(pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0))
-            }
-            let ready = poll(&pollfds, nfds_t(pollfds.count), 250)
+            pollfds[0].revents = 0
+            pollfds[1].revents = 0
+            pollfds[2].revents = 0
+            pollfds[3].revents = 0
+            pollfds[3].fd = hasPendingOutput ? STDOUT_FILENO : -1
+            let nfds: nfds_t = hasPendingOutput ? 4 : (hasSignalPipe ? 3 : 2)
+            let ready = poll(&pollfds, nfds, pollTimeout)
             if ready < 0 {
                 if errno == EINTR { continue }
                 exitReason = .pollError(errno)
@@ -350,8 +304,12 @@ private final class AttachRunner {
             }
             if ready == 0 { continue }
 
+            if hasSignalPipe, pollfds[2].revents != 0 {
+                while Sys.read(signalPipeReadFD, &sigDrainBuf, sigDrainBuf.count) > 0 {}
+            }
+
             if pollfds[0].revents != 0 {
-                let n = read(STDIN_FILENO, &stdinBuffer, stdinBuffer.count)
+                let n = Sys.read(STDIN_FILENO, &stdinBuffer, stdinBuffer.count)
                 if n < 0 {
                     if errno == EINTR || errno == EAGAIN { continue }
                     exitReason = .stdinError(errno)
@@ -362,18 +320,15 @@ private final class AttachRunner {
                     exitReason = .stdinEOF
                     break
                 }
-                if let payload = Data(stdinBuffer[0..<n]).nilIfNonEmpty {
-                    if (try? send(DaemonFrame(type: .input, payload: payload))) == nil {
-                        exitReason = .inputSendFailed
-                        break
-                    }
+                if (try? send(DaemonFrame(type: .input, payload: Data(bytes: stdinBuffer, count: n)))) == nil {
+                    exitReason = .inputSendFailed
+                    break
                 }
             }
 
             if pollfds[1].revents != 0 {
-                var buffer = Data()
                 do {
-                    let frames = try readFrames(into: &buffer)
+                    let frames = try readFrames()
                     if handleFrames(frames) == .stop { break }
                 } catch let error as DaemonControlError {
                     // Socket closed by the daemon (or a handshake-level failure).
@@ -491,9 +446,45 @@ private final class AttachRunner {
         return .continue
     }
 
-    /// Queues output for libghostty (non-blocking; see `flushPendingOutput`).
+    /// Writes directly to stdout when the queue is empty, buffering only what
+    /// libghostty did not immediately accept (avoids copying into `pendingOutput`
+    /// on the common uncontended fast path).
     private func writeAll(_ data: Data) -> Bool {
         guard !data.isEmpty else { return true }
+        if !hasPendingOutput {
+            var written = 0
+            let total = data.count
+            let result: Int = data.withUnsafeBytes { raw in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                while written < total {
+                    let n = Sys.write(STDOUT_FILENO, base + written, total - written)
+                    if n > 0 {
+                        written += n
+                        continue
+                    }
+                    if n < 0 && errno == EINTR { continue }
+                    if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return 1 } // partial
+                    return -1 // error
+                }
+                return 0 // all written
+            }
+            if result == 0 { return true }
+            if result < 0 {
+                exitReason = .writeError(errno)
+                return false
+            }
+            if written > 0 {
+                pendingOutput.append(data.suffix(from: data.startIndex + written))
+            } else {
+                pendingOutput.append(data)
+            }
+            if pendingOutputByteCount > Self.maxPendingOutput {
+                stderr("attach: output backlog exceeded \(Self.maxPendingOutput) bytes, detaching")
+                exitReason = .backlogOverflow
+                return false
+            }
+            return true
+        }
         pendingOutput.append(data)
         if pendingOutputByteCount > Self.maxPendingOutput {
             stderr("attach: output backlog exceeded \(Self.maxPendingOutput) bytes, detaching")
@@ -512,21 +503,49 @@ private final class AttachRunner {
     /// Signal number recorded by the handlers (SIGTERM / SIGHUP both stop the pump).
     private static var receivedSignal: Int32 = SIGTERM
 
+    private static func notifySignalPipe() {
+        let fd = signalPipeWriteFD
+        guard fd >= 0 else { return }
+        var byte: UInt8 = 1
+        _ = Sys.write(fd, &byte, 1)
+    }
+
     private func installSignalHandlers() {
-        signal(SIGWINCH) { _ in AttachRunner.sigwinchFlag = 1 }
+        var fds: [Int32] = [-1, -1]
+        if pipe(&fds) == 0 {
+            for fd in fds {
+                _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+                _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+            }
+            signalPipeReadFD = fds[0]
+            AttachRunner.signalPipeWriteFD = fds[1]
+        }
+        signal(SIGWINCH) { _ in
+            AttachRunner.sigwinchFlag = 1
+            AttachRunner.notifySignalPipe()
+        }
         signal(SIGTERM) { _ in
             AttachRunner.receivedSignal = SIGTERM
             AttachRunner.sigtermFlag = 1
+            AttachRunner.notifySignalPipe()
         }
         signal(SIGHUP) { _ in
             AttachRunner.receivedSignal = SIGHUP
             AttachRunner.sigtermFlag = 1
+            AttachRunner.notifySignalPipe()
         }
     }
-}
 
-private extension Data {
-    var nilIfNonEmpty: Data? { isEmpty ? nil : self }
+    private func closeSignalPipe() {
+        if AttachRunner.signalPipeWriteFD >= 0 {
+            _ = Sys.close(AttachRunner.signalPipeWriteFD)
+            AttachRunner.signalPipeWriteFD = -1
+        }
+        if signalPipeReadFD >= 0 {
+            _ = Sys.close(signalPipeReadFD)
+            signalPipeReadFD = -1
+        }
+    }
 }
 
 /// Version string reported by the helper in handshakes.

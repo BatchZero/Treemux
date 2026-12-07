@@ -63,8 +63,9 @@ final class DaemonServer {
     let stateLock = NSLock()
     var clients: [ClientConnection] = []
     var lastActivity = Date()
-    var sessionsGeneration = 0
+    var sessionsBroadcastScheduled = false
     var sessionsDirtySince: Date?
+    var sessionsLastDirtyAt: Date?
     private var shuttingDown = false
 
     private var listenFD: Int32 = -1

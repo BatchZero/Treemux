@@ -121,7 +121,11 @@ final class ClientConnection {
 
     /// Enqueues a frame. Returns immediately; never blocks on the peer.
     func send(_ frame: DaemonFrame) {
-        let data = DaemonFrameCodec.encode(frame)
+        sendEncoded(DaemonFrameCodec.encode(frame))
+    }
+
+    /// Enqueues pre-encoded frame bytes (shared across broadcast recipients).
+    func sendEncoded(_ data: Data) {
         state.lock()
         guard !closeRequested, !finishRequested, fdOpen else {
             state.unlock()
@@ -140,6 +144,16 @@ final class ClientConnection {
         state.unlock()
         if overflow {
             DaemonLog.error("client \(identity()) write buffer overflow (\(total) bytes); disconnecting it")
+        }
+    }
+
+    /// Blocks until the outgoing queue drops at or below `highWaterMark`, the
+    /// connection closes, or `deadline` passes.
+    func waitForDrain(below highWaterMark: Int, until deadline: Date) {
+        state.lock()
+        defer { state.unlock() }
+        while bufferedBytes > highWaterMark && !closeRequested && fdOpen {
+            if !state.wait(until: deadline) { break }
         }
     }
 
@@ -216,7 +230,9 @@ final class ClientConnection {
             }
             let frames: [DaemonFrame]
             do {
-                frames = try decoder.feed(Data(buffer[0..<n]))
+                frames = try buffer.withUnsafeBytes { raw in
+                    try decoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+                }
             } catch {
                 DaemonLog.debug("client \(identity()) sent an undecodable frame: \(error)")
                 sendError(code: "bad_frame", message: "undecodable frame stream")
@@ -266,15 +282,38 @@ final class ClientConnection {
 
             var sent = 0
             var ok = true
-            for data in batch {
-                guard Self.sendAll(fd, data) else {
+            if batch.count == 1 {
+                let data = batch[0]
+                if Platform.sendAll(fd, data) {
+                    sent = data.count
+                } else {
                     ok = false
-                    break
                 }
-                sent += data.count
+            } else if batch.count > 1 {
+                // Coalesce multiple small queued frames into fewer socket syscalls.
+                var totalBytes = 0
+                for data in batch { totalBytes += data.count }
+                if totalBytes <= 256 * 1024 {
+                    var coalesced = Data(capacity: totalBytes)
+                    for data in batch { coalesced.append(data) }
+                    if Platform.sendAll(fd, coalesced) {
+                        sent = totalBytes
+                    } else {
+                        ok = false
+                    }
+                } else {
+                    for data in batch {
+                        guard Platform.sendAll(fd, data) else {
+                            ok = false
+                            break
+                        }
+                        sent += data.count
+                    }
+                }
             }
             state.lock()
             bufferedBytes -= sent
+            state.broadcast()
             state.unlock()
             if !ok || finishing { break }
         }
@@ -550,24 +589,5 @@ final class ClientConnection {
         if let session { text += " session \(session)" }
         if let reason { text += " (\(reason))" }
         return text
-    }
-
-    // MARK: - Socket helpers
-
-    private static func sendAll(_ fd: Int32, _ data: Data) -> Bool {
-        guard !data.isEmpty else { return true }
-        var offset = 0
-        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
-            while offset < data.count {
-                let n = Sys.send(fd, base + offset, data.count - offset, 0)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                offset += n
-            }
-            return true
-        }
     }
 }

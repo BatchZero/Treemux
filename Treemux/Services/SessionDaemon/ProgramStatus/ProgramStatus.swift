@@ -113,7 +113,7 @@ enum ProgramStatusParser {
     /// `true` when `payload` is exactly the probe body (`?`), i.e. the bytes
     /// between `7501;` and the terminator.
     static func isProbe(_ payload: Data) -> Bool {
-        payload == Data([0x3F])
+        payload.count == 1 && payload[payload.startIndex] == 0x3F
     }
 
     /// Parses the `key=value:key=value` pairs that follow `7501;`.
@@ -220,7 +220,7 @@ enum ProgramStatusParser {
     }
 
     /// Standard base64 with or without padding.
-    private static func decodeBase64(_ text: String) -> Data? {
+    static func decodeBase64(_ text: String) -> Data? {
         var padded = text
         let remainder = text.count % 4
         if remainder == 2 {
@@ -309,12 +309,15 @@ struct ProgramStatusTracker: Sendable {
     }
 
     /// OSC 133;A — a new prompt started: drop `working` / `blocked` / `idle`.
-    mutating func promptStarted(at now: Date) {
+    /// Returns `true` when at least one record was removed.
+    @discardableResult
+    mutating func promptStarted(at now: Date) -> Bool {
         dropTransientRecords()
     }
 
     /// The foreground process exited: drop `working` / `blocked` / `idle`.
-    mutating func processExited(at now: Date) {
+    @discardableResult
+    mutating func processExited(at now: Date) -> Bool {
         dropTransientRecords()
     }
 
@@ -327,12 +330,22 @@ struct ProgramStatusTracker: Sendable {
         return ProgramStatusSnapshot(records: records)
     }
 
-    private mutating func dropTransientRecords() {
+    @discardableResult
+    private mutating func dropTransientRecords() -> Bool {
         func isTransient(_ record: ProgramStatusRecord) -> Bool {
             record.state == .working || record.state == .blocked || record.state == .idle
         }
-        if let current = root, isTransient(current) { root = nil }
-        children = children.filter { !isTransient($0.value) }
+        var changed = false
+        if let current = root, isTransient(current) {
+            root = nil
+            changed = true
+        }
+        if !children.isEmpty {
+            let before = children.count
+            children = children.filter { !isTransient($0.value) }
+            if children.count != before { changed = true }
+        }
+        return changed
     }
 }
 

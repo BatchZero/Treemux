@@ -82,6 +82,16 @@ enum DaemonFrameError: Error, Equatable {
     case unknownType(UInt8)
 }
 
+/// Errors surfaced by a control or attach connection to the session daemon.
+enum DaemonControlError: Error, Equatable {
+    case notConnected
+    case protocolMismatch(server: Int, client: Int)
+    case serverError(code: String, message: String)
+    case unexpectedFrame(DaemonFrameType)
+    case closed
+    case timeout
+}
+
 enum DaemonFrameCodec {
 
     /// Size of the `[u32 length][u8 type]` header.
@@ -124,10 +134,32 @@ enum DaemonFrameCodec {
 
         /// Appends a chunk and returns every frame that became complete.
         mutating func feed(_ chunk: Data) throws -> [DaemonFrame] {
-            if !chunk.isEmpty {
-                storage.append(chunk)
-            }
             var frames: [DaemonFrame] = []
+            try chunk.withUnsafeBytes { raw in
+                try feed(raw) { frames.append($0) }
+            }
+            return frames
+        }
+
+        /// Appends raw bytes directly and returns every complete frame without
+        /// requiring the caller to allocate an intermediate `Data` wrapper.
+        mutating func feed(_ bytes: UnsafeRawBufferPointer) throws -> [DaemonFrame] {
+            var frames: [DaemonFrame] = []
+            try feed(bytes) { frames.append($0) }
+            return frames
+        }
+
+        /// Appends raw bytes and invokes `onFrame` for each complete frame.
+        /// When `skipOutputPayloads` is true, `.output` frames are validated and
+        /// skipped without copying their payloads (used by the relay frame observer).
+        mutating func feed(
+            _ bytes: UnsafeRawBufferPointer,
+            skipOutputPayloads: Bool = false,
+            onFrame: (DaemonFrame) -> Void
+        ) throws {
+            if let base = bytes.bindMemory(to: UInt8.self).baseAddress, !bytes.isEmpty {
+                storage.append(base, count: bytes.count)
+            }
             var cursor = storageOffset
             let end = storage.endIndex
             while true {
@@ -142,8 +174,10 @@ enum DaemonFrameCodec {
                     throw DaemonFrameError.unknownType(typeByte)
                 }
                 guard available - DaemonFrameCodec.headerSize >= length else { break }
-                let payloadStart = cursor + DaemonFrameCodec.headerSize
-                frames.append(DaemonFrame(type: type, payload: storage.subdata(in: payloadStart..<(payloadStart + length))))
+                if !(skipOutputPayloads && type == .output) {
+                    let payloadStart = cursor + DaemonFrameCodec.headerSize
+                    onFrame(DaemonFrame(type: type, payload: storage.subdata(in: payloadStart..<(payloadStart + length))))
+                }
                 cursor += DaemonFrameCodec.headerSize + length
             }
             if cursor > storageOffset {
@@ -160,7 +194,6 @@ enum DaemonFrameCodec {
                     }
                 }
             }
-            return frames
         }
 
         /// Call at end of stream. Throws `.truncated` when a partial frame is still buffered.

@@ -217,4 +217,22 @@ final class DaemonFrameCodecTests: XCTestCase {
         decoder.reset()
         XCTAssertNoThrow(try decoder.feed(Data()))
     }
+
+    func testSkipOutputPayloadsForwardsControlFramesOnly() throws {
+        let frames = [
+            DaemonFrame(type: .attaching, payload: Data("meta".utf8)),
+            DaemonFrame(type: .output, payload: Data(repeating: 0x58, count: 65_536)),
+            DaemonFrame(type: .event, payload: Data("{\"type\":\"exited\"}".utf8)),
+            DaemonFrame(type: .output, payload: Data(repeating: 0x59, count: 1024)),
+            DaemonFrame(type: .pong),
+        ]
+        let stream = frames.map(DaemonFrameCodec.encode).reduce(Data(), +)
+        var decoder = DaemonFrameCodec.Decoder()
+        var observed: [DaemonFrame] = []
+        try stream.withUnsafeBytes { raw in
+            try decoder.feed(raw, skipOutputPayloads: true) { observed.append($0) }
+        }
+        XCTAssertEqual(observed, [frames[0], frames[2], frames[4]])
+        XCTAssertTrue(decoder.buffer.isEmpty)
+    }
 }

@@ -6,16 +6,6 @@
 import Darwin
 import Foundation
 
-/// Errors surfaced by the control connection to `treemux-server`.
-enum DaemonControlError: Error, Equatable {
-    case notConnected
-    case protocolMismatch(server: Int, client: Int)
-    case serverError(code: String, message: String)
-    case unexpectedFrame(DaemonFrameType)
-    case closed
-    case timeout
-}
-
 /// One persistent connection from the GUI to the session daemon, used for
 /// control traffic (SPAWN / KILL / LIST / META / PING) and for receiving
 /// `EVENT` frames for every session (the daemon broadcasts them to all GUI
@@ -252,7 +242,9 @@ final class DaemonControlClient: NSObject {
             }
             let frames: [DaemonFrame]
             do {
-                frames = try localDecoder.feed(Data(buffer[0..<n]))
+                frames = try buffer.withUnsafeBytes { raw in
+                    try localDecoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+                }
             } catch {
                 DispatchQueue.main.async { [weak self] in self?.handleDisconnect() }
                 return
@@ -277,12 +269,14 @@ final class DaemonControlClient: NSObject {
             case .ping:
                 send(DaemonFrame(type: .pong, payload: (try? DaemonMessageCoding.encode(PongMessage())) ?? Data()))
             case .sessions:
-                // Session-list broadcast from the daemon; completes a pending
-                // LIST request, otherwise just refreshes the snapshot.
-                if let message = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
+                // If a LIST request is awaiting this frame, resolve it once and
+                // let the caller decode and apply it (avoids double JSON decoding
+                // and double `@Observable` writes). Otherwise treat as unsolicited broadcast.
+                if pending?.expectation == .sessions {
+                    resolvePending(expecting: .sessions, .success(frame.payload))
+                } else if let message = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
                     onSessions?(message.sessions)
                 }
-                resolvePending(expecting: .sessions, .success(frame.payload))
             default:
                 resolvePending(expecting: frame.type, .success(frame.payload))
             }
@@ -341,16 +335,30 @@ final class DaemonControlClient: NSObject {
             return .failure(DaemonControlError.closed)
         }
         var decoder = DaemonFrameCodec.Decoder()
-        var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
         let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        while true {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ms = Int32(min(Double(Int32.max), max(1, (remaining * 1000).rounded(.up))))
+            let ready = Darwin.poll(&pfd, 1, ms)
+            if ready == 0 { break }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                Darwin.close(fd)
+                return .failure(DaemonControlError.closed)
+            }
             let n = Darwin.recv(fd, &chunk, chunk.count, 0)
-            guard n > 0 else { break }
-            buffer.append(contentsOf: chunk[0..<n])
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else {
+                Darwin.close(fd)
+                return .failure(DaemonControlError.closed)
+            }
             do {
-                let frames = try decoder.feed(buffer)
-                buffer.removeAll(keepingCapacity: true)
+                let frames = try chunk.withUnsafeBytes { raw in
+                    try decoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+                }
                 guard let first = frames.first else { continue }
                 switch first.type {
                 case .helloAck:

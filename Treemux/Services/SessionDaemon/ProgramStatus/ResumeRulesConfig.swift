@@ -344,31 +344,10 @@ enum ProcessDetectEvaluator {
             return .accepted(argv: command, cwd: processCWD)
 
         case .observedArgv:
-            var sanitized = [observedArgv[0]]
-            var skipNext = false
-            var index = 1
-            while index < observedArgv.count {
-                let argument = observedArgv[index]
-                if skipNext {
-                    skipNext = false
-                    index += 1
-                    continue
-                }
-                if argument == "--" {
-                    sanitized.append(contentsOf: observedArgv[index...])
-                    break
-                }
-                if let flag = ProgramResumeTrust.flagName(argument), rule.dropFlags.contains(flag) {
-                    if argument == flag, ProgramResumeTrust.valueTakingFlags.contains(flag), index + 1 < observedArgv.count {
-                        skipNext = true
-                    }
-                    index += 1
-                    continue
-                }
-                sanitized.append(argument)
-                index += 1
-            }
-            return .accepted(argv: sanitized, cwd: processCWD)
+            return .accepted(
+                argv: ProgramResumeTrust.stripDroppedFlags(observedArgv, dropFlags: rule.dropFlags),
+                cwd: processCWD
+            )
         }
     }
 }

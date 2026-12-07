@@ -127,38 +127,51 @@ struct ReplayFilter: Sendable {
 
     /// Processes one token and returns what to do with it.
     mutating func process(_ token: ControlSequenceToken) -> [ReplayDecision] {
+        var decisions: [ReplayDecision] = []
+        decisions.reserveCapacity(2)
+        process(token) { decisions.append($0) }
+        return decisions
+    }
+
+    /// Allocation-free streaming entry point: emits each decision directly to `emit`.
+    mutating func process(_ token: ControlSequenceToken, emit: (ReplayDecision) -> Void) {
         fedBytes += UInt64(token.raw.count)
         switch token.kind {
         case .text, .escape:
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
         case .control: // BEL
-            return isReplay ? [.offlineEvent(.bell, title: nil, body: nil)] : [.drop]
+            emit(isReplay ? .offlineEvent(.bell, title: nil, body: nil) : .drop)
         case .csi:
-            return processCSI(token)
+            processCSI(token, emit: emit)
         case .osc:
-            return processOSC(token)
+            processOSC(token, emit: emit)
         case .dcs:
             if isReplay, let body = Self.stringBody(token), Self.isDCSQuery(body) {
-                return [.drop]
+                emit(.drop)
+            } else {
+                emit(.replay(token.raw))
             }
-            return [.replay(token.raw)]
         case .apc:
             // Kitty graphics (APC form) and theme sequences are idempotent; only queries are dropped.
             if isReplay, let body = Self.stringBody(token), Self.isKittyGraphicsQuery(body) {
-                return [.drop]
+                emit(.drop)
+            } else {
+                emit(.replay(token.raw))
             }
-            return [.replay(token.raw)]
         case .pm, .sos:
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
         }
     }
 
     // MARK: - CSI
 
-    private mutating func processCSI(_ token: ControlSequenceToken) -> [ReplayDecision] {
+    private mutating func processCSI(_ token: ControlSequenceToken, emit: (ReplayDecision) -> Void) {
         let raw = token.raw
-        guard raw.count >= 3 else { return [.replay(raw)] }
-        // Fast path: check the final byte before allocating/parsing `ParsedCSI`.
+        guard raw.count >= 3 else {
+            emit(.replay(raw))
+            return
+        }
+        // Fast path: check the final byte before inspecting CSI parameters.
         // >95% of terminal CSI traffic (SGR color `m`, cursor movement, erase)
         // cannot be a checkpoint (`h/l/J/H/f`) or a query (`c/n/q/t/p/u`).
         let finalByte = raw[raw.index(before: raw.endIndex)]
@@ -169,18 +182,160 @@ struct ReplayFilter: Sendable {
             || finalByte == 0x74 || finalByte == 0x70 || finalByte == 0x75
         )
         guard couldBeCheckpoint || couldBeQuery else {
-            return [.replay(raw)]
+            emit(.replay(raw))
+            return
         }
 
-        if let csi = Self.parseCSI(raw) {
-            if couldBeCheckpoint, let checkpoint = Self.checkpoint(for: csi) {
-                record(checkpoint)
+        let (checkpoint, dropAsQuery) = Self.classifyCSI(raw, checkCheckpoint: couldBeCheckpoint, checkQuery: couldBeQuery)
+        if let checkpoint {
+            record(checkpoint)
+        }
+        emit(dropAsQuery ? .drop : .replay(raw))
+    }
+
+    /// Allocation-free CSI checkpoint & query classification over raw bytes.
+    private static func classifyCSI(
+        _ raw: Data,
+        checkCheckpoint: Bool,
+        checkQuery: Bool
+    ) -> (checkpoint: ReplayCheckpoint?, isQuery: Bool) {
+        raw.withUnsafeBytes { bytes -> (ReplayCheckpoint?, Bool) in
+            let count = bytes.count
+            guard count >= 3, bytes[0] == 0x1B, bytes[1] == 0x5B else { return (nil, false) }
+            let finalByte = bytes[count - 1]
+            var index = 2
+            var marker: UInt8?
+            let first = bytes[index]
+            if first >= 0x3C && first <= 0x3F {
+                marker = first
+                index += 1
             }
-            if couldBeQuery, Self.isQuery(csi) {
-                return [.drop]
+            let paramStart = index
+            while index < count - 1 {
+                let b = bytes[index]
+                guard b >= 0x30 && b <= 0x3F else { break }
+                index += 1
+            }
+            let paramEnd = index
+            let interStart = index
+            var hasDollarIntermediate = false
+            while index < count - 1 {
+                let b = bytes[index]
+                guard b >= 0x20 && b <= 0x2F else { break }
+                if b == 0x24 { hasDollarIntermediate = true }
+                index += 1
+            }
+            let hasStray = index < count - 1
+            _ = interStart
+
+            var checkpoint: ReplayCheckpoint?
+            if checkCheckpoint {
+                if marker == 0x3F, finalByte == 0x68 || finalByte == 0x6C {
+                    if !hasStray, Self.parametersContainAltScreenMode(bytes, start: paramStart, end: paramEnd) {
+                        checkpoint = finalByte == 0x68 ? .alternateScreenEnter : .alternateScreenExit
+                    }
+                } else if marker == nil && !hasStray {
+                    if finalByte == 0x4A, paramEnd - paramStart == 1, bytes[paramStart] == 0x32 {
+                        checkpoint = .clearScreen
+                    } else if finalByte == 0x48 || finalByte == 0x66,
+                              Self.isHomeParameters(bytes, start: paramStart, end: paramEnd) {
+                        checkpoint = .clearScreen
+                    }
+                }
+            }
+
+            var query = false
+            if checkQuery {
+                switch finalByte {
+                case 0x63, 0x6E: // c / n
+                    query = true
+                case 0x71: // q
+                    query = marker == 0x3E
+                case 0x74: // t
+                    if marker == 0x3F {
+                        query = true
+                    } else if let n = Self.firstParameterNumber(bytes, start: paramStart, end: paramEnd) {
+                        query = n == 14 || n == 16 || n == 18 || n == 19 || n == 21
+                    }
+                case 0x70: // p
+                    query = hasDollarIntermediate
+                case 0x75: // u
+                    query = marker == 0x3F
+                default:
+                    query = false
+                }
+            }
+            return (checkpoint, query)
+        }
+    }
+
+    private static func parametersContainAltScreenMode(
+        _ bytes: UnsafeRawBufferPointer,
+        start: Int,
+        end: Int
+    ) -> Bool {
+        guard start < end else { return false }
+        var value = 0
+        var hasDigits = false
+        var invalid = false
+        for idx in start..<end {
+            let b = bytes[idx]
+            if b == 0x3B {
+                if hasDigits && !invalid && (value == 47 || value == 1047 || value == 1049) { return true }
+                value = 0; hasDigits = false; invalid = false
+            } else if b >= 0x30 && b <= 0x39 {
+                let d = Int(b - 0x30)
+                if value <= (Int.max - d) / 10 { value = value * 10 + d } else { invalid = true }
+                hasDigits = true
+            } else {
+                invalid = true
             }
         }
-        return [.replay(raw)]
+        return hasDigits && !invalid && (value == 47 || value == 1047 || value == 1049)
+    }
+
+    private static func isHomeParameters(_ bytes: UnsafeRawBufferPointer, start: Int, end: Int) -> Bool {
+        if start >= end { return true }
+        var field = 0
+        var value = 0
+        var hasDigits = false
+        var invalid = false
+        var row = 1
+        var col = 1
+        for idx in start..<end {
+            let b = bytes[idx]
+            if b == 0x3B {
+                let resolved = (hasDigits && !invalid) ? value : 1
+                if field == 0 { row = resolved } else if field == 1 { col = resolved }
+                field += 1
+                value = 0; hasDigits = false; invalid = false
+            } else if b >= 0x30 && b <= 0x39 {
+                let d = Int(b - 0x30)
+                if value <= (Int.max - d) / 10 { value = value * 10 + d } else { invalid = true }
+                hasDigits = true
+            } else {
+                invalid = true
+            }
+        }
+        let resolved = (hasDigits && !invalid) ? value : 1
+        if field == 0 { row = resolved } else if field == 1 { col = resolved }
+        return row <= 1 && col <= 1
+    }
+
+    private static func firstParameterNumber(_ bytes: UnsafeRawBufferPointer, start: Int, end: Int) -> Int? {
+        guard start < end else { return nil }
+        var value = 0
+        var hasDigits = false
+        for idx in start..<end {
+            let b = bytes[idx]
+            if b == 0x3B { break }
+            guard b >= 0x30 && b <= 0x39 else { return nil }
+            let d = Int(b - 0x30)
+            guard value <= (Int.max - d) / 10 else { return nil }
+            value = value * 10 + d
+            hasDigits = true
+        }
+        return hasDigits ? value : nil
     }
 
     /// `ESC [ … final` → components, or `nil` when `raw` is not a CSI.
@@ -262,7 +417,10 @@ struct ReplayFilter: Sendable {
             return csi.marker == 0x3E // > … q — XTVERSION
         case 0x74: // t — window operations
             if csi.marker == 0x3F { return true }
-            return [14, 16, 18, 19, 21].contains(csi.firstNumber ?? -1)
+            switch csi.firstNumber {
+            case 14, 16, 18, 19, 21: return true
+            default: return false
+            }
         case 0x70: // p — DECRQM (intermediate `$`)
             return csi.intermediates.contains(0x24)
         case 0x75: // u — kitty keyboard query
@@ -274,41 +432,55 @@ struct ReplayFilter: Sendable {
 
     // MARK: - OSC
 
-    private mutating func processOSC(_ token: ControlSequenceToken) -> [ReplayDecision] {
+    private mutating func processOSC(_ token: ControlSequenceToken, emit: (ReplayDecision) -> Void) {
         guard let body = Self.oscBody(token), let number = Self.oscNumber(body) else {
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
+            return
         }
         switch number {
         case 7501:
-            guard let payload = Self.oscPayload(after: 7501, in: body) else { return [.replay(token.raw)] }
+            guard let payload = Self.oscPayload(after: 7501, in: body) else {
+                emit(.replay(token.raw))
+                return
+            }
             if ProgramStatusParser.isProbe(payload) {
-                return [.probe]
+                emit(.probe)
+                return
             }
             guard let report = ProgramStatusParser.parse(payload: payload) else {
-                return isReplay ? [.drop] : [.replay(token.raw)]
+                emit(isReplay ? .drop : .replay(token.raw))
+                return
             }
-            return isReplay ? [.programStatus(report)] : [.replay(token.raw), .programStatus(report)]
+            if !isReplay { emit(.replay(token.raw)) }
+            emit(.programStatus(report))
 
         case 7577:
             // Resume reports are only accepted live; the time check would reject stale ones anyway.
-            guard !isReplay else { return [.drop] }
+            guard !isReplay else {
+                emit(.drop)
+                return
+            }
+            emit(.replay(token.raw))
             if let payload = Self.oscPayload(after: 7577, in: body),
                let report = ProgramResumeParser.parse(payload: payload) {
-                return [.replay(token.raw), .programResume(report)]
+                emit(.programResume(report))
             }
-            return [.replay(token.raw)]
 
         case 9:
-            guard let payload = Self.oscPayload(after: 9, in: body) else { return [.replay(token.raw)] }
+            guard let payload = Self.oscPayload(after: 9, in: body) else {
+                emit(.replay(token.raw))
+                return
+            }
             if Self.osc9Progress(in: payload) != nil {
                 // Progress is tracked by the daemon (see `OSC9Progress`); stale reports are not replayed.
-                return isReplay ? [.drop] : [.replay(token.raw)]
+                emit(isReplay ? .drop : .replay(token.raw))
+                return
             }
-            return isReplay ? [.offlineEvent(.notify, title: nil, body: Self.text(payload))] : [.drop]
+            emit(isReplay ? .offlineEvent(.notify, title: nil, body: Self.text(payload)) : .drop)
 
         case 52, 50:
             // Clipboard write / read, font change: side effects with no replay value.
-            return isReplay ? [.drop] : [.replay(token.raw)]
+            emit(isReplay ? .drop : .replay(token.raw))
 
         case 133:
             if let payload = Self.oscPayload(after: 133, in: body), Self.isPromptStart(payload) {
@@ -316,29 +488,32 @@ struct ReplayFilter: Sendable {
             }
             // Prompt / command markers are replayed in both modes; `commandFinished` events are
             // emitted live by the daemon from the token (see `commandExitCode(in:)`).
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
 
         case 777:
             if let (title, message) = Self.osc777Notification(in: body) {
-                return isReplay ? [.offlineEvent(.notify, title: title, body: message)] : [.drop]
+                emit(isReplay ? .offlineEvent(.notify, title: title, body: message) : .drop)
+                return
             }
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
 
         case 99:
             if let message = Self.osc99Notification(in: body) {
-                return isReplay ? [.offlineEvent(.notify, title: nil, body: message)] : [.drop]
+                emit(isReplay ? .offlineEvent(.notify, title: nil, body: message) : .drop)
+                return
             }
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
 
         case 4, 10, 11, 12, 21, 110...119:
             // Color set / reset / query: drop the `?` queries, keep explicit values.
             if isReplay, let payload = Self.oscPayload(after: number, in: body), Self.isColorQuery(payload) {
-                return [.drop]
+                emit(.drop)
+                return
             }
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
 
         default:
-            return [.replay(token.raw)]
+            emit(.replay(token.raw))
         }
     }
 
@@ -412,8 +587,11 @@ struct ReplayFilter: Sendable {
 
     /// OSC 9;4 → progress (`OSC 9 ; 4 ; state [; progress]`), `nil` for plain notifications.
     static func osc9Progress(in payload: Data) -> OSC9Progress? {
+        guard payload.count >= 3,
+              payload[payload.startIndex] == 0x34,
+              payload[payload.index(after: payload.startIndex)] == 0x3B else { return nil }
         let parts = payload.split(separator: 0x3B, omittingEmptySubsequences: false)
-        guard parts.count >= 2, parts[0] == Data([0x34]), let state = Int(text(parts[1])) else { return nil }
+        guard parts.count >= 2, let state = Int(text(parts[1])) else { return nil }
         let percent = parts.count > 2 ? Double(text(parts[2])) : nil
         return OSC9Progress(state: state, percent: percent.flatMap { $0.isFinite ? $0 : nil })
     }
@@ -445,17 +623,16 @@ struct ReplayFilter: Sendable {
 
     /// OSC 7 `file://<host>/<path>` → percent-decoded path. Any host is accepted.
     static func oscDirectory(in body: Data) -> String? {
-        guard let payload = oscPayload(after: 7, in: body), payload.count >= 8,
-              payload.prefix(7).elementsEqual("file://".utf8) else { return nil }
+        guard let payload = oscPayload(after: 7, in: body) else { return nil }
+        return parseFileDirectory(fromPayload: payload)
+    }
+
+    /// Parses `file://<host>/<path>` from an already-extracted OSC 7 payload.
+    static func parseFileDirectory(fromPayload payload: Data) -> String? {
+        guard payload.count >= 8, payload.prefix(7).elementsEqual("file://".utf8) else { return nil }
         let afterScheme = payload.dropFirst(7)
-        // Skip the authority (host) up to the path separator.
-        var path = afterScheme
-        if let slash = afterScheme.firstIndex(of: 0x2F) {
-            path = afterScheme[slash...]
-        } else {
-            return nil
-        }
-        let decoded = percentDecoded(path)
+        guard let slash = afterScheme.firstIndex(of: 0x2F) else { return nil }
+        let decoded = percentDecoded(afterScheme[slash...])
         return decoded.isEmpty ? nil : decoded
     }
 
@@ -485,8 +662,15 @@ struct ReplayFilter: Sendable {
 
     /// DCS queries: XTGETTCAP (`DCS + q …`), DECRQSS (`DCS $ q …`) and kitty graphics queries.
     static func isDCSQuery(_ body: Data) -> Bool {
-        let head = body.prefix(3).filter { $0 != 0x20 }
-        if head.starts(with: [0x2B, 0x71]) || head.starts(with: [0x24, 0x71]) { return true } // "+q", "$q"
+        var first: UInt8 = 0
+        var second: UInt8 = 0
+        var found = 0
+        for byte in body.prefix(3) where byte != 0x20 {
+            if found == 0 { first = byte } else if found == 1 { second = byte }
+            found += 1
+            if found == 2 { break }
+        }
+        if found == 2 && (first == 0x2B || first == 0x24) && second == 0x71 { return true } // "+q", "$q"
         return isKittyGraphicsQuery(body)
     }
 
@@ -495,16 +679,28 @@ struct ReplayFilter: Sendable {
 
     /// `true` for kitty graphics sequences (`DCS @ …` / `APC G …`) whose control data carries a query key.
     static func isKittyGraphicsQuery(_ body: Data) -> Bool {
-        guard let first = body.first, first == 0x40 || first == 0x47 else { return false } // "@" or "G"
-        var control: [UInt8] = []
-        for byte in body.dropFirst() {
-            if byte == 0x3B { break } // the payload follows
-            control.append(byte)
+        body.withUnsafeBytes { bytes -> Bool in
+            let count = bytes.count
+            guard count >= 4, bytes[0] == 0x40 || bytes[0] == 0x47 else { return false } // "@" or "G"
+            var index = 1
+            while index < count {
+                if bytes[index] == 0x3B { break } // ";" starts payload
+                let tokenStart = index
+                while index < count && bytes[index] != 0x2C && bytes[index] != 0x3B {
+                    index += 1
+                }
+                if index - tokenStart == 3, bytes[tokenStart + 1] == 0x3D { // "<k>=<v>"
+                    let key = bytes[tokenStart]
+                    let val = bytes[tokenStart + 2]
+                    if (key == 0x61 && (val == 0x71 || val == 0x49))     // a=q, a=I
+                        || (key == 0x74 && (val == 0x69 || val == 0x54)) { // t=i, t=T
+                        return true
+                    }
+                }
+                if index < count && bytes[index] == 0x2C { index += 1 }
+            }
+            return false
         }
-        // Control keys are separated by "," (kitty) or ";" (some emulators).
-        let pieces = control.split(separator: 0x2C, omittingEmptySubsequences: false)
-            .flatMap { $0.split(separator: 0x3B, omittingEmptySubsequences: false) }
-        return pieces.contains { kittyQueryKeys.contains(text($0)) }
     }
 
     private static func isPromptStart(_ payload: Data) -> Bool {
@@ -522,7 +718,7 @@ struct ReplayFilter: Sendable {
         String(decoding: bytes, as: UTF8.self)
     }
 
-    private static func percentDecoded<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+    static func percentDecoded<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
         let array = Array(bytes)
         var decoded: [UInt8] = []
         decoded.reserveCapacity(array.count)

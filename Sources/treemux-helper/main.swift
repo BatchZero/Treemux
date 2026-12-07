@@ -95,8 +95,6 @@ final class HelperCLI {
                    replaces --exec/--arg/... and is how ssh-relay sessions are
                    expressed; --session picks the id, which must equal the
                    `--session` inside the relay command)
-          send     <sessionID> <text> [--newline] [...]
-                   type text into a session (\\n, \\t, \\e, \\xNN escapes are decoded)
           events   [--session <id>] [--count N] [--timeout S] [...]
                    print daemon events as JSON lines (program status, exits, ...)
           wait     <sessionID> --state <idle|working|blocked|done|error> [--timeout S] [...]
@@ -116,7 +114,7 @@ final class HelperCLI {
         "exec", "arg", "env", "cwd", "rows", "cols", "name", "backend-json",
         "session", "replaces", "count", "timeout", "state", "spawn", "binaries-dir",
     ]
-    private static let flagOptions: Set<String> = ["debug", "help", "version", "newline", "relay", "if-idle"]
+    private static let flagOptions: Set<String> = ["debug", "help", "version", "relay", "if-idle"]
 
     private let environment: [String: String]
     private let stdout = FileHandle.standardOutput
@@ -178,12 +176,6 @@ final class HelperCLI {
             return runPing(parsed, global: global)
         case "spawn":
             return runSpawn(parsed, global: global)
-        case "send":
-            guard rest.count >= 2, let id = UUID(uuidString: rest[0]) else {
-                stderr("treemux-helper: send needs a session ID and text")
-                return 2
-            }
-            return runSend(id, text: rest[1], parsed: parsed, global: global)
         case "events":
             return runEvents(parsed, global: global)
         case "wait":
@@ -293,23 +285,39 @@ final class HelperCLI {
     // MARK: - attach
 
     private func runAttach(sessionID: String, parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
-        var arguments = [sessionID]
-        if parsed.has("relay") { arguments.append("--relay") }
-        if let spawn = parsed.value("spawn") { arguments += ["--spawn", spawn] }
-        if global.debug { arguments.append("--debug") }
-        if let path = parsed.value("state-dir"), !path.isEmpty {
-            arguments += ["--state-dir", path]
+        guard let uuid = UUID(uuidString: sessionID) else {
+            stderr("treemux-helper attach: invalid session ID \(sessionID)")
+            return 2
         }
-        if let socket = parsed.value("socket") {
-            arguments += ["--socket", socket]
-        }
+        let explicitStateDir = parsed.value("state-dir").flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        let explicitSocket = parsed.value("socket")
         if parsed.has("relay") {
-            return RelayClient.run(arguments: arguments)
+            let stateDir: URL
+            if let explicitStateDir {
+                stateDir = explicitStateDir
+            } else if let explicitSocket {
+                stateDir = URL(fileURLWithPath: explicitSocket).deletingLastPathComponent().deletingLastPathComponent()
+            } else {
+                stateDir = global.stateDirectory
+            }
+            let options = RelayClient.Options(
+                sessionID: uuid,
+                socketPath: explicitSocket ?? DaemonPaths.socketURL(stateDirectory: stateDir).path,
+                stateDirectory: stateDir,
+                spawn: parsed.value("spawn"),
+                debug: global.debug
+            )
+            return RelayClient.run(options: options)
         }
         if environment["TREEMUX_APP_VERSION"] == nil {
             setenv("TREEMUX_APP_VERSION", global.appVersion, 0)
         }
-        return AttachClient.run(arguments: arguments)
+        let options = AttachClient.Options(
+            sessionID: uuid,
+            socketPath: explicitSocket ?? DaemonPaths.socketURL(stateDirectory: global.stateDirectory).path,
+            stateDirectory: global.stateDirectory
+        )
+        return AttachClient.run(options: options)
     }
 
     // MARK: - list / kill / ping / spawn
@@ -382,56 +390,6 @@ final class HelperCLI {
             stderr("treemux-helper ping: \(describe(error))")
             return 1
         }
-    }
-
-    private func runSend(_ id: UUID, text: String, parsed: ParsedOptions, global: GlobalOptions) -> Int32 {
-        do {
-            let client = try connect(parsed, global: global)
-            defer { client.close() }
-            var payload = Self.decodeEscapes(text)
-            if parsed.has("newline") { payload += Data([0x0A]) }
-            try client.send(DaemonFrame(type: .input, payload: payload))
-            return 0
-        } catch {
-            stderr("treemux-helper send: \(describe(error))")
-            return 1
-        }
-    }
-
-    /// Decodes the usual shell-style escapes so agents can type Enter / ESC.
-    static func decodeEscapes(_ text: String) -> Data {
-        var output = Data()
-        let bytes = Array(text.utf8)
-        var index = 0
-        while index < bytes.count {
-            let byte = bytes[index]
-            guard byte == 0x5C, index + 1 < bytes.count else {
-                output.append(byte)
-                index += 1
-                continue
-            }
-            let next = bytes[index + 1]
-            switch next {
-            case 0x6E: output.append(0x0A); index += 2            // \n
-            case 0x72: output.append(0x0D); index += 2            // \r
-            case 0x74: output.append(0x09); index += 2            // \t
-            case 0x65: output.append(0x1B); index += 2            // \e
-            case 0x5C: output.append(0x5C); index += 2            // \\
-            case 0x78:                                           // \xNN
-                if index + 3 < bytes.count,
-                   let value = UInt8(String(decoding: bytes[(index + 2)...(index + 3)], as: UTF8.self), radix: 16) {
-                    output.append(value)
-                    index += 4
-                } else {
-                    output.append(byte)
-                    index += 1
-                }
-            default:
-                output.append(byte)
-                index += 1
-            }
-        }
-        return output
     }
 
     private func runEvents(_ parsed: ParsedOptions, global: GlobalOptions) -> Int32 {

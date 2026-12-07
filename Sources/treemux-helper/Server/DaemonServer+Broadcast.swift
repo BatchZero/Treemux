@@ -50,37 +50,69 @@ extension DaemonServer {
     /// is given, to the attach clients of that session (after whatever output
     /// is already queued for them).
     func broadcastEvent(_ event: DaemonEventMessage, toAttachClientsOf sessionID: UUID?) {
-        let frame = DaemonFrame(type: .event, payload: (try? DaemonMessageCoding.encode(event)) ?? Data())
-        for client in controlClients() { client.send(frame) }
+        let encoded = DaemonFrameCodec.encode(
+            DaemonFrame(type: .event, payload: (try? DaemonMessageCoding.encode(event)) ?? Data())
+        )
+        let allClients = snapshotClients()
+        for client in allClients where client.handshakeCompleted && client.kind != .attach {
+            client.sendEncoded(encoded)
+        }
         guard let sessionID else { return }
-        for client in snapshotClients() where client.kind == .attach && client.sessionID == sessionID {
-            client.send(frame)
+        for client in allClients where client.kind == .attach && client.sessionID == sessionID {
+            client.sendEncoded(encoded)
         }
     }
 
     /// Sends the current session list to every control client.
     func broadcastSessions() {
-        let frame = DaemonFrame(type: .sessions, payload: (try? DaemonMessageCoding.encode(SessionsMessage(sessions: registry.summaries()))) ?? Data())
-        for client in controlClients() { client.send(frame) }
+        let targets = controlClients()
+        guard !targets.isEmpty else { return }
+        let encoded = DaemonFrameCodec.encode(
+            DaemonFrame(type: .sessions, payload: (try? DaemonMessageCoding.encode(SessionsMessage(sessions: registry.summaries()))) ?? Data())
+        )
+        for client in targets { client.sendEncoded(encoded) }
     }
 
-    /// Coalesces `broadcastSessions()`: a short deferral keeps a request's own
-    /// reply ahead of the unsolicited list, and a maximum delay bounds how long
-    /// a busy registry can postpone the refresh.
+    /// Coalesces `broadcastSessions()` onto a single pending timer: a short
+    /// deferral keeps a request's own reply ahead of the unsolicited list, and
+    /// a maximum delay bounds how long a busy registry can postpone the refresh.
     func sessionsDidChange() {
+        let now = Date()
         stateLock.lock()
-        sessionsGeneration += 1
-        let generation = sessionsGeneration
-        if sessionsDirtySince == nil { sessionsDirtySince = Date() }
+        if sessionsDirtySince == nil { sessionsDirtySince = now }
+        sessionsLastDirtyAt = now
+        guard !sessionsBroadcastScheduled else {
+            stateLock.unlock()
+            return
+        }
+        sessionsBroadcastScheduled = true
         stateLock.unlock()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.sessionsBroadcastDelay) { [weak self] in
+        scheduleSessionsBroadcastFlush(after: Self.sessionsBroadcastDelay)
+    }
+
+    private func scheduleSessionsBroadcastFlush(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, delay)) { [weak self] in
             guard let self else { return }
+            let now = Date()
             self.stateLock.lock()
-            let due = generation == self.sessionsGeneration
-                || self.sessionsDirtySince.map { Date().timeIntervalSince($0) >= Self.sessionsBroadcastMaxDelay } == true
-            if due { self.sessionsDirtySince = nil }
-            self.stateLock.unlock()
-            if due { self.broadcastSessions() }
+            guard let dirtySince = self.sessionsDirtySince, let lastDirty = self.sessionsLastDirtyAt else {
+                self.sessionsBroadcastScheduled = false
+                self.stateLock.unlock()
+                return
+            }
+            let sinceLast = now.timeIntervalSince(lastDirty)
+            let sinceFirst = now.timeIntervalSince(dirtySince)
+            if sinceLast >= Self.sessionsBroadcastDelay - 0.005 || sinceFirst >= Self.sessionsBroadcastMaxDelay {
+                self.sessionsDirtySince = nil
+                self.sessionsLastDirtyAt = nil
+                self.sessionsBroadcastScheduled = false
+                self.stateLock.unlock()
+                self.broadcastSessions()
+            } else {
+                let remaining = min(Self.sessionsBroadcastDelay - sinceLast, Self.sessionsBroadcastMaxDelay - sinceFirst)
+                self.stateLock.unlock()
+                self.scheduleSessionsBroadcastFlush(after: remaining)
+            }
         }
     }
 

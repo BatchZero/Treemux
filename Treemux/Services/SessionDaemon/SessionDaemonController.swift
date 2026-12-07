@@ -126,16 +126,22 @@ final class SessionDaemonController {
     /// `launchIfNeeded: false` never starts a daemon; the caller only wants the
     /// sessions of one that is already running.
     @discardableResult
-    func ensureConnected(launchIfNeeded: Bool = true) async -> Bool {
+    func ensureConnected(launchIfNeeded: Bool = true, refreshIfStale: Bool = true) async -> Bool {
         guard configuration.enabled, !DaemonLauncher.isRunningUnderTests else { return false }
         if let client, client.isConnected {
-            if Date().timeIntervalSince(lastRefreshAt) > 2 {
+            if refreshIfStale, Date().timeIntervalSince(lastRefreshAt) > 2 {
                 await refreshSessions()
             }
             return true
         }
         if let connectTask { return await connectTask.value }
-        if !launchIfNeeded, !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory) { return false }
+        if !launchIfNeeded {
+            let dir = stateDirectory
+            let running = await Task.detached(priority: .userInitiated) {
+                DaemonLauncher.isDaemonRunning(stateDirectory: dir)
+            }.value
+            if !running { return false }
+        }
         let task = Task<Bool, Never> { [weak self] in
             guard let self else { return false }
             return await self.connectWithLaunch()
@@ -163,7 +169,10 @@ final class SessionDaemonController {
                 serverPID = nil
                 sessions.removeAll()
                 unattachedAttention.removeAll()
-                return !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory)
+                let dir = stateDirectory
+                return await Task.detached(priority: .userInitiated) {
+                    !DaemonLauncher.isDaemonRunning(stateDirectory: dir)
+                }.value
             }
         }
         guard let currentClient = client, currentClient.isConnected else { return false }
@@ -198,13 +207,19 @@ final class SessionDaemonController {
             sessions.removeAll()
             unattachedAttention.removeAll()
             // Give the daemon a short window to unlink its socket.
+            let dir = stateDirectory
             for _ in 0..<20 {
-                if !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory) {
+                let running = await Task.detached(priority: .utility) {
+                    DaemonLauncher.isDaemonRunning(stateDirectory: dir)
+                }.value
+                if !running {
                     return true
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            return !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory)
+            return await Task.detached(priority: .utility) {
+                !DaemonLauncher.isDaemonRunning(stateDirectory: dir)
+            }.value
         }
         return false
     }
@@ -231,14 +246,20 @@ final class SessionDaemonController {
         do {
             try await client.connect()
         } catch {
-            // Not running: launch it detached and retry once.
+            // Not running: stage binary and launch detached off the main actor.
+            let dir = stateDirectory
+            let idleMinutes = configuration.idleMinutes
+            let logMiB = configuration.logMiB
+            let version = clientVersion
             do {
-                try DaemonLauncher.spawnServer(
-                    stateDirectory: stateDirectory,
-                    idleMinutes: configuration.idleMinutes,
-                    logMiB: configuration.logMiB,
-                    clientVersion: clientVersion
-                )
+                try await Task.detached(priority: .userInitiated) {
+                    try DaemonLauncher.spawnServer(
+                        stateDirectory: dir,
+                        idleMinutes: idleMinutes,
+                        logMiB: logMiB,
+                        clientVersion: version
+                    )
+                }.value
             } catch {
                 lastError = "Unable to start the session daemon: \(error.localizedDescription)"
                 client.close()
@@ -445,7 +466,7 @@ final class SessionDaemonController {
     /// the PTY, so this normally means the session is gone as well).
     func sessionLiveness(_ sessionID: UUID) async -> SessionLiveness {
         if let sessionLivenessProvider { return await sessionLivenessProvider(sessionID) }
-        guard await ensureConnected() else { return .unknown }
+        guard await ensureConnected(refreshIfStale: false) else { return .unknown }
         guard let list = await listSessions() else { return .unknown }
         return list.first(where: { $0.sessionID == sessionID })?.alive == true ? .alive : .exited
     }
@@ -473,7 +494,7 @@ final class SessionDaemonController {
     /// residue of a crash or a lost KILL and would otherwise be invisible and
     /// immortal. Does nothing when no daemon is running.
     func terminateLeakedSessions(referenced: Set<UUID>) async {
-        guard await ensureConnected(launchIfNeeded: false) else { return }
+        guard await ensureConnected(launchIfNeeded: false, refreshIfStale: false) else { return }
         guard let list = await listSessions() else { return }
         let leaked = Self.leakedSessions(in: list, referenced: referenced, attached: attachedSessionIDs, launchedAt: Self.launchedAt)
         guard !leaked.isEmpty else { return }
@@ -542,10 +563,16 @@ final class SessionDaemonController {
     }
 
     func applySessions(_ list: [SessionSummary]) {
-        sessions = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
+        let next = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
+        if next != sessions {
+            sessions = next
+        }
         if !unattachedAttention.isEmpty {
-            unattachedAttention = unattachedAttention.filter { sessionID, _ in
+            let filtered = unattachedAttention.filter { sessionID, _ in
                 sessions[sessionID]?.alive == true && panesByDaemonID[sessionID]?.session == nil
+            }
+            if filtered != unattachedAttention {
+                unattachedAttention = filtered
             }
         }
         reconcileAttachedSessions()

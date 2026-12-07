@@ -457,6 +457,9 @@ final class ReplayFilterTests: XCTestCase {
         XCTAssertNil(ReplayFilter.oscDirectory(in: d("7;http://host/path")))
         XCTAssertNil(ReplayFilter.oscDirectory(in: d("7;/plain/path")))
         XCTAssertEqual(ReplayFilter.oscDirectory(in: d("7;file://host/a%zzb")), "/a%zzb", "invalid escapes are kept verbatim")
+        XCTAssertEqual(ReplayFilter.parseFileDirectory(fromPayload: d("file://macbook.local/Users/me/My%20Project")), "/Users/me/My Project")
+        XCTAssertEqual(ReplayFilter.parseFileDirectory(fromPayload: d("file:///tmp")), "/tmp")
+        XCTAssertNil(ReplayFilter.parseFileDirectory(fromPayload: d("7;file:///tmp")))
     }
 
     func testParseCSIAndClassification() {

@@ -33,75 +33,8 @@ enum RelayClient {
         var debug: Bool
     }
 
-    static func run(arguments: [String]) -> Int32 {
-        let options: Options
-        do {
-            options = try parse(arguments)
-        } catch {
-            stderr("treemux-helper attach --relay: \(error.localizedDescription)")
-            return 2
-        }
-        return RelayRunner(options: options).run()
-    }
-
-    private struct UsageError: Error, CustomStringConvertible {
-        let description: String
-    }
-
-    private static func parse(_ arguments: [String]) throws -> Options {
-        var sessionID: UUID?
-        var socketPath: String?
-        var stateDirectory = DaemonPaths.defaultStateDirectory(debug: false)
-        var parsedStateDirectory: URL?
-        var spawn: String?
-        var debug = false
-        var index = 0
-        while index < arguments.count {
-            switch arguments[index] {
-            case "--relay":
-                break // routing flag, already consumed by the CLI entry point
-            case "--socket":
-                index += 1
-                guard index < arguments.count else { throw UsageError(description: "--socket needs a path") }
-                socketPath = arguments[index]
-            case "--state-dir":
-                index += 1
-                guard index < arguments.count else { throw UsageError(description: "--state-dir needs a path") }
-                stateDirectory = URL(fileURLWithPath: arguments[index], isDirectory: true)
-                parsedStateDirectory = stateDirectory
-            case "--spawn":
-                index += 1
-                guard index < arguments.count else { throw UsageError(description: "--spawn needs a base64 value") }
-                spawn = arguments[index]
-            case "--debug":
-                debug = true
-                stateDirectory = DaemonPaths.defaultStateDirectory(debug: true)
-            default:
-                guard sessionID == nil, let id = UUID(uuidString: arguments[index]) else {
-                    throw UsageError(description: "unexpected argument \(arguments[index])")
-                }
-                sessionID = id
-            }
-            index += 1
-        }
-        guard let sessionID else {
-            throw UsageError(description: "usage: treemux-helper attach <sessionID> --relay [--spawn <base64>] [--state-dir <dir>]")
-        }
-        if socketPath == nil, parsedStateDirectory == nil {
-            // Neither given: the server on demand must land in the default dir.
-            socketPath = DaemonPaths.socketURL(stateDirectory: stateDirectory).path
-        } else if parsedStateDirectory == nil, let socketPath {
-            // `--socket` alone: the socket lives at `<state>/server/treemux.sock`,
-            // so the state directory (for the on-demand server) is its grandparent.
-            stateDirectory = URL(fileURLWithPath: socketPath).deletingLastPathComponent().deletingLastPathComponent()
-        }
-        return Options(
-            sessionID: sessionID,
-            socketPath: socketPath ?? DaemonPaths.socketURL(stateDirectory: stateDirectory).path,
-            stateDirectory: stateDirectory,
-            spawn: spawn,
-            debug: debug
-        )
+    static func run(options: Options) -> Int32 {
+        RelayRunner(options: options).run()
     }
 
     static func stderr(_ message: String) {
@@ -143,18 +76,9 @@ private final class RelayRunner {
     // MARK: - Socket
 
     private func connect() throws {
-        socketFD = Platform.unixStreamSocket()
-        guard socketFD >= 0 else { throw DaemonControlError.closed }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(options.socketPath.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { throw DaemonControlError.closed }
-        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
-        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let connected = withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(socketFD, $0, length) == 0 }
-        }
-        guard connected else { throw DaemonControlError.closed }
+        let (fd, _) = Platform.connectUnixSocket(path: options.socketPath)
+        guard fd >= 0 else { throw DaemonControlError.closed }
+        socketFD = fd
     }
 
     private func handshake(client: String, forwardToStdout: Bool = false) throws {
@@ -167,9 +91,8 @@ private final class RelayRunner {
         ))
         try send(DaemonFrame(type: .hello, payload: hello))
         let deadline = Date().addingTimeInterval(5)
-        var buffer = Data()
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer, forwardToStdout: forwardToStdout).frames {
+            for frame in try readFrames(until: deadline, forwardToStdout: forwardToStdout).frames {
                 switch frame.type {
                 case .helloAck:
                     return
@@ -195,11 +118,10 @@ private final class RelayRunner {
     private func attachOrSpawn() throws {
         try sendAttach()
         guard let payload = spawnPayload else { return }
-        var buffer = Data()
         var bufferedRaw = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            let chunk = try readFrames(into: &buffer, forwardToStdout: false)
+            let chunk = try readFrames(until: deadline, forwardToStdout: false)
             bufferedRaw.append(chunk.raw)
             for frame in chunk.frames {
                 switch frame.type {
@@ -263,10 +185,9 @@ private final class RelayRunner {
               (try? send(DaemonFrame(type: .list, payload: payload))) != nil else {
             return nil
         }
-        var buffer = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            guard let chunk = try? readFrames(into: &buffer, forwardToStdout: false) else { return nil }
+            guard let chunk = try? readFrames(until: deadline, forwardToStdout: false) else { return nil }
             for frame in chunk.frames {
                 if frame.type == .sessions,
                    let list = try? DaemonMessageCoding.decode(SessionsMessage.self, from: frame.payload) {
@@ -282,10 +203,9 @@ private final class RelayRunner {
 
     /// Waits for the ATTACHING reply of the pending ATTACH (forwarded raw).
     private func waitForAttaching() throws {
-        var buffer = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer, forwardToStdout: true).frames {
+            for frame in try readFrames(until: deadline, forwardToStdout: true).frames {
                 switch frame.type {
                 case .attaching:
                     attached = true
@@ -355,10 +275,9 @@ private final class RelayRunner {
 
     private func sendSpawnAndAwaitReply(_ message: SpawnMessage, description: String) throws {
         try send(DaemonFrame(type: .spawn, payload: try DaemonMessageCoding.encode(message)))
-        var buffer = Data()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            for frame in try readFrames(into: &buffer, forwardToStdout: false).frames {
+            for frame in try readFrames(until: deadline, forwardToStdout: false).frames {
                 switch frame.type {
                 case .spawned:
                     DaemonLog.info("relay: spawned session \(options.sessionID) (\(description))")
@@ -378,8 +297,13 @@ private final class RelayRunner {
         return .serverError(code: message.code, message: message.message)
     }
 
-    /// One recv → optional raw forward to stdout plus a decoded copy for observation.
-    private func readFrames(into buffer: inout Data, forwardToStdout: Bool = true) throws -> (frames: [DaemonFrame], raw: Data) {
+    /// One deadline-bounded recv → optional raw forward to stdout plus decoded frames.
+    private func readFrames(until deadline: Date, forwardToStdout: Bool = true) throws -> (frames: [DaemonFrame], raw: Data) {
+        switch Platform.pollReadable(socketFD, until: deadline) {
+        case .ready: break
+        case .timeout: throw DaemonControlError.timeout
+        case .error: throw DaemonControlError.closed
+        }
         var chunk = [UInt8](repeating: 0, count: 65_536)
         let n = recv(socketFD, &chunk, chunk.count, 0)
         guard n > 0 else { throw DaemonControlError.closed }
@@ -387,44 +311,22 @@ private final class RelayRunner {
         if forwardToStdout {
             try writeAll(raw)
         }
-        buffer.append(raw)
-        let frames = try decoder.feed(buffer)
-        buffer.removeAll(keepingCapacity: true)
+        let frames = try chunk.withUnsafeBytes { bytes in
+            try decoder.feed(UnsafeRawBufferPointer(rebasing: bytes[0..<n]))
+        }
         return (frames, raw)
     }
 
     private func send(_ frame: DaemonFrame) throws {
-        try writeSocket(DaemonFrameCodec.encode(frame))
-    }
-
-    private func writeSocket(_ data: Data) throws {
-        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { throw DaemonControlError.closed }
-            var offset = 0
-            while offset < data.count {
-                let n = Sys.send(socketFD, base + offset, data.count - offset, 0)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    throw DaemonControlError.closed
-                }
-                offset += n
-            }
+        guard Platform.sendAll(socketFD, DaemonFrameCodec.encode(frame)) else {
+            throw DaemonControlError.closed
         }
     }
 
     /// Blocking write to stdout (the local daemon drains it promptly).
     private func writeAll(_ data: Data) throws {
-        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-            var offset = 0
-            while offset < data.count {
-                let n = Sys.write(STDOUT_FILENO, base + offset, data.count - offset)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    throw DaemonControlError.closed
-                }
-                offset += n
-            }
+        guard Platform.writeAll(STDOUT_FILENO, data) else {
+            throw DaemonControlError.closed
         }
     }
 
@@ -432,10 +334,13 @@ private final class RelayRunner {
 
     private func pump() -> Int32 {
         var chunk = [UInt8](repeating: 0, count: 65_536)
-        var buffer = Data()
+        var pollfds = [
+            pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0),
+        ]
         while true {
-            var pollfds = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
-                           pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)]
+            pollfds[0].revents = 0
+            pollfds[1].revents = 0
             let ready = poll(&pollfds, nfds_t(pollfds.count), -1)
             if ready < 0 {
                 if errno == EINTR { continue }
@@ -445,21 +350,28 @@ private final class RelayRunner {
                 let n = Sys.read(STDIN_FILENO, &chunk, chunk.count)
                 if n < 0, errno == EINTR { continue }
                 if n <= 0 { break } // stdin EOF: local daemon is gone → detach
-                do {
-                    try writeSocket(Data(chunk[0..<n]))
-                } catch {
-                    break
+                let sent = chunk.withUnsafeBytes { bytes -> Bool in
+                    guard let base = bytes.baseAddress else { return false }
+                    return Platform.sendAll(socketFD, bytes: base, count: n)
                 }
+                if !sent { break }
             }
             if pollfds[1].revents != 0 {
                 let n = recv(socketFD, &chunk, chunk.count, 0)
                 if n < 0, errno == EINTR { continue }
                 if n <= 0 { break } // server closed the connection
+                let written = chunk.withUnsafeBytes { bytes -> Bool in
+                    guard let base = bytes.baseAddress else { return false }
+                    return Platform.writeAll(STDOUT_FILENO, bytes: base, count: n)
+                }
+                guard written else { break }
                 do {
-                    try writeAll(Data(chunk[0..<n]))
-                    buffer.append(contentsOf: chunk[0..<n])
-                    for frame in try decoder.feed(buffer) { observe(frame) }
-                    buffer.removeAll(keepingCapacity: true)
+                    // Observe control frames only; skip copying `.output` payloads.
+                    try chunk.withUnsafeBytes { bytes in
+                        try decoder.feed(UnsafeRawBufferPointer(rebasing: bytes[0..<n]), skipOutputPayloads: true) { frame in
+                            observe(frame)
+                        }
+                    }
                 } catch {
                     break
                 }
@@ -537,18 +449,10 @@ enum RelaySupport {
     }
 
     static func isServerReachable(socketPath: String) -> Bool {
-        let fd = Platform.unixStreamSocket()
+        let (fd, _) = Platform.connectUnixSocket(path: socketPath)
         guard fd >= 0 else { return false }
-        defer { _ = Sys.close(fd) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(socketPath.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return false }
-        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
-        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
-        return withUnsafePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(fd, $0, length) == 0 }
-        }
+        _ = Sys.close(fd)
+        return true
     }
 
     /// `posix_spawn` in a new session with stdin /dev/null and stdout+stderr on

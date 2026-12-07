@@ -79,6 +79,16 @@ struct DaemonSpawnBackend: Codable, Equatable, Hashable, Sendable {
 
     var isRelay: Bool { transport == Self.transportRelay && relayCommand != nil }
 
+    /// Compact copy for `SessionSummary` broadcasts: omits the large `environment`
+    /// dictionary (3–6 KiB per session) which no `SESSIONS` consumer reads, while
+    /// preserving full wire compatibility (`"environment": {}`).
+    var summaryCopy: DaemonSpawnBackend {
+        guard !environment.isEmpty else { return self }
+        var copy = self
+        copy.environment = [:]
+        return copy
+    }
+
     /// `RemoteRelay.sessionPlaceholder` (`{session}`) in the relay commands is
     /// replaced by the daemon with the session's UUID, so the local and the
     /// remote session ids match (KILL through the relay targets its own session).

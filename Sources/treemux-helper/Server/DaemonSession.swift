@@ -130,7 +130,6 @@ final class DaemonSession {
     private var tokenizer = ControlSequenceTokenizer()
     private var liveFilter = ReplayFilter(isReplay: false)
     private var observerFilter = ReplayFilter(isReplay: true)
-    private var checkpointFilter = ReplayFilter(isReplay: true)
     private var liveFedBytes: UInt64 = 0
     private var liveEmittedBytes: UInt64 = 0
     /// Live output of the current read chunk, sent as one OUTPUT frame.
@@ -250,7 +249,7 @@ final class DaemonSession {
             exitCode: exitCode,
             title: title,
             workingDirectory: workingDirectory,
-            backend: backend,
+            backend: backend.summaryCopy,
             binding: bindingValue,
             attachedClients: attached.count,
             createdAt: createdAt,
@@ -282,24 +281,23 @@ final class DaemonSession {
     /// Replays the stored output to `client`, hands over the events that piled
     /// up while nobody was attached, then registers the client for live output.
     /// A dead session replays, reports `exited`, and closes the client.
+    ///
+    /// Filtering and backpressure draining run strictly outside `lock` so a
+    /// 16 MiB replay or slow client never stalls the PTY reader or GUI `LIST`.
     @discardableResult
     func attach(_ client: ClientConnection, rows: UInt16, cols: UInt16) -> AttachingMessage {
         let now = Date()
-        lock.lock()
 
-        // 1. Replay range: when the ring has not wrapped (`oldestOffset == 0`),
-        //    replay from byte 0 so full-screen TUIs (btop/vim/lazygit) keep
-        //    their `ESC[?1049h` and initial full-frame draw, and shells keep
-        //    their full scrollback. Once the ring truncates, start at the
-        //    latest checkpoint still inside the ring and explicitly restore
-        //    alternate-screen / clear-screen state beforehand.
-        let inAltScreen = checkpointFilter.inAlternateScreen
-        var start: UInt64
-        var prefix: Data? = nil
+        // Stage 1 (locked, fast): capture the ring range and metadata snapshot.
+        lock.lock()
+        let inAltScreen = liveFilter.inAlternateScreen
+        let start: UInt64
+        let prefix: Data?
         if ring.oldestOffset == 0 {
             start = 0
+            prefix = nil
         } else {
-            let checkpoint = checkpointFilter.lastCheckpointOffset
+            let checkpoint = liveFilter.lastCheckpointOffset
             if checkpoint >= ring.oldestOffset && checkpoint <= ring.newestOffset {
                 start = checkpoint
             } else {
@@ -308,69 +306,106 @@ final class DaemonSession {
             prefix = inAltScreen ? Self.alternateScreenPrefix : Self.clearScreenPrefix
         }
         let pendingTail = ring.newestOffset - min(ring.newestOffset, livePendingBytesLocked())
-        let end = max(start, pendingTail)
-        let slice = end > start ? ring.slice(from: start, length: Int(end - start)) : Data()
+        let snapshotEnd = max(start, pendingTail)
+        let slice = snapshotEnd > start ? ring.slice(from: start, length: Int(snapshotEnd - start)) : Data()
+        let snapshotRows = self.rows
+        let snapshotCols = self.cols
+        let snapshotAlive = self.alive
+        let snapshotExitCode = self.exitCode
+        let snapshotMeta = DaemonSessionMeta(
+            title: self.title,
+            workingDirectory: self.workingDirectory,
+            programStatus: self.programStatusTracker.snapshot(),
+            foregroundName: nil
+        )
+        lock.unlock()
 
-        // 2. Filter the slice for a freshly attached terminal. Offline events
-        //    in the slice were already captured live by the observer filter, so
-        //    they are not extracted again here; program status is represented
-        //    by the tracker snapshot in ATTACHING; probes are never answered.
+        // Stage 2 (unlocked): filter the ring slice into a pre-sized buffer.
         var output = Data()
+        output.reserveCapacity(slice.count + (prefix?.count ?? 0))
         if let prefix { output.append(prefix) }
         var replayTokenizer = ControlSequenceTokenizer()
         var replayFilter = ReplayFilter(isReplay: true)
         let consume: (ControlSequenceToken) -> Void = { token in
-            for decision in replayFilter.process(token) {
+            replayFilter.process(token) { decision in
                 if case .replay(let bytes) = decision {
                     output.append(bytes)
                 }
             }
         }
         replayTokenizer.feed(slice, emit: consume)
-        replayTokenizer.flush(emit: consume)
 
-        // 3. Frames: ATTACHING, OUTPUT chunks (256 KiB), REPLAY_END.
-        var chunks: [Data] = []
-        var offset = 0
-        while offset < output.count {
-            let chunkEnd = min(output.count, offset + Self.replayChunkBytes)
-            chunks.append(output.subdata(in: offset..<chunkEnd))
-            offset = chunkEnd
-        }
         let message = AttachingMessage(
             sessionID: id,
             replayBytes: UInt64(output.count),
-            rows: self.rows,
-            cols: self.cols,
-            alive: alive,
-            exitCode: exitCode,
-            meta: DaemonSessionMeta(
-                title: title,
-                workingDirectory: workingDirectory,
-                programStatus: programStatusTracker.snapshot(),
-                foregroundName: nil
-            )
+            rows: snapshotRows,
+            cols: snapshotCols,
+            alive: snapshotAlive,
+            exitCode: snapshotExitCode,
+            meta: snapshotMeta
         )
+
+        // Stage 3 (unlocked): stream ATTACHING + OUTPUT chunks with condition-variable backpressure.
         client.send(DaemonFrame(type: .attaching, payload: Self.encoded(message)))
         let drainDeadline = Date().addingTimeInterval(Self.replayDrainTimeout)
-        for chunk in chunks {
-            client.send(DaemonFrame(type: .output, payload: chunk))
-            waitForReplayDrain(client, deadline: drainDeadline)
+        streamReplayChunks(output, to: client, deadline: drainDeadline)
+        var totalReplayBytes = output.count
+
+        // Stage 4 (locked, fast): catch up any delta produced while unlocked, send REPLAY_END,
+        // and register the client for live forwarding.
+        lock.lock()
+        let currentTail = ring.newestOffset - min(ring.newestOffset, livePendingBytesLocked())
+        if currentTail > snapshotEnd, !client.isClosed {
+            let deltaStart = max(snapshotEnd, ring.oldestOffset)
+            let deltaSlice = currentTail > deltaStart ? ring.slice(from: deltaStart, length: Int(currentTail - deltaStart)) : Data()
+            var deltaOutput = Data()
+            deltaOutput.reserveCapacity(deltaSlice.count)
+            let consumeDelta: (ControlSequenceToken) -> Void = { token in
+                replayFilter.process(token) { decision in
+                    if case .replay(let bytes) = decision {
+                        deltaOutput.append(bytes)
+                    }
+                }
+            }
+            replayTokenizer.feed(deltaSlice, emit: consumeDelta)
+            replayTokenizer.flush(emit: consumeDelta)
+            if !deltaOutput.isEmpty {
+                streamReplayChunks(deltaOutput, to: client, deadline: nil)
+                totalReplayBytes += deltaOutput.count
+            }
+        } else {
+            var trailingOutput = Data()
+            replayTokenizer.flush { token in
+                replayFilter.process(token) { decision in
+                    if case .replay(let bytes) = decision {
+                        trailingOutput.append(bytes)
+                    }
+                }
+            }
+            if !trailingOutput.isEmpty, !client.isClosed {
+                streamReplayChunks(trailingOutput, to: client, deadline: nil)
+                totalReplayBytes += trailingOutput.count
+            }
         }
+
         let delivered = pendingEvents
         client.send(DaemonFrame(type: .replayEnd, payload: Self.encoded(ReplayEndMessage(pendingEvents: delivered))))
         pendingEvents.removeAll()
 
+        let isAliveNow = alive
+        let currentExitCode = exitCode
+        let altScreenNow = liveFilter.inAlternateScreen
         var shouldResize = false
-        if alive {
+        if isAliveNow, !client.isClosed {
             attached.append(client)
             client.didAttach(to: self)
             shouldResize = rows != self.rows || cols != self.cols
         }
+        let attachedCount = attached.count
         let hook = hooks
         lock.unlock()
 
-        // 4. "While you were away" for the GUI, then the resize so TUIs redraw.
+        // Stage 5: deliver pending events to GUI, resize / nudge redraw, handle dead session.
         for event in delivered {
             var replayed = event
             replayed.pending = true
@@ -378,19 +413,32 @@ final class DaemonSession {
         }
         if shouldResize {
             resize(rows: rows, cols: cols)
-        } else if alive && inAltScreen && !backend.isRelay {
+        } else if isAliveNow && altScreenNow && !backend.isRelay {
             // Re-attaching at identical dimensions does not deliver SIGWINCH
             // via TIOCSWINSZ; nudge full-screen TUIs (btop, vim, lazygit) so
             // they perform a fresh full repaint.
             nudgeAlternateScreenRedraw()
         }
-        if !alive {
-            let exited = DaemonEventMessage(type: .exited, timestamp: now, sessionID: id, exitCode: exitCode)
+        if !isAliveNow {
+            let exited = DaemonEventMessage(type: .exited, timestamp: now, sessionID: id, exitCode: currentExitCode)
             client.send(DaemonFrame(type: .event, payload: Self.encoded(exited)))
             client.finish()
         }
-        DaemonLog.info("session \(id): client \(client.identity()) attached (\(output.count) replay bytes, \(delivered.count) pending events, \(attached.count) now attached)")
+        DaemonLog.info("session \(id): client \(client.identity()) attached (\(totalReplayBytes) replay bytes, \(delivered.count) pending events, \(attachedCount) now attached)")
         return message
+    }
+
+    private func streamReplayChunks(_ data: Data, to client: ClientConnection, deadline: Date?) {
+        var offset = 0
+        while offset < data.count && !client.isClosed {
+            let chunkEnd = min(data.count, offset + Self.replayChunkBytes)
+            let chunk = (offset == 0 && chunkEnd == data.count) ? data : data.subdata(in: offset..<chunkEnd)
+            client.send(DaemonFrame(type: .output, payload: chunk))
+            if let deadline {
+                client.waitForDrain(below: Self.replayHighWaterMark, until: deadline)
+            }
+            offset = chunkEnd
+        }
     }
 
     /// Removes a client. Never touches the process: EOF / DETACH are detaches.
@@ -399,10 +447,11 @@ final class DaemonSession {
         let before = attached.count
         attached.removeAll { $0 === client }
         let count = attached.count
+        let isAliveNow = alive
         lock.unlock()
         guard count != before else { return }
         client.didDetach()
-        DaemonLog.info("session \(id): client \(client.identity()) detached (\(count) attached, alive=\(alive))")
+        DaemonLog.info("session \(id): client \(client.identity()) detached (\(count) attached, alive=\(isAliveNow))")
     }
 
     func input(_ data: Data) {
@@ -567,12 +616,10 @@ final class DaemonSession {
     private func relayLoop() {
         var buffer = [UInt8](repeating: 0, count: 65_536)
         var decoder = DaemonFrameCodec.Decoder()
-        var pending = Data()
         guard let link = currentRelay() else {
             handleRelayExit(of: nil)
             return
         }
-        let linkPID = link.pid
         let linkFD = link.readFD
         let hasCancelPipe = cancelPipe[0] >= 0
         var pollfds = [pollfd(fd: linkFD, events: Int16(POLLIN), revents: 0)]
@@ -590,10 +637,10 @@ final class DaemonSession {
             if pollfds[0].revents == 0 { continue }
             let n = Sys.read(linkFD, &buffer, buffer.count)
             if n > 0 {
-                pending.append(contentsOf: buffer[0..<n])
                 do {
-                    let frames = try decoder.feed(pending)
-                    pending.removeAll(keepingCapacity: true)
+                    let frames = try buffer.withUnsafeBytes { raw in
+                        try decoder.feed(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+                    }
                     if handleRelayFrames(frames) == .stop { break }
                 } catch {
                     DaemonLog.error("session \(id): undecodable frame from the relay: \(error)")
@@ -605,7 +652,6 @@ final class DaemonSession {
             break // EOF: the relay process (ssh) exited or the remote closed the link
         }
         handleRelayExit(of: link)
-        _ = linkPID
     }
 
     private enum RelayOutcome { case `continue`, stop }
@@ -821,7 +867,11 @@ final class DaemonSession {
         // Emit the partial sequence the live tokenizer still holds so attached
         // clients have seen every byte of the stream.
         var pendingBroadcasts: [DaemonEventMessage] = []
-        tokenizer.flush { [self] token in _ = processLive(token, at: now, broadcasts: &pendingBroadcasts) }
+        let hasClients = !attached.isEmpty
+        tokenizer.flush { [self] token in
+            var sawProbe = false
+            _ = processLive(token, at: now, collectOutput: hasClients, sawProbe: &sawProbe, broadcasts: &pendingBroadcasts)
+        }
         flushOutputBufferLocked()
         programStatusTracker.processExited(at: now)
         let event = DaemonEventMessage(type: .exited, timestamp: now, sessionID: id, exitCode: code)
@@ -885,11 +935,43 @@ final class DaemonSession {
             ring.append(data)
             lastActivityAt = now
             liveFedBytes += UInt64(data.count)
-            // Stream tokens directly instead of allocating a temporary `[ControlSequenceToken]` array.
+            let hasClients = !attached.isEmpty
+            // Fast path: when starting idle with clients attached, avoid per-token
+            // copies into `outputBuffer` and forward the raw `data` slice directly
+            // unless a `.probe` sequence is stripped from the stream.
+            var useDirectForward = hasClients && tokenizer.state == .idle
+            var directEmittedBytes = 0
+            var sawProbe = false
             tokenizer.feed(data) { token in
-                if processLive(token, at: now, broadcasts: &pendingBroadcasts) { metaChanged = true }
+                var tokenSawProbe = false
+                let changed = processLive(
+                    token,
+                    at: now,
+                    collectOutput: hasClients && !useDirectForward,
+                    sawProbe: &tokenSawProbe,
+                    broadcasts: &pendingBroadcasts
+                )
+                if changed { metaChanged = true }
+                if useDirectForward {
+                    if tokenSawProbe {
+                        // Fall back to `outputBuffer` for this chunk: backfill the
+                        // bytes already accepted before the probe token.
+                        sawProbe = true
+                        useDirectForward = false
+                        if directEmittedBytes > 0 {
+                            outputBuffer.append(data.prefix(directEmittedBytes))
+                        }
+                    } else {
+                        directEmittedBytes += token.raw.count
+                    }
+                }
             }
-            flushOutputBufferLocked()
+            if useDirectForward && !sawProbe && directEmittedBytes > 0 {
+                let payload = directEmittedBytes == data.count ? data : Data(data.prefix(directEmittedBytes))
+                sendOutputToAttachedLocked(payload)
+            } else {
+                flushOutputBufferLocked()
+            }
             let forceForegroundProbe = pendingBroadcasts.contains {
                 $0.type == .promptStarted || $0.type == .commandFinished
             }
@@ -1052,28 +1134,29 @@ final class DaemonSession {
     private func processLive(
         _ token: ControlSequenceToken,
         at now: Date,
+        collectOutput: Bool,
+        sawProbe: inout Bool,
         broadcasts: inout [DaemonEventMessage]
     ) -> Bool {
         liveEmittedBytes += UInt64(token.raw.count)
         var metaChanged = false
 
-        // (1) Live forwarding, probe reply, status / resume reports.
-        for decision in liveFilter.process(token) {
+        // (1) Live forwarding, checkpoints, probe reply, status / resume reports.
+        liveFilter.process(token) { decision in
             switch decision {
             case .replay(let bytes):
-                outputBuffer.append(bytes)
+                if collectOutput { outputBuffer.append(bytes) }
             case .drop:
                 // Live mode drops exactly the sequences libghostty handles
                 // online itself (BEL, OSC 9 / 777 / 99 notifications): the
                 // observer below turns them into offline events only while
                 // nobody is attached, so an attached terminal must still see
-                // the raw bytes (RING_BELL / DESKTOP_NOTIFICATION). Harmless
-                // if a future filter replays them instead: this branch is then
-                // never reached for them.
-                outputBuffer.append(token.raw)
+                // the raw bytes (RING_BELL / DESKTOP_NOTIFICATION).
+                if collectOutput { outputBuffer.append(token.raw) }
             case .probe:
+                sawProbe = true
                 // Relay: the remote server answered the probe on its own PTY.
-                guard !backend.isRelay else { continue }
+                guard !backend.isRelay else { return }
                 // Must reach the program before libghostty's DA1 reply, which
                 // can only travel back through the attach client later.
                 let written = writePTY(ProgramStatusParser.probeReply)
@@ -1082,32 +1165,27 @@ final class DaemonSession {
                 break // never produced in live mode
             case .programStatus(let report):
                 // Relay: the remote tracks status and sends the events.
-                guard !backend.isRelay else { continue }
+                guard !backend.isRelay else { return }
                 programStatusTracker.apply(report, at: now)
                 appendProgramStatusEvent(report: report, at: now, to: &broadcasts)
             case .programResume(let report):
-                guard !backend.isRelay else { continue }
+                guard !backend.isRelay else { return }
                 if handleResumeReport(report, at: now, broadcasts: &broadcasts) {
                     metaChanged = true
                 }
             }
         }
 
-        // (2) Observer: queue notifications / command markers seen while
-        //     nobody is attached (libghostty reports them while attached).
-        //     Plain text / escape tokens never emit offline events.
-        if token.kind != .text && token.kind != .escape {
-            for decision in observerFilter.process(token) {
+        // (2) Observer: only BEL (`.control`) and `.osc` tokens can emit offline events.
+        if token.kind == .control || token.kind == .osc {
+            observerFilter.process(token) { decision in
                 if case .offlineEvent(let type, let title, let body) = decision {
                     queueOfflineEvent(type: type, title: title, body: body, exitCode: nil, at: now, broadcasts: &broadcasts)
                 }
             }
         }
 
-        // (3) Checkpoints for the replay start.
-        _ = checkpointFilter.process(token)
-
-        // (4) OSC 133 markers, titles, cwd and progress, straight from the token.
+        // (3) OSC 133 markers, titles, cwd and progress, straight from the token.
         if token.kind == .osc, let body = ReplayFilter.oscBody(token) {
             if handleOSC(body, at: now, broadcasts: &broadcasts) {
                 metaChanged = true
@@ -1118,9 +1196,15 @@ final class DaemonSession {
 
     private func flushOutputBufferLocked() {
         guard !outputBuffer.isEmpty else { return }
-        let frame = DaemonFrame(type: .output, payload: outputBuffer)
+        let payload = outputBuffer
         outputBuffer.removeAll(keepingCapacity: true)
-        for client in attached { client.send(frame) }
+        sendOutputToAttachedLocked(payload)
+    }
+
+    private func sendOutputToAttachedLocked(_ payload: Data) {
+        guard !attached.isEmpty, !payload.isEmpty else { return }
+        let encoded = DaemonFrameCodec.encode(DaemonFrame(type: .output, payload: payload))
+        for client in attached { client.sendEncoded(encoded) }
     }
 
     private func handleOSC(
@@ -1135,12 +1219,15 @@ final class DaemonSession {
             let field = payload.split(separator: 0x3B, maxSplits: 1, omittingEmptySubsequences: false).first ?? payload
             let text = String(decoding: field, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return false }
-            title = String(text.prefix(Self.titleMaxLength))
+            let nextTitle = String(text.prefix(Self.titleMaxLength))
+            guard nextTitle != title else { return false }
+            title = nextTitle
             return true
 
         case 7:
             guard let payload = ReplayFilter.oscPayload(after: 7, in: body),
-                  let directory = Self.parseWorkingDirectory(payload) else { return false }
+                  let directory = Self.parseWorkingDirectory(payload),
+                  directory != workingDirectory else { return false }
             workingDirectory = directory
             return true
 
@@ -1156,9 +1243,7 @@ final class DaemonSession {
             guard let marker = ReplayFilter.osc133Marker(in: body) else { return false }
             switch marker.command {
             case "A":
-                let before = programStatusTracker.snapshot()
-                programStatusTracker.promptStarted(at: now)
-                if programStatusTracker.snapshot() != before {
+                if programStatusTracker.promptStarted(at: now) {
                     appendProgramStatusEvent(report: nil, at: now, to: &broadcasts)
                 }
                 queueOfflineEvent(type: .promptStarted, title: nil, body: nil, exitCode: nil, at: now, broadcasts: &broadcasts)
@@ -1275,40 +1360,13 @@ final class DaemonSession {
 
     /// `file://host/path` or `kitty-shell-cwd://host/path`, percent-decoded.
     static func parseWorkingDirectory(_ payload: Data) -> String? {
-        if let directory = ReplayFilter.oscDirectory(in: payload) { return directory }
-        let prefix = Data("kitty-shell-cwd://".utf8)
+        if let directory = ReplayFilter.parseFileDirectory(fromPayload: payload) { return directory }
+        let prefix = "kitty-shell-cwd://".utf8
         guard payload.count > prefix.count, payload.prefix(prefix.count).elementsEqual(prefix) else { return nil }
         let afterScheme = payload.dropFirst(prefix.count)
         guard let slash = afterScheme.firstIndex(of: 0x2F) else { return nil }
-        let path = percentDecoded(afterScheme[slash...])
+        let path = ReplayFilter.percentDecoded(afterScheme[slash...])
         return path.isEmpty ? nil : path
-    }
-
-    private static func percentDecoded<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
-        let array = Array(bytes)
-        var decoded: [UInt8] = []
-        decoded.reserveCapacity(array.count)
-        var index = 0
-        while index < array.count {
-            if array[index] == 0x25, index + 2 < array.count,
-               let high = hexValue(array[index + 1]), let low = hexValue(array[index + 2]) {
-                decoded.append(high << 4 | low)
-                index += 3
-            } else {
-                decoded.append(array[index])
-                index += 1
-            }
-        }
-        return String(decoding: decoded, as: UTF8.self)
-    }
-
-    private static func hexValue(_ byte: UInt8) -> UInt8? {
-        switch byte {
-        case 0x30...0x39: return byte - 0x30
-        case 0x41...0x46: return byte - 0x41 + 10
-        case 0x61...0x66: return byte - 0x61 + 10
-        default: return nil
-        }
     }
 
     // MARK: - PTY writes
@@ -1317,24 +1375,7 @@ final class DaemonSession {
         ptyLock.lock()
         defer { ptyLock.unlock() }
         guard masterFD >= 0 else { return false }
-        return Self.writeAll(masterFD, data)
-    }
-
-    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
-        guard !data.isEmpty else { return true }
-        var offset = 0
-        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
-            while offset < data.count {
-                let n = Sys.write(fd, base + offset, data.count - offset)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                offset += n
-            }
-            return true
-        }
+        return Platform.writeAll(masterFD, data)
     }
 
     // MARK: - Helpers
@@ -1342,17 +1383,6 @@ final class DaemonSession {
     /// Bytes fed to the live tokenizer but not yet emitted as complete tokens.
     private func livePendingBytesLocked() -> UInt64 {
         liveFedBytes >= liveEmittedBytes ? liveFedBytes - liveEmittedBytes : 0
-    }
-
-    /// Replay backpressure: keeps the client's outgoing buffer small without
-    /// exceeding the connection's hard limit. Holds the session lock, so a
-    /// slow client briefly pauses the PTY reader (the kernel buffers the child).
-    /// Stops waiting after `deadline` (or when the client is gone); the rest is
-    /// simply enqueued and bounded by the connection's own limit.
-    private func waitForReplayDrain(_ client: ClientConnection, deadline: Date) {
-        while client.bufferedByteCount > Self.replayHighWaterMark, Date() < deadline, !client.isClosed {
-            usleep(2_000)
-        }
     }
 
     private static func encoded<T: Encodable>(_ value: T) -> Data {
