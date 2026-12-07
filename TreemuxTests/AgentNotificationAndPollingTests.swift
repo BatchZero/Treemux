@@ -401,15 +401,9 @@ final class AgentNotificationAndPollingTests: XCTestCase {
     }
 
     @MainActor
-    func testNotificationBannerTopInsetClearsTopBarWithoutDoubleCountingTitlebarSafeArea() {
-        XCTAssertEqual(
-            AgentNotificationBannerOverlay.topInset(resolvedTopBarHeight: nil),
-            WindowChromeMetrics.topBarHeight + Spacing.p8
-        )
-        XCTAssertEqual(
-            AgentNotificationBannerOverlay.topInset(resolvedTopBarHeight: 39),
-            47
-        )
+    func testNotificationBannerAnchorsAtTopTrailingWindowChromeCorner() {
+        XCTAssertEqual(AgentNotificationBannerOverlay.topInset, WindowChromeMetrics.topOuterInset)
+        XCTAssertEqual(AgentNotificationBannerOverlay.trailingInset, Spacing.p8)
 
         var measuredOverlayMinY: CGFloat?
         var measuredSafeAreaTop: CGFloat?
@@ -468,7 +462,7 @@ final class AgentNotificationAndPollingTests: XCTestCase {
                 measuredOverlayMinY,
                 0,
                 accuracy: 1.0,
-                "Banner overlay origin should sit at window top (0pt) so its internal topInset lands at \(WindowChromeMetrics.topBarHeight + Spacing.p8)pt, got \(measuredOverlayMinY)pt"
+                "Banner overlay origin should sit at window top (0pt) so cards anchor at \(AgentNotificationBannerOverlay.topInset)pt, got \(measuredOverlayMinY)pt"
             )
         }
         window.close()

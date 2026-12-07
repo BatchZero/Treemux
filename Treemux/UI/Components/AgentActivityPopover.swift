@@ -221,15 +221,16 @@ struct AgentNotificationBannerOverlay: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.windowCommandContext) private var commandContext
     private var coordinator: AgentActivityCoordinator { AgentActivityCoordinator.shared }
 
-    /// Distance from the window's top edge to the first banner card, clearing
-    /// the toolbarless top bar without double-counting the hidden titlebar's
-    /// safe area (the overlay ignores the top container safe area).
-    static func topInset(resolvedTopBarHeight: CGFloat?) -> CGFloat {
-        (resolvedTopBarHeight ?? WindowChromeMetrics.topBarHeight) + Spacing.p8
-    }
+    /// Distance from the window's top edge to the first banner card, aligned
+    /// with the top-chrome outer inset (`8pt`) so notifications float cleanly
+    /// in the window's top-right corner rather than inside the pane canvas.
+    static let topInset: CGFloat = WindowChromeMetrics.topOuterInset
+
+    /// Distance from the window's trailing edge, matching the stage card and
+    /// concentric with the `Radius.lg` card inside the window corner.
+    static let trailingInset: CGFloat = Spacing.p8
 
     var body: some View {
         let banners = controlActiveState == .inactive ? [] : coordinator.activeBanners
@@ -250,8 +251,8 @@ struct AgentNotificationBannerOverlay: View {
                 )
             }
         }
-        .padding(.top, Self.topInset(resolvedTopBarHeight: commandContext?.resolvedTopBarHeight))
-        .padding(.trailing, Spacing.p16)
+        .padding(.top, Self.topInset)
+        .padding(.trailing, Self.trailingInset)
         .animation(
             Motion.adaptive(Motion.smooth, reduceMotion: reduceMotion),
             value: banners.map(\.id)
