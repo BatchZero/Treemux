@@ -143,13 +143,15 @@ struct RemoteGroupWindowView: View {
     private func row(for ws: WorkspaceModel) -> SidebarNodeRow {
         let _ = ws.sessionActivityRevision
         let _ = AgentActivityCoordinator.shared.activityRevision
-        let activity: SidebarIconActivityIndicator = ws.sidebarActivityIndicator
+        let _ = SessionDaemonController.shared.sessions
+        let _ = SessionDaemonController.shared.unattachedAttention
+        let summary = ws.sidebarActivitySummary()
         return SidebarNodeRow(
             node: SidebarNodeItem(kind: .workspace(ws)),
             store: store,
             theme: theme,
             isSelected: selectedWorkspace?.id == ws.id,
-            activityIndicator: activity,
+            activitySummary: summary,
             icon: store.sidebarIcon(for: ws)
         )
     }

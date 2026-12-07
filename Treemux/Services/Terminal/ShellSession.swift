@@ -36,14 +36,26 @@ final class ShellSession: Identifiable {
     var title: String
     var preferredWorkingDirectory: String
     var reportedWorkingDirectory: String?
-    private(set) var lifecycle: ShellSessionLifecycle = .idle
+    private(set) var lifecycle: ShellSessionLifecycle = .idle {
+        didSet {
+            if lifecycle != oldValue {
+                AgentActivityCoordinator.shared.sessionActivityDidChange()
+            }
+        }
+    }
     var exitCode: Int32?
     var pid: Int32?
     var rows: Int = 24
     var cols: Int = 80
     var surfaceStatus = TerminalSurfaceStatusSnapshot()
     private(set) var isReconnecting = false
-    private(set) var reconnectError: String?
+    private(set) var reconnectError: String? {
+        didSet {
+            if reconnectError != oldValue {
+                AgentActivityCoordinator.shared.sessionActivityDidChange()
+            }
+        }
+    }
 
     /// Detected tmux session name, if the shell is running inside tmux.
     var detectedTmuxSession: String?

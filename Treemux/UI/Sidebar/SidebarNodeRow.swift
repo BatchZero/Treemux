@@ -23,7 +23,9 @@ struct SidebarNodeRow: View {
     let store: WorkspaceStore
     let theme: ThemeManager
     let isSelected: Bool
-    let activityIndicator: SidebarIconActivityIndicator
+    let activitySummary: SidebarActivitySummary
+    /// Convenience accessor for the indicator kind (also inspected by tests).
+    var activityIndicator: SidebarIconActivityIndicator { activitySummary.indicator }
     /// Resolved by the caller (nil for section rows). A generated icon can
     /// change when a sibling is added, removed or reordered, which nothing
     /// inside the row observes, so it must arrive as a plain value too.
@@ -58,7 +60,7 @@ struct SidebarNodeRow: View {
                 icon: icon ?? store.sidebarIcon(for: ws),
                 theme: theme,
                 isSelected: isSelected,
-                activityIndicator: activityIndicator
+                activitySummary: activitySummary
             )
         case .worktree(let ws, let wt):
             WorktreeRowContent(
@@ -67,7 +69,7 @@ struct SidebarNodeRow: View {
                 icon: icon ?? store.sidebarIcon(for: wt, in: ws),
                 theme: theme,
                 isSelected: isSelected,
-                activityIndicator: activityIndicator,
+                activitySummary: activitySummary,
                 isCurrentWorktree: isCurrentWorktree,
                 isParentWorkspaceSelected: isParentWorkspaceSelected
             )
@@ -143,7 +145,7 @@ struct WorkspaceRowContent: View {
     let isSelected: Bool
     /// Precomputed by the coordinator. See `SidebarNodeRow` for why we don't
     /// observe workspace state directly inside this row.
-    let activityIndicator: SidebarIconActivityIndicator
+    let activitySummary: SidebarActivitySummary
 
     @State private var isHovered = false
 
@@ -152,10 +154,11 @@ struct WorkspaceRowContent: View {
             SidebarItemIconView(
                 icon: icon,
                 size: 22,
-                activityIndicator: activityIndicator,
+                activityIndicator: activitySummary.indicator,
                 isEmphasized: isSelected,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
-                attentionColor: activityIndicator.attentionColor(theme: theme),
+                activityColor: activitySummary.indicator.badgeColor(theme: theme),
+                activityTooltip: activitySummary.tooltipText,
                 appearance: theme.activeTheme.appearance
             )
             Text(workspace.name)
@@ -233,7 +236,7 @@ struct WorktreeRowContent: View {
     let isSelected: Bool
     /// Precomputed by the coordinator. See `SidebarNodeRow` for why we don't
     /// observe workspace state directly inside this row.
-    let activityIndicator: SidebarIconActivityIndicator
+    let activitySummary: SidebarActivitySummary
     /// Precomputed by the caller; see `SidebarNodeRow.isCurrentWorktree`.
     let isCurrentWorktree: Bool
     /// Precomputed by the caller; see `SidebarNodeRow.isParentWorkspaceSelected`.
@@ -289,10 +292,11 @@ struct WorktreeRowContent: View {
                 icon: icon,
                 size: 16,
                 usesCircularShape: true,
-                activityIndicator: activityIndicator,
+                activityIndicator: activitySummary.indicator,
                 isEmphasized: highlightRole != .passive,
                 activityRingColor: isSelected ? theme.raisedColor : theme.sidebarBackground,
-                attentionColor: activityIndicator.attentionColor(theme: theme),
+                activityColor: activitySummary.indicator.badgeColor(theme: theme),
+                activityTooltip: activitySummary.tooltipText,
                 appearance: theme.activeTheme.appearance
             )
             Text(worktree.branch ?? worktree.path.lastPathComponent)

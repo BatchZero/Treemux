@@ -7029,6 +7029,106 @@
           }
         }
       }
+    },
+    "%lld active terminals": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个活跃终端"
+          }
+        }
+      }
+    },
+    "%lld active, %lld in background server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个活跃，%lld 个在后台服务中"
+          }
+        }
+      }
+    },
+    "%lld terminals in background server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务中有 %lld 个存活终端"
+          }
+        }
+      }
+    },
+    "1 active terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个活跃终端"
+          }
+        }
+      }
+    },
+    "1 terminal in background server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务中有 1 个存活终端"
+          }
+        }
+      }
+    },
+    "Active terminal session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活跃终端会话"
+          }
+        }
+      }
+    },
+    "Background server session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务终端会话"
+          }
+        }
+      }
+    },
+    "Error in terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端发生错误"
+          }
+        }
+      }
+    },
+    "Task finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务已完成"
+          }
+        }
+      }
+    },
+    "Waiting for your attention": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你处理"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

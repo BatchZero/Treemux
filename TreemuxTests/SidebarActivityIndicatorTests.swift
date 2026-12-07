@@ -1,0 +1,392 @@
+//
+//  SidebarActivityIndicatorTests.swift
+//  TreemuxTests
+//
+
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Treemux
+
+@MainActor
+final class SidebarActivityIndicatorTests: XCTestCase {
+
+    // MARK: - Fixtures
+
+    private func makeDaemonSummary(
+        id: UUID,
+        alive: Bool = true,
+        worktreePath: String = "/srv/repo",
+        programState: AgentState? = nil
+    ) -> SessionSummary {
+        let snapshot: ProgramStatusSnapshot? = programState.map { state in
+            ProgramStatusSnapshot(records: [
+                ProgramStatusRecord(state: state, id: "", app: "claude-code", since: Date()),
+            ])
+        }
+        return SessionSummary(
+            sessionID: id,
+            alive: alive,
+            exitCode: alive ? nil : 0,
+            title: "zsh",
+            workingDirectory: worktreePath,
+            backend: DaemonSpawnBackend(
+                executable: "/bin/zsh",
+                arguments: [],
+                environment: [:],
+                workingDirectory: worktreePath,
+                displayName: "zsh"
+            ),
+            binding: nil,
+            attachedClients: 0,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            pendingEventCount: 0,
+            programStatus: snapshot,
+            resume: nil
+        )
+    }
+
+    private func makeRestoredWorkspace(
+        repoPath: String = "/srv/repo",
+        worktreeDaemonIDs: [String: [UUID]]
+    ) -> WorkspaceModel {
+        let states: [WorktreeSessionStateRecord] = worktreeDaemonIDs.map { path, sessionIDs in
+            let tabs = sessionIDs.enumerated().map { index, daemonID -> WorkspaceTabStateRecord in
+                let paneID = UUID()
+                return WorkspaceTabStateRecord(
+                    title: "Tab \(index + 1)",
+                    kind: .terminal,
+                    layout: .pane(PaneLeaf(paneID: paneID)),
+                    panes: [
+                        PaneSnapshot(
+                            id: paneID,
+                            backend: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: [])),
+                            workingDirectory: path,
+                            sessionID: daemonID
+                        ),
+                    ],
+                    focusedPaneID: paneID
+                )
+            }
+            return WorktreeSessionStateRecord(
+                worktreePath: path,
+                branch: URL(fileURLWithPath: path).lastPathComponent,
+                tabs: tabs,
+                selectedTabID: tabs.first?.id
+            )
+        }
+        let record = WorkspaceRecord(
+            id: UUID(),
+            kind: .repository,
+            name: "repo",
+            repositoryPath: repoPath,
+            isPinned: false,
+            isArchived: false,
+            sshTarget: nil,
+            worktreeStates: states,
+            worktreeOrder: nil,
+            workspaceIcon: nil,
+            worktreeIconOverrides: nil
+        )
+        let ws = WorkspaceModel(from: record, restoreTabs: true)
+        ws.worktrees = worktreeDaemonIDs.keys.sorted().enumerated().map { index, path in
+            let url = URL(fileURLWithPath: path)
+            return WorktreeModel(
+                id: WorktreeModel.stableID(for: url),
+                path: url,
+                branch: index == 0 ? "main" : "wt-\(index)",
+                headCommit: nil,
+                isMainWorktree: index == 0
+            )
+        }
+        return ws
+    }
+
+    // MARK: - Priority & Visual Semantics
+
+    func testIndicatorPriorityOrdering() {
+        let ordered: [SidebarIconActivityIndicator] = [
+            .none,
+            .backgroundSession,
+            .sessionRunning,
+            .working,
+            .attention(.longCommand),
+            .attention(.done),
+            .attention(.error),
+            .attention(.blocked),
+        ]
+        for index in 0..<(ordered.count - 1) {
+            let lower = ordered[index]
+            let higher = ordered[index + 1]
+            XCTAssertLessThan(lower.priority, higher.priority)
+            XCTAssertEqual(lower.merged(with: higher), higher)
+            XCTAssertEqual(higher.merged(with: lower), higher)
+        }
+    }
+
+    func testBadgeStyleAndPulseModes() {
+        XCTAssertEqual(SidebarIconActivityIndicator.backgroundSession.badgeStyle, .hollow)
+        XCTAssertEqual(SidebarIconActivityIndicator.sessionRunning.badgeStyle, .solid)
+        XCTAssertEqual(SidebarIconActivityIndicator.working.badgeStyle, .solid)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.blocked).badgeStyle, .solid)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.error).badgeStyle, .solid)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.done).badgeStyle, .solid)
+
+        XCTAssertEqual(SidebarIconActivityIndicator.none.pulseMode(isAnimated: true), .staticDot)
+        XCTAssertEqual(SidebarIconActivityIndicator.backgroundSession.pulseMode(isAnimated: true), .staticDot)
+        XCTAssertEqual(SidebarIconActivityIndicator.sessionRunning.pulseMode(isAnimated: true), .staticDot)
+        XCTAssertEqual(SidebarIconActivityIndicator.working.pulseMode(isAnimated: true), .working)
+        XCTAssertEqual(SidebarIconActivityIndicator.working.pulseMode(isAnimated: false), .staticDot)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.blocked).pulseMode(isAnimated: true), .attention)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.blocked).pulseMode(isAnimated: false), .staticDot)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.error).pulseMode(isAnimated: true), .staticDot)
+        XCTAssertEqual(SidebarIconActivityIndicator.attention(.done).pulseMode(isAnimated: true), .staticDot)
+    }
+
+    func testBadgeColorsResolveAcrossAllBuiltInThemes() {
+        for preset in ThemePreset.allCases {
+            for appearance in [AppearanceMode.light, .dark] {
+                let theme = ThemeManager(
+                    appearance: appearance,
+                    preset: preset,
+                    systemAppearance: NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+                )
+                XCTAssertEqual(SidebarIconActivityIndicator.none.badgeColor(theme: theme), .clear)
+                XCTAssertEqual(SidebarIconActivityIndicator.backgroundSession.badgeColor(theme: theme), theme.textSecondary)
+                XCTAssertEqual(SidebarIconActivityIndicator.sessionRunning.badgeColor(theme: theme), theme.textSecondary)
+                XCTAssertEqual(SidebarIconActivityIndicator.working.badgeColor(theme: theme), theme.accentColor)
+                XCTAssertEqual(SidebarIconActivityIndicator.attention(.done).badgeColor(theme: theme), theme.successColor)
+                XCTAssertEqual(SidebarIconActivityIndicator.attention(.error).badgeColor(theme: theme), theme.dangerColor)
+                XCTAssertEqual(SidebarIconActivityIndicator.attention(.blocked).badgeColor(theme: theme), theme.warningColor)
+            }
+        }
+    }
+
+    // MARK: - Background Daemon Discovery
+
+    func testUnvisitedBackgroundDaemonSessionsShowHollowIndicatorAndCounts() {
+        let mainPath = "/srv/repo"
+        let wtPath = "/srv/repo/.worktrees/feat"
+        let s1 = UUID()
+        let s2 = UUID()
+        let deadID = UUID()
+
+        let ws = makeRestoredWorkspace(worktreeDaemonIDs: [
+            mainPath: [deadID],
+            wtPath: [s1, s2],
+        ])
+
+        let daemonSessions: [UUID: SessionSummary] = [
+            deadID: makeDaemonSummary(id: deadID, alive: false, worktreePath: mainPath),
+            s1: makeDaemonSummary(id: s1, alive: true, worktreePath: wtPath),
+            s2: makeDaemonSummary(id: s2, alive: true, worktreePath: wtPath),
+        ]
+
+        // Main worktree only has an exited ghost record -> .none.
+        let mainSummary = ws.sidebarActivitySummary(forWorktreePath: mainPath, daemonSessions: daemonSessions, unattachedAttention: [:])
+        XCTAssertEqual(mainSummary, .empty)
+
+        // Feature worktree has 2 alive background daemon sessions -> .backgroundSession with count 2.
+        let wtSummary = ws.sidebarActivitySummary(forWorktreePath: wtPath, daemonSessions: daemonSessions, unattachedAttention: [:])
+        XCTAssertEqual(wtSummary.indicator, .backgroundSession)
+        XCTAssertEqual(wtSummary.activeSessionCount, 0)
+        XCTAssertEqual(wtSummary.backgroundSessionCount, 2)
+
+        // Parent workspace aggregates across all worktrees.
+        let wsSummary = ws.sidebarActivitySummary(daemonSessions: daemonSessions, unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .backgroundSession)
+        XCTAssertEqual(wsSummary.activeSessionCount, 0)
+        XCTAssertEqual(wsSummary.backgroundSessionCount, 2)
+    }
+
+    func testBackgroundDaemonProgramStatusElevatesIndicator() {
+        let path = "/srv/repo"
+        let sessionID = UUID()
+        let ws = makeRestoredWorkspace(worktreeDaemonIDs: [path: [sessionID]])
+
+        let cases: [(AgentState, SidebarIconActivityIndicator)] = [
+            (.idle, .backgroundSession),
+            (.working, .working),
+            (.done, .attention(.done)),
+            (.error, .attention(.error)),
+            (.blocked, .attention(.blocked)),
+        ]
+        for (state, expected) in cases {
+            let daemonSessions = [
+                sessionID: makeDaemonSummary(id: sessionID, alive: true, worktreePath: path, programState: state),
+            ]
+            let summary = ws.sidebarActivitySummary(forWorktreePath: path, daemonSessions: daemonSessions, unattachedAttention: [:])
+            XCTAssertEqual(summary.indicator, expected, "unexpected indicator for background state \(state)")
+            XCTAssertEqual(summary.backgroundSessionCount, 1)
+        }
+    }
+
+    func testUnattachedDaemonEventsTrackAndClearAttention() {
+        let daemon = SessionDaemonController.shared
+        defer { daemon.applySessions([]) }
+
+        let sessionID = UUID()
+        daemon.applySessions([makeDaemonSummary(id: sessionID, alive: true)])
+
+        // Bell raises .done on an unattached session.
+        daemon.handleEvent(DaemonEventMessage(type: .bell, timestamp: Date(), sessionID: sessionID))
+        XCTAssertEqual(daemon.unattachedAttention[sessionID], .done)
+
+        // Permission notification escalates to .blocked.
+        daemon.handleEvent(DaemonEventMessage(
+            type: .notify,
+            timestamp: Date(),
+            sessionID: sessionID,
+            title: "Claude Code",
+            body: "Needs your permission to run command"
+        ))
+        XCTAssertEqual(daemon.unattachedAttention[sessionID], .blocked)
+
+        // Lower-priority bell does not downgrade .blocked.
+        daemon.handleEvent(DaemonEventMessage(type: .bell, timestamp: Date(), sessionID: sessionID))
+        XCTAssertEqual(daemon.unattachedAttention[sessionID], .blocked)
+
+        // Starting a new working turn via OSC 7501 clears stale unattached attention.
+        daemon.handleEvent(DaemonEventMessage(
+            type: .programStatus,
+            timestamp: Date(),
+            sessionID: sessionID,
+            programStatus: ProgramStatusSnapshot(records: [
+                ProgramStatusRecord(state: .working, id: "", app: "claude-code", since: Date()),
+            ])
+        ))
+        XCTAssertNil(daemon.unattachedAttention[sessionID])
+
+        // Exited session also clears unattached attention.
+        daemon.handleEvent(DaemonEventMessage(type: .bell, timestamp: Date(), sessionID: sessionID))
+        XCTAssertEqual(daemon.unattachedAttention[sessionID], .done)
+        daemon.handleEvent(DaemonEventMessage(type: .exited, timestamp: Date(), sessionID: sessionID, exitCode: 0))
+        XCTAssertNil(daemon.unattachedAttention[sessionID])
+    }
+
+    // MARK: - Opened Sessions & Aggregation
+
+    func testOpenedIdleSessionIsSessionRunningAndBeatsBackgroundSession() throws {
+        let mainPath = "/srv/repo"
+        let wtPath = "/srv/repo/.worktrees/feat"
+        let bgID = UUID()
+
+        let ws = makeRestoredWorkspace(worktreeDaemonIDs: [
+            mainPath: [],
+            wtPath: [bgID],
+        ])
+        defer { ws.terminateAllSessions() }
+
+        let daemonSessions = [bgID: makeDaemonSummary(id: bgID, alive: true, worktreePath: wtPath)]
+
+        // Initially only background session exists.
+        XCTAssertEqual(
+            ws.sidebarActivitySummary(daemonSessions: daemonSessions, unattachedAttention: [:]).indicator,
+            .backgroundSession
+        )
+
+        // Open a live terminal in mainPath (idle shell -> .sessionRunning, NOT .working).
+        _ = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: mainPath))
+
+        let mainSummary = ws.sidebarActivitySummary(forWorktreePath: mainPath, daemonSessions: daemonSessions, unattachedAttention: [:])
+        XCTAssertEqual(mainSummary.indicator, .sessionRunning)
+        XCTAssertEqual(mainSummary.activeSessionCount, 1)
+        XCTAssertEqual(mainSummary.backgroundSessionCount, 0)
+
+        let combined = ws.sidebarActivitySummary(daemonSessions: daemonSessions, unattachedAttention: [:])
+        XCTAssertEqual(combined.indicator, .sessionRunning)
+        XCTAssertEqual(combined.activeSessionCount, 1)
+        XCTAssertEqual(combined.backgroundSessionCount, 1)
+    }
+
+    func testFileBrowserTabsNeverTriggerActivityIndicator() {
+        let ws = WorkspaceModel(name: "docs", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/srv/docs"))
+        ws.tabs = [WorkspaceTabStateRecord.makeFileBrowser(rootPath: "/srv/docs", rootKind: .project, title: "docs")]
+        ws.activeTabID = ws.tabs.first?.id
+
+        let summary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(summary, .empty)
+    }
+
+    func testLiveAgentStatesAndPriorityAcrossMultipleWorktrees() throws {
+        let mainPath = "/srv/repo"
+        let wtPath = "/srv/repo/.worktrees/wt1"
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: mainPath))
+        ws.worktrees = [
+            WorktreeModel(id: WorktreeModel.stableID(for: URL(fileURLWithPath: mainPath)), path: URL(fileURLWithPath: mainPath), branch: "main", headCommit: nil, isMainWorktree: true),
+            WorktreeModel(id: WorktreeModel.stableID(for: URL(fileURLWithPath: wtPath)), path: URL(fileURLWithPath: wtPath), branch: "wt1", headCommit: nil, isMainWorktree: false),
+        ]
+        defer { ws.terminateAllSessions() }
+
+        let mainCtrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: mainPath))
+        let wtCtrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: wtPath))
+        let mainSession = try XCTUnwrap(mainCtrl.sessions.values.first)
+        let wtSession = try XCTUnwrap(wtCtrl.sessions.values.first)
+
+        // Both idle -> .sessionRunning, 2 active sessions total.
+        var wsSummary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .sessionRunning)
+        XCTAssertEqual(wsSummary.activeSessionCount, 2)
+
+        // Main starts working -> workspace becomes .working.
+        mainSession.applyActivity(.programStatus(ProgramStatusReport(state: .working, app: "claude-code")))
+        wsSummary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .working)
+
+        // Worktree finishes -> .attention(.done) beats .working.
+        wtSession.applyActivity(.programStatus(ProgramStatusReport(state: .done, app: "codex")))
+        wsSummary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .attention(.done))
+
+        // Main reports error -> .attention(.error) beats .done.
+        mainSession.applyActivity(.programStatus(ProgramStatusReport(state: .error, app: "claude-code")))
+        wsSummary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .attention(.error))
+
+        // Worktree gets blocked -> .attention(.blocked) beats .error.
+        wtSession.applyActivity(.programStatus(ProgramStatusReport(state: .blocked, kind: .permission, app: "codex")))
+        wsSummary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .attention(.blocked))
+
+        // User input clears attention on both sessions -> back to .sessionRunning.
+        mainSession.applyActivity(.userInput)
+        wtSession.applyActivity(.userInput)
+        wsSummary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(wsSummary.indicator, .sessionRunning)
+    }
+
+    func testExitedLiveSessionClearsIndicator() throws {
+        let ws = WorkspaceModel(name: "repo", kind: .repository, repositoryRoot: URL(fileURLWithPath: "/srv/repo"))
+        defer { ws.terminateAllSessions() }
+
+        let ctrl = try XCTUnwrap(ws.sessionController(forWorktreePathReadOnly: "/srv/repo"))
+        let session = try XCTUnwrap(ctrl.sessions.values.first)
+        XCTAssertEqual(ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:]).indicator, .sessionRunning)
+
+        session.terminate()
+        let summary = ws.sidebarActivitySummary(daemonSessions: [:], unattachedAttention: [:])
+        XCTAssertEqual(summary.indicator, .none)
+        XCTAssertEqual(summary.activeSessionCount, 0)
+    }
+
+    // MARK: - Tooltips
+
+    func testTooltipsIncludeCountsAndState() {
+        XCTAssertNil(SidebarActivitySummary.empty.tooltipText)
+
+        let bgOne = SidebarActivitySummary(indicator: .backgroundSession, activeSessionCount: 0, backgroundSessionCount: 1)
+        XCTAssertNotNil(bgOne.tooltipText)
+        XCTAssertFalse(bgOne.tooltipText?.isEmpty ?? true)
+
+        let mixed = SidebarActivitySummary(indicator: .sessionRunning, activeSessionCount: 1, backgroundSessionCount: 2)
+        XCTAssertTrue(mixed.tooltipText?.contains("1") == true)
+        XCTAssertTrue(mixed.tooltipText?.contains("2") == true)
+
+        let working = SidebarActivitySummary(indicator: .working, activeSessionCount: 0, backgroundSessionCount: 1)
+        XCTAssertTrue(working.tooltipText?.contains("·") == true)
+
+        let blocked = SidebarActivitySummary(indicator: .attention(.blocked), activeSessionCount: 1, backgroundSessionCount: 0)
+        XCTAssertTrue(blocked.tooltipText?.contains("·") == true)
+    }
+}

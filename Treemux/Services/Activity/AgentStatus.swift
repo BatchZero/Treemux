@@ -67,6 +67,16 @@ enum AgentAttentionKind: Hashable, Sendable, Codable {
     case error
     case blocked
     case longCommand
+
+    /// Priority ordering (`blocked` > `error` > `done` > `longCommand`).
+    var priority: Int {
+        switch self {
+        case .blocked: return 3
+        case .error: return 2
+        case .done: return 1
+        case .longCommand: return 0
+        }
+    }
 }
 
 /// A one-shot "tell the user" request. The coordinator decides whether to suppress it

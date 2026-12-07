@@ -52,7 +52,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         let themeID: String
         let sidebarSurfaceStyle: SidebarSurfaceStyle
         let isSelected: Bool
-        let activity: SidebarIconActivityIndicator
+        let activitySummary: SidebarActivitySummary
         let icon: SidebarItemIcon?
         let isCurrentWorktree: Bool
         let isParentWorkspaceSelected: Bool
@@ -64,9 +64,9 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var isApplyingSelection = false
     private var lastDataSignature: DataSignature?
     private var structuralGeneration: Int = 0
-    /// Activity indicator per node at the last apply; a change refreshes the
+    /// Activity summary per node at the last apply; a change refreshes the
     /// visible rows even when the tree structure is unchanged.
-    private var lastActivitySignature: [String: SidebarIconActivityIndicator] = [:]
+    private var lastActivitySignature: [String: SidebarActivitySummary] = [:]
     private var lastRenderedThemeKey: String = ""
     private var lastRenderedActiveWorktrees: [UUID: String] = [:]
 
@@ -216,13 +216,13 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         return map
     }
 
-    /// Activity indicator per node, compared across applies so session
-    /// lifecycle changes refresh rows without a structural reload.
-    private func activitySignature() -> [String: SidebarIconActivityIndicator] {
-        var signature: [String: SidebarIconActivityIndicator] = [:]
+    /// Activity summary per node, compared across applies so session
+    /// lifecycle and background daemon changes refresh rows in place.
+    private func activitySignature() -> [String: SidebarActivitySummary] {
+        var signature: [String: SidebarActivitySummary] = [:]
         signature.reserveCapacity(flattenedNodes.count)
         for node in flattenedNodes {
-            signature[node.nodeID] = activityIndicator(for: node)
+            signature[node.nodeID] = activitySummary(for: node)
         }
         return signature
     }
@@ -547,7 +547,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         guard let store, let theme else {
             return (AnyView(EmptyView()), nil)
         }
-        let activity = activityIndicator(for: node)
+        let summary = activitySummary(for: node)
         // activeWorktreePath is unobserved, so the "current" indicator arrives
         // as plain values recomputed on every visible-row refresh.
         let isCurrentWorktree: Bool
@@ -568,7 +568,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
             themeID: theme.activeTheme.id,
             sidebarSurfaceStyle: theme.sidebarSurfaceStyle,
             isSelected: isSelected,
-            activity: activity,
+            activitySummary: summary,
             icon: resolvedIcon,
             isCurrentWorktree: isCurrentWorktree,
             isParentWorkspaceSelected: isParentWorkspaceSelected
@@ -583,7 +583,7 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
                 store: store,
                 theme: theme,
                 isSelected: isSelected,
-                activityIndicator: activity,
+                activitySummary: summary,
                 icon: resolvedIcon,
                 isCurrentWorktree: isCurrentWorktree,
                 isParentWorkspaceSelected: isParentWorkspaceSelected
@@ -593,17 +593,16 @@ final class SidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineView
         return (view, renderKey)
     }
 
-    /// Computes the activity indicator for a sidebar node from the workspace's
-    /// running-session counts. Returns `.working` when the node (or any of its
-    /// worktrees) has at least one active TerminalTabController.
-    private func activityIndicator(for node: SidebarNodeItem) -> SidebarIconActivityIndicator {
+    /// Computes the activity summary for a sidebar node from opened terminal
+    /// sessions and alive background server sessions.
+    private func activitySummary(for node: SidebarNodeItem) -> SidebarActivitySummary {
         switch node.kind {
         case .section:
-            return .none
+            return .empty
         case .workspace(let ws):
-            return ws.sidebarActivityIndicator
+            return ws.sidebarActivitySummary()
         case .worktree(let ws, let wt):
-            return ws.sidebarActivityIndicator(forWorktreePath: wt.path.path)
+            return ws.sidebarActivitySummary(forWorktreePath: wt.path.path)
         }
     }
 

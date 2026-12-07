@@ -58,9 +58,13 @@ struct WorkspaceOutlineSidebar: NSViewRepresentable {
         for workspace in store.sidebarWorkspaces {
             _ = workspace.sessionActivityRevision
         }
-        // Agent status changes (working / done / blocked) arrive through the
-        // coordinator rather than the session revision counter.
+        // Agent status and lifecycle changes arrive through the coordinator
+        // rather than the session revision counter.
         _ = AgentActivityCoordinator.shared.activityRevision
+        // Background daemon server sessions (including unvisited workspaces at
+        // launch and live OSC 7501 / notify updates while detached).
+        _ = SessionDaemonController.shared.sessions
+        _ = SessionDaemonController.shared.unattachedAttention
 
         let coordinator = context.coordinator
         coordinator.store = store

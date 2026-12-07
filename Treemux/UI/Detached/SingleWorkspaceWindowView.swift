@@ -89,6 +89,8 @@ struct SingleWorkspaceWindowView: View {
         // generated icons depend on.
         let _ = workspace.sessionActivityRevision
         let _ = AgentActivityCoordinator.shared.activityRevision
+        let _ = SessionDaemonController.shared.sessions
+        let _ = SessionDaemonController.shared.unattachedAttention
         let _ = store.workspaces
         NavigationSplitView(columnVisibility: $columnVisibility) {
             // No `selection:` binding: rows draw their own hover and selection
@@ -104,7 +106,7 @@ struct SingleWorkspaceWindowView: View {
                     sidebarRow(
                         SidebarNodeItem(kind: .workspace(workspace)),
                         id: workspace.id,
-                        activity: workspace.sidebarActivityIndicator
+                        activitySummary: workspace.sidebarActivitySummary()
                     )
 
                     ForEach(visibleWorktrees) { worktree in
@@ -113,7 +115,7 @@ struct SingleWorkspaceWindowView: View {
                         sidebarRow(
                             SidebarNodeItem(kind: .worktree(workspace, worktree)),
                             id: worktree.id,
-                            activity: workspace.sidebarActivityIndicator(forWorktreePath: worktree.path.path),
+                            activitySummary: workspace.sidebarActivitySummary(forWorktreePath: worktree.path.path),
                             indent: Spacing.p16
                         )
                     }
@@ -199,7 +201,7 @@ struct SingleWorkspaceWindowView: View {
     private func sidebarRow(
         _ node: SidebarNodeItem,
         id: UUID,
-        activity: SidebarIconActivityIndicator,
+        activitySummary: SidebarActivitySummary,
         indent: CGFloat = 0
     ) -> some View {
         let activeSelection = localSelection ?? workspace.id
@@ -210,7 +212,7 @@ struct SingleWorkspaceWindowView: View {
             store: store,
             theme: theme,
             isSelected: selected,
-            activityIndicator: activity,
+            activitySummary: activitySummary,
             icon: SidebarNodeRow.icon(for: node, store: store),
             isCurrentWorktree: node.worktree.map { currentWorktreePath == $0.path.path } ?? false,
             isParentWorkspaceSelected: isParentSelected

@@ -7,47 +7,185 @@ import SwiftUI
 
 // MARK: - Activity Indicator State
 
-/// Activity indicator for sidebar icons.
-enum SidebarIconActivityIndicator: Hashable {
+/// Semantic activity indicator for sidebar project and worktree icons.
+///
+/// Ordered from lowest to highest priority:
+/// `none < backgroundSession < sessionRunning < working < attention(done < error < blocked)`
+enum SidebarIconActivityIndicator: Hashable, Sendable {
+    /// No live terminal session (neither opened in the GUI nor alive in the background server).
     case none
-    case working   // Static dot — terminal sessions are running
-    /// Unviewed agent attention (blocked / error / done). Overrides `.working`
-    /// when both apply; tone drives the badge color.
+    /// At least one alive terminal session exists in the background daemon server
+    /// for this node, while no GUI session controller is opened yet (hollow ring).
+    case backgroundSession
+    /// At least one opened terminal session is alive and currently idle (neutral solid dot).
+    case sessionRunning
+    /// An agent or progress-reporting task is actively running in an opened or
+    /// background server session (accent breathing dot).
+    case working
+    /// Unviewed attention (blocked / error / done) or a pane reconnect failure.
     case attention(AgentAttentionKind)
 
-    /// Theme-token color for the attention tone. Rows call this because the
-    /// hosted badge view cannot read `ThemeManager` from the environment.
-    @MainActor
-    func attentionColor(theme: ThemeManager) -> Color {
+    /// Strict precedence for aggregating indicators across panes, tabs, and worktrees.
+    var priority: Int {
         switch self {
-        case .attention(.blocked): return theme.warningColor
-        case .attention(.error): return theme.dangerColor
-        case .attention: return theme.successColor
-        case .none, .working: return .clear
+        case .none:
+            return 0
+        case .backgroundSession:
+            return 1
+        case .sessionRunning:
+            return 2
+        case .working:
+            return 3
+        case .attention(.longCommand):
+            return 4
+        case .attention(.done):
+            return 5
+        case .attention(.error):
+            return 6
+        case .attention(.blocked):
+            return 7
         }
+    }
+
+    /// Returns whichever of `self` and `other` carries higher visual priority.
+    func merged(with other: SidebarIconActivityIndicator) -> SidebarIconActivityIndicator {
+        other.priority > priority ? other : self
+    }
+
+    /// Theme-token color for the badge. Rows resolve this once because hosted
+    /// sidebar icon views cannot read `@Environment(ThemeManager.self)`.
+    @MainActor
+    func badgeColor(theme: ThemeManager) -> Color {
+        switch self {
+        case .attention(.blocked):
+            return theme.warningColor
+        case .attention(.error):
+            return theme.dangerColor
+        case .attention(.done), .attention(.longCommand):
+            return theme.successColor
+        case .working:
+            return theme.accentColor
+        case .sessionRunning, .backgroundSession:
+            return theme.textSecondary
+        case .none:
+            return .clear
+        }
+    }
+
+    /// Hollow ring distinguishes unvisited background server sessions from opened ones.
+    var badgeStyle: SidebarIconActivityBadge.Style {
+        self == .backgroundSession ? .hollow : .solid
+    }
+
+    /// Motion role for the badge; only active work and blocked prompts pulse.
+    func pulseMode(isAnimated: Bool) -> SidebarIconActivityBadge.PulseMode {
+        guard isAnimated else { return .staticDot }
+        switch self {
+        case .working:
+            return .working
+        case .attention(.blocked):
+            return .attention
+        case .none, .backgroundSession, .sessionRunning, .attention:
+            return .staticDot
+        }
+    }
+}
+
+/// Aggregated activity state and live/background terminal counts for one sidebar node.
+struct SidebarActivitySummary: Hashable, Sendable {
+    var indicator: SidebarIconActivityIndicator = .none
+    /// Alive opened terminal panes belonging to this node.
+    var activeSessionCount: Int = 0
+    /// Alive unattached background daemon sessions belonging to this node.
+    var backgroundSessionCount: Int = 0
+
+    static let empty = SidebarActivitySummary()
+
+    var totalSessionCount: Int {
+        activeSessionCount + backgroundSessionCount
+    }
+
+    /// Concise localized tooltip explaining both the indicator state and how many
+    /// terminals are live locally vs. still running in the background server.
+    var tooltipText: String? {
+        guard indicator != .none else { return nil }
+        let countText = formattedSessionCounts()
+
+        switch indicator {
+        case .sessionRunning:
+            return countText ?? String(localized: "Active terminal session", bundle: L10n.bundle)
+        case .backgroundSession:
+            return countText ?? String(localized: "Background server session", bundle: L10n.bundle)
+        case .working:
+            let headline = String(localized: "Agent working", bundle: L10n.bundle)
+            return combine(headline: headline, detail: countText)
+        case .attention(.blocked):
+            let headline = String(localized: "Waiting for your attention", bundle: L10n.bundle)
+            return combine(headline: headline, detail: countText)
+        case .attention(.error):
+            let headline = String(localized: "Error in terminal", bundle: L10n.bundle)
+            return combine(headline: headline, detail: countText)
+        case .attention(.done), .attention(.longCommand):
+            let headline = String(localized: "Task finished", bundle: L10n.bundle)
+            return combine(headline: headline, detail: countText)
+        case .none:
+            return nil
+        }
+    }
+
+    private func combine(headline: String, detail: String?) -> String {
+        guard let detail else { return headline }
+        return "\(headline) · \(detail)"
+    }
+
+    private func formattedSessionCounts() -> String? {
+        if activeSessionCount > 0 && backgroundSessionCount > 0 {
+            return String.localizedStringWithFormat(
+                String(localized: "%lld active, %lld in background server", bundle: L10n.bundle),
+                activeSessionCount,
+                backgroundSessionCount
+            )
+        }
+        if activeSessionCount > 0 {
+            if activeSessionCount == 1 {
+                return String(localized: "1 active terminal", bundle: L10n.bundle)
+            }
+            return String.localizedStringWithFormat(
+                String(localized: "%lld active terminals", bundle: L10n.bundle),
+                activeSessionCount
+            )
+        }
+        if backgroundSessionCount > 0 {
+            if backgroundSessionCount == 1 {
+                return String(localized: "1 terminal in background server", bundle: L10n.bundle)
+            }
+            return String.localizedStringWithFormat(
+                String(localized: "%lld terminals in background server", bundle: L10n.bundle),
+                backgroundSessionCount
+            )
+        }
+        return nil
     }
 }
 
 // MARK: - Icon View
 
 /// Renders a sidebar icon as a rounded-rectangle (or circular) tile with an SF Symbol
-/// and an optional activity dot at the bottom-right corner. The tile carries no
-/// outer stroke (B5-1): it is the sidebar's only colored element and reads by
-/// its fill alone; the customization sheet still uses `descriptor.border` for
-/// its own selection ring.
+/// and an optional semantic activity indicator at the bottom-right corner.
 struct SidebarItemIconView: View {
     let icon: SidebarItemIcon
     let size: CGFloat
     var usesCircularShape: Bool = false
     var activityIndicator: SidebarIconActivityIndicator = .none
-    var activityPalette: SidebarIconPalette = .amber
     var isEmphasized: Bool = false
-    /// Ring color for the activity badge. Threaded from the row (which holds the
-    /// theme) because this subtree is NSHostingView-hosted without ThemeManager.
+    /// Cutout ring color separating the badge from the icon tile. Threaded from
+    /// the row because this subtree is NSHostingView-hosted without ThemeManager.
     var activityRingColor: Color = .clear
-    /// Fill for the attention badge (theme warning / danger / success). Also
-    /// threaded from the row; see `activityRingColor`.
-    var attentionColor: Color = .clear
+    /// Semantic fill/stroke color for the activity badge, resolved from ThemeManager
+    /// by the caller.
+    var activityColor: Color = .clear
+    /// Optional localized tooltip describing the badge state and session counts.
+    var activityTooltip: String? = nil
     /// Resolved theme appearance threaded from the parent so the tile uses
     /// airy pastel surfaces in light mode and deep surfaces in dark mode
     /// without reading `@Environment(ThemeManager.self)`.
@@ -93,28 +231,20 @@ struct SidebarItemIconView: View {
                         .strokeBorder(palette.border.opacity(appearance == .light ? 0.55 : 0.28), lineWidth: 0.75)
                 )
 
-            switch activityIndicator {
-            case .working:
+            if activityIndicator != .none {
                 SidebarIconActivityBadge(
                     size: size,
-                    color: palette.foreground,
+                    color: activityColor,
                     ringColor: activityRingColor,
-                    pulseMode: isAnimated ? .working : .staticDot
+                    style: activityIndicator.badgeStyle,
+                    pulseMode: activityIndicator.pulseMode(isAnimated: isAnimated)
                 )
                 .offset(x: 2, y: 2)
-            case .attention(let kind):
-                SidebarIconActivityBadge(
-                    size: size,
-                    color: attentionColor,
-                    ringColor: activityRingColor,
-                    pulseMode: (isAnimated && kind == .blocked) ? .attention : .staticDot
-                )
-                .offset(x: 2, y: 2)
-            case .none:
-                EmptyView()
             }
         }
         .frame(width: size + 2, height: size + 2)
+        .help(activityTooltip ?? "")
+        .accessibilityValue(activityTooltip ?? "")
     }
 
     @ViewBuilder
@@ -136,10 +266,16 @@ struct SidebarItemIconView: View {
 
 // MARK: - Activity Badge
 
-/// Activity dot shown at the bottom-right of a sidebar icon. Supports gentle
-/// breathing (`working`), brisk pulse (`attention`), or static rendering when
-/// inactive or under Reduce Motion.
+/// Semantic indicator shown at the bottom-right of a sidebar icon. Supports
+/// solid dots (opened sessions, working agents, attention) and hollow rings
+/// (unvisited background server sessions), with motion paused when inactive
+/// or under Reduce Motion.
 struct SidebarIconActivityBadge: View {
+    enum Style: Equatable {
+        case solid
+        case hollow
+    }
+
     enum PulseMode: Equatable {
         case staticDot
         case working
@@ -148,10 +284,11 @@ struct SidebarIconActivityBadge: View {
 
     let size: CGFloat
     let color: Color
-    /// Ring color separating the dot from the icon tile. Passed in (NOT via
-    /// environment injection): this view is hosted inside `SidebarCellView`'s
-    /// NSHostingView, which does not inject `ThemeManager`.
+    /// Cutout ring color separating the badge from the icon tile. Passed in
+    /// (NOT via environment injection): this view is hosted inside
+    /// `SidebarCellView`'s NSHostingView, which does not inject `ThemeManager`.
     var ringColor: Color = .clear
+    var style: Style = .solid
     var pulseMode: PulseMode = .staticDot
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -180,9 +317,18 @@ struct SidebarIconActivityBadge: View {
                     .opacity(pulsing ? 0.0 : 0.9)
             }
             Circle()
-                .fill(color)
-                .frame(width: badgeSize, height: badgeSize)
-                .overlay(Circle().stroke(ringColor, lineWidth: 1.5))
+                .fill(ringColor)
+                .frame(width: badgeSize + 2.5, height: badgeSize + 2.5)
+            switch style {
+            case .solid:
+                Circle()
+                    .fill(color)
+                    .frame(width: badgeSize, height: badgeSize)
+            case .hollow:
+                Circle()
+                    .strokeBorder(color, lineWidth: 1.5)
+                    .frame(width: badgeSize + 0.5, height: badgeSize + 0.5)
+            }
         }
         .onAppear { syncPulse() }
         .onChange(of: shouldAnimate) { _, _ in syncPulse() }

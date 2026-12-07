@@ -193,6 +193,12 @@ struct SessionActivityState: Equatable, Sendable {
         "permission", "needs your permission", "approval", "action required",
         "waiting for you", "waiting for input", "input required", "proceed?",
     ]
+    /// Classifies desktop notification text as `.blocked` (waiting for user action) or `.done`.
+    static func classifyNotificationAttentionKind(title: String, body: String?) -> AgentAttentionKind {
+        let text = (title + " " + (body ?? "")).lowercased()
+        return notificationBlockedKeywords.contains { text.contains($0) } ? .blocked : .done
+    }
+
     /// Tolerance for floating point noise in `Date` arithmetic (µs).
     private static let debounceTolerance: TimeInterval = 1e-6
 
@@ -266,15 +272,14 @@ struct SessionActivityState: Equatable, Sendable {
     }
 
     private mutating func desktopNotification(title: String, body: String?, at now: Date) -> [AgentAttentionRequest] {
-        let text = (title + " " + (body ?? "")).lowercased()
-        let state: AgentState = Self.notificationBlockedKeywords.contains { text.contains($0) } ? .blocked : .done
+        let kind = Self.classifyNotificationAttentionKind(title: title, body: body)
+        let state: AgentState = kind == .blocked ? .blocked : .done
         setStatus(.init(state: state,
                         app: tool?.descriptor.appID,
                         message: body ?? title,
                         since: now,
                         source: .notification),
                   forceUnread: true)
-        let kind: AgentAttentionKind = state == .blocked ? .blocked : .done
         // Always surfaced: Claude Code only sends these when the user looks away.
         return [AgentAttentionRequest(kind: kind, title: title, body: body)]
     }

@@ -52,6 +52,9 @@ final class SessionDaemonController {
     private(set) var sessions: [UUID: SessionSummary] = [:]
     /// Daemon-managed sessions currently attached to a live pane.
     private(set) var attachedSessionIDs: Set<UUID> = []
+    /// Pending attention raised by `.notify` / `.bell` events on alive daemon
+    /// sessions that do not have an attached GUI pane yet.
+    private(set) var unattachedAttention: [UUID: AgentAttentionKind] = [:]
 
     /// Version bundled with this Treemux app.
     var bundledVersion: String { clientVersion }
@@ -171,6 +174,7 @@ final class SessionDaemonController {
                 serverVersion = nil
                 serverPID = nil
                 sessions.removeAll()
+                unattachedAttention.removeAll()
                 onAvailabilityChanged?()
                 return !DaemonLauncher.isDaemonRunning(stateDirectory: stateDirectory)
             }
@@ -205,6 +209,7 @@ final class SessionDaemonController {
             serverVersion = nil
             serverPID = nil
             sessions.removeAll()
+            unattachedAttention.removeAll()
             onAvailabilityChanged?()
             // Give the daemon a short window to unlink its socket.
             for _ in 0..<20 {
@@ -434,6 +439,7 @@ final class SessionDaemonController {
         attachedSessionIDs.insert(sessionID)
         attachedAt[sessionID] = Date()
         attachLossReported.remove(sessionID)
+        unattachedAttention.removeValue(forKey: sessionID)
     }
 
     func isSessionKnown(_ sessionID: UUID) -> Bool {
@@ -565,6 +571,11 @@ final class SessionDaemonController {
 
     func applySessions(_ list: [SessionSummary]) {
         sessions = Dictionary(list.map { ($0.sessionID, $0) }, uniquingKeysWith: { _, new in new })
+        if !unattachedAttention.isEmpty {
+            unattachedAttention = unattachedAttention.filter { sessionID, _ in
+                sessions[sessionID]?.alive == true && panesByDaemonID[sessionID]?.session == nil
+            }
+        }
         reconcileAttachedSessions()
     }
 
@@ -628,12 +639,13 @@ final class SessionDaemonController {
 
     // MARK: - Events
 
-    private func handleEvent(_ event: DaemonEventMessage) {
+    func handleEvent(_ event: DaemonEventMessage) {
         guard let sessionID = event.sessionID else { return }
-        if let pane = panesByDaemonID[sessionID]?.session {
-            pane.applyDaemonEvent(event)
+        let attachedPane = panesByDaemonID[sessionID]?.session
+        if let attachedPane {
+            attachedPane.applyDaemonEvent(event)
         }
-        // Keep summaries in sync for the sidebar group (title / alive flags).
+        // Keep summaries in sync for sidebar indicators (alive / programStatus).
         // Only write back when summary fields actually changed to avoid spurious
         // `@Observable` invalidations on bell / notify / foreground / prompt events.
         if var summary = sessions[sessionID] {
@@ -645,11 +657,24 @@ final class SessionDaemonController {
                     summary.exitCode = event.exitCode
                     changed = true
                 }
+                unattachedAttention.removeValue(forKey: sessionID)
             case .programStatus:
                 if summary.programStatus != event.programStatus {
                     summary.programStatus = event.programStatus
                     changed = true
                 }
+                let rootState = event.programStatus?.records.first(where: { $0.id.isEmpty })?.state
+                if rootState == nil || rootState == .working || rootState == .idle {
+                    unattachedAttention.removeValue(forKey: sessionID)
+                }
+            case .notify where attachedPane == nil && summary.alive:
+                let kind = SessionActivityState.classifyNotificationAttentionKind(
+                    title: event.title ?? "",
+                    body: event.body
+                )
+                recordUnattachedAttention(kind, for: sessionID)
+            case .bell where attachedPane == nil && summary.alive:
+                recordUnattachedAttention(.done, for: sessionID)
             default:
                 break
             }
@@ -657,6 +682,13 @@ final class SessionDaemonController {
                 sessions[sessionID] = summary
             }
         }
+    }
+
+    private func recordUnattachedAttention(_ kind: AgentAttentionKind, for sessionID: UUID) {
+        if let existing = unattachedAttention[sessionID], existing.priority >= kind.priority {
+            return
+        }
+        unattachedAttention[sessionID] = kind
     }
 }
 

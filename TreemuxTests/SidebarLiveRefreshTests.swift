@@ -223,7 +223,8 @@ final class SidebarLiveRefreshTests: XCTestCase {
             harness.workspace.sessionController(forWorktreePathReadOnly: harness.worktrees[1].path.path)
         )
         spin()
-        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .working)
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .sessionRunning)
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activitySummary.activeSessionCount, 1)
         harness.workspace.terminateAllSessions()
     }
 
@@ -231,15 +232,149 @@ final class SidebarLiveRefreshTests: XCTestCase {
         let harness = try makeHarness(worktreeCount: 3, height: 600)
         XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, SidebarIconActivityIndicator.none)
 
-        _ = try XCTUnwrap(
+        let controller = try XCTUnwrap(
             harness.workspace.sessionController(forWorktreePathReadOnly: harness.worktrees[1].path.path)
         )
         spin()
-        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .working)
-        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, .working, "workspace row aggregates")
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .sessionRunning)
+        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, .sessionRunning, "workspace row aggregates")
         XCTAssertEqual(hostedRow(harness, row: 1)?.activityIndicator, SidebarIconActivityIndicator.none)
 
+        // Agent starts working -> upgrades from neutral .sessionRunning to accent .working in place.
+        let session = try XCTUnwrap(controller.sessions.values.first)
+        session.applyActivity(.programStatus(ProgramStatusReport(state: .working, app: "claude-code")))
+        spin()
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .working)
+        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, .working)
+
         harness.workspace.terminateAllSessions()
+        spin()
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, SidebarIconActivityIndicator.none)
+        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, SidebarIconActivityIndicator.none)
+    }
+
+    /// Background daemon sessions for unvisited worktrees must show up on launch
+    /// and react live when the server reports working / exited transitions.
+    func testBackgroundDaemonSessionsRefreshSidebarInPlace() throws {
+        let daemon = SessionDaemonController.shared
+        defer { daemon.applySessions([]) }
+
+        let wtPath = "/srv/repo/.worktrees/wt1"
+        let daemonID = UUID()
+        let paneID = UUID()
+        let restoredTab = WorkspaceTabStateRecord(
+            title: "Server Tab",
+            kind: .terminal,
+            layout: .pane(PaneLeaf(paneID: paneID)),
+            panes: [
+                PaneSnapshot(
+                    id: paneID,
+                    backend: .localShell(LocalShellConfig(shellPath: "/bin/zsh", arguments: [])),
+                    workingDirectory: wtPath,
+                    sessionID: daemonID
+                ),
+            ],
+            focusedPaneID: paneID
+        )
+        let record = WorkspaceRecord(
+            id: UUID(),
+            kind: .repository,
+            name: "repo",
+            repositoryPath: "/srv/repo",
+            isPinned: false,
+            isArchived: false,
+            sshTarget: nil,
+            worktreeStates: [
+                WorktreeSessionStateRecord(
+                    worktreePath: wtPath,
+                    branch: "feat/1",
+                    tabs: [restoredTab],
+                    selectedTabID: restoredTab.id
+                ),
+            ],
+            worktreeOrder: nil,
+            workspaceIcon: nil,
+            worktreeIconOverrides: nil
+        )
+        let workspace = WorkspaceModel(from: record, restoreTabs: true)
+        workspace.worktrees = [
+            makeWorktree("/srv/repo", branch: "main", isMain: true),
+            makeWorktree(wtPath, branch: "feat/1", isMain: false),
+        ]
+
+        let store = WorkspaceStore()
+        store.workspaces = [workspace]
+        store.selectedWorkspaceID = workspace.id
+
+        let theme = ThemeManager(appearance: .light, systemAppearance: NSAppearance(named: .aqua))
+        let rootView = WorkspaceSidebarView()
+            .environment(store)
+            .environment(theme)
+            .environment(LanguageManager(languageCode: "en"))
+            .environment(WindowManager(store: store))
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 280, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        window.orderFrontRegardless()
+        self.window = window
+        spin()
+
+        let outline = try XCTUnwrap(findOutlineView(in: hostingView))
+        let harness = Harness(store: store, workspace: workspace, worktrees: workspace.worktrees, outline: outline)
+
+        // Before daemon LIST arrives, no dot is shown.
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, SidebarIconActivityIndicator.none)
+        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, SidebarIconActivityIndicator.none)
+
+        // Daemon reports an alive unattached session -> hollow backgroundSession indicator appears in place.
+        let summary = SessionSummary(
+            sessionID: daemonID,
+            alive: true,
+            exitCode: nil,
+            title: "zsh",
+            workingDirectory: wtPath,
+            backend: DaemonSpawnBackend(executable: "/bin/zsh", arguments: [], environment: [:], workingDirectory: wtPath, displayName: "zsh"),
+            binding: nil,
+            attachedClients: 0,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            pendingEventCount: 0,
+            programStatus: nil,
+            resume: nil
+        )
+        daemon.applySessions([summary])
+        spin()
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .backgroundSession)
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activitySummary.backgroundSessionCount, 1)
+        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, .backgroundSession)
+
+        // Daemon broadcasts OSC 7501 working -> upgrades to .working in place.
+        let workingSnapshot = ProgramStatusSnapshot(records: [
+            ProgramStatusRecord(state: .working, id: "", app: "claude-code", since: Date()),
+        ])
+        daemon.handleEvent(DaemonEventMessage(
+            type: .programStatus,
+            timestamp: Date(),
+            sessionID: daemonID,
+            programStatus: workingSnapshot
+        ))
+        spin()
+        XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, .working)
+        XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, .working)
+
+        // Daemon broadcasts process exit -> clears back to .none in place.
+        daemon.handleEvent(DaemonEventMessage(
+            type: .exited,
+            timestamp: Date(),
+            sessionID: daemonID,
+            exitCode: 0
+        ))
         spin()
         XCTAssertEqual(hostedRow(harness, row: 2)?.activityIndicator, SidebarIconActivityIndicator.none)
         XCTAssertEqual(hostedRow(harness, row: 0)?.activityIndicator, SidebarIconActivityIndicator.none)

@@ -543,20 +543,12 @@ final class WorkspaceModel: Identifiable {
     }
 
     /// Highest-priority agent attention among the live sessions of a worktree
-    /// (`blocked` > `error` > `done` > bell), or nil when nothing needs the user.
+    /// (`blocked` > `error` > `done` > `longCommand`), or nil when nothing needs the user.
     func attentionKind(forWorktreePath path: String) -> AgentAttentionKind? {
-        let priority: (AgentAttentionKind) -> Int = { kind in
-            switch kind {
-            case .blocked: return 3
-            case .error: return 2
-            case .done: return 1
-            case .longCommand: return 0
-            }
-        }
         return (tabControllers[path] ?? [:]).values
             .flatMap { $0.sessions.values }
             .compactMap { $0.activity.attentionKind }
-            .max { priority($0) < priority($1) }
+            .max { $0.priority < $1.priority }
     }
 
     /// Tool identities of the live sessions in a worktree, in encounter order.
@@ -570,32 +562,176 @@ final class WorkspaceModel: Identifiable {
         return seen
     }
 
-    /// Sidebar indicator for the whole workspace: unviewed attention wins over
-    /// the plain "sessions running" dot.
+    /// Sidebar indicator for the whole workspace, aggregating both opened
+    /// terminal sessions and alive background daemon sessions across all worktrees.
     var sidebarActivityIndicator: SidebarIconActivityIndicator {
-        let priority: (AgentAttentionKind) -> Int = { kind in
-            switch kind {
-            case .blocked: return 3
-            case .error: return 2
-            case .done: return 1
-            case .longCommand: return 0
-            }
-        }
-        let attention = tabControllers.values
-            .flatMap { $0.values }
-            .flatMap { $0.sessions.values }
-            .compactMap { $0.activity.attentionKind }
-            .max { priority($0) < priority($1) }
-        if let attention { return .attention(attention) }
-        return hasAnyRunningSessions ? .working : .none
+        sidebarActivitySummary().indicator
     }
 
-    /// Sidebar indicator for one worktree (attention > running sessions).
+    /// Sidebar indicator for one worktree, combining opened sessions and alive
+    /// unattached background daemon sessions belonging to `path`.
     func sidebarActivityIndicator(forWorktreePath path: String) -> SidebarIconActivityIndicator {
-        if let attention = attentionKind(forWorktreePath: path) {
-            return .attention(attention)
+        sidebarActivitySummary(forWorktreePath: path).indicator
+    }
+
+    /// Aggregated sidebar activity summary across every worktree in this workspace.
+    func sidebarActivitySummary(
+        daemonSessions: [UUID: SessionSummary]? = nil,
+        unattachedAttention: [UUID: AgentAttentionKind]? = nil
+    ) -> SidebarActivitySummary {
+        let resolvedDaemonSessions = daemonSessions ?? SessionDaemonController.shared.sessions
+        let resolvedAttention = unattachedAttention ?? SessionDaemonController.shared.unattachedAttention
+        var paths: [String] = []
+        var seenPaths = Set<String>()
+        func appendPath(_ path: String) {
+            guard !path.isEmpty, seenPaths.insert(path).inserted else { return }
+            paths.append(path)
         }
-        return hasRunningSessions(forWorktreePath: path) ? .working : .none
+        appendPath(activeWorktreePath)
+        for path in tabControllers.keys { appendPath(path) }
+        for path in worktreeTabStates.keys { appendPath(path) }
+        for wt in worktrees { appendPath(wt.path.path) }
+
+        var indicator: SidebarIconActivityIndicator = .none
+        var activeCount = 0
+        var backgroundCount = 0
+        var seenDaemonIDs = Set<UUID>()
+
+        for path in paths {
+            let child = computeActivitySummary(
+                forWorktreePath: path,
+                daemonSessions: resolvedDaemonSessions,
+                unattachedAttention: resolvedAttention,
+                seenDaemonIDs: &seenDaemonIDs
+            )
+            indicator = indicator.merged(with: child.indicator)
+            activeCount += child.activeSessionCount
+            backgroundCount += child.backgroundSessionCount
+        }
+        return SidebarActivitySummary(
+            indicator: indicator,
+            activeSessionCount: activeCount,
+            backgroundSessionCount: backgroundCount
+        )
+    }
+
+    /// Aggregated sidebar activity summary for a single worktree path.
+    func sidebarActivitySummary(
+        forWorktreePath path: String,
+        daemonSessions: [UUID: SessionSummary]? = nil,
+        unattachedAttention: [UUID: AgentAttentionKind]? = nil
+    ) -> SidebarActivitySummary {
+        let resolvedDaemonSessions = daemonSessions ?? SessionDaemonController.shared.sessions
+        let resolvedAttention = unattachedAttention ?? SessionDaemonController.shared.unattachedAttention
+        var seenDaemonIDs = Set<UUID>()
+        return computeActivitySummary(
+            forWorktreePath: path,
+            daemonSessions: resolvedDaemonSessions,
+            unattachedAttention: resolvedAttention,
+            seenDaemonIDs: &seenDaemonIDs
+        )
+    }
+
+    private func terminalTabs(forWorktreePath path: String) -> [WorkspaceTabStateRecord] {
+        let records = (path == activeWorktreePath) ? tabs : (worktreeTabStates[path]?.tabs ?? [])
+        return records.filter { $0.kind == .terminal }
+    }
+
+    private func computeActivitySummary(
+        forWorktreePath path: String,
+        daemonSessions: [UUID: SessionSummary],
+        unattachedAttention: [UUID: AgentAttentionKind],
+        seenDaemonIDs: inout Set<UUID>
+    ) -> SidebarActivitySummary {
+        var indicator: SidebarIconActivityIndicator = .none
+        var activeCount = 0
+        var backgroundCount = 0
+
+        let controllersByTab = tabControllers[path] ?? [:]
+
+        // 1. Live opened terminal panes in this worktree.
+        for ctrl in controllersByTab.values {
+            for session in ctrl.sessions.values {
+                if let daemonID = session.daemonSessionID {
+                    seenDaemonIDs.insert(daemonID)
+                }
+                let isAlive = session.hasActiveProcess
+                    || (session.daemonSessionID.flatMap { daemonSessions[$0]?.alive } == true)
+                if isAlive {
+                    activeCount += 1
+                }
+                let sessionIndicator = Self.liveSessionIndicator(session, isAlive: isAlive)
+                indicator = indicator.merged(with: sessionIndicator)
+            }
+        }
+
+        // 2. Unopened (lazy) terminal tabs that still have alive sessions in the
+        //    background session daemon server.
+        for tab in terminalTabs(forWorktreePath: path) where controllersByTab[tab.id] == nil {
+            for pane in tab.panes {
+                guard let sessionID = pane.sessionID,
+                      seenDaemonIDs.insert(sessionID).inserted,
+                      let summary = daemonSessions[sessionID],
+                      summary.alive else { continue }
+                backgroundCount += 1
+                let bgIndicator = Self.backgroundSessionIndicator(
+                    summary: summary,
+                    unattachedAttention: unattachedAttention[sessionID]
+                )
+                indicator = indicator.merged(with: bgIndicator)
+            }
+        }
+
+        return SidebarActivitySummary(
+            indicator: indicator,
+            activeSessionCount: activeCount,
+            backgroundSessionCount: backgroundCount
+        )
+    }
+
+    private static func liveSessionIndicator(
+        _ session: ShellSession,
+        isAlive: Bool
+    ) -> SidebarIconActivityIndicator {
+        var result: SidebarIconActivityIndicator = .none
+        if let attention = session.activity.attentionKind {
+            result = result.merged(with: .attention(attention))
+        }
+        if session.reconnectError != nil {
+            result = result.merged(with: .attention(.error))
+        }
+        if isAlive && session.activity.status?.state == .working {
+            result = result.merged(with: .working)
+        }
+        if isAlive {
+            result = result.merged(with: .sessionRunning)
+        }
+        return result
+    }
+
+    private static func backgroundSessionIndicator(
+        summary: SessionSummary,
+        unattachedAttention: AgentAttentionKind?
+    ) -> SidebarIconActivityIndicator {
+        var result: SidebarIconActivityIndicator = .backgroundSession
+        if let rootState = summary.programStatus?.records.first(where: { $0.id.isEmpty })?.state {
+            switch rootState {
+            case .blocked:
+                result = result.merged(with: .attention(.blocked))
+            case .error:
+                result = result.merged(with: .attention(.error))
+            case .done:
+                result = result.merged(with: .attention(.done))
+            case .working:
+                result = result.merged(with: .working)
+            case .idle:
+                break
+            }
+        }
+        if let unattachedAttention {
+            result = result.merged(with: .attention(unattachedAttention))
+        }
+        return result
     }
 
     /// True when any live session in the tab reports an agent in `working`.
@@ -611,17 +747,9 @@ final class WorkspaceModel: Identifiable {
 
     func attentionKind(forTabID tabID: UUID?) -> AgentAttentionKind? {
         guard let tabID, let ctrl = tabControllers[activeWorktreePath]?[tabID] else { return nil }
-        let priority: (AgentAttentionKind) -> Int = { kind in
-            switch kind {
-            case .blocked: return 3
-            case .error: return 2
-            case .done: return 1
-            case .longCommand: return 0
-            }
-        }
         return ctrl.sessions.values
             .compactMap { $0.activity.attentionKind }
-            .max { priority($0) < priority($1) }
+            .max { $0.priority < $1.priority }
     }
 
     /// Tool identities of the live sessions in a tab, in encounter order.
